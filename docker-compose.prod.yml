@@ -21,8 +21,8 @@
 x-restart: &restart
   restart: unless-stopped
 
-x-api-image: &api-image 127.0.0.1:5001/api:${IMAGE_TAG:-latest}
-x-worker-image: &worker-image 127.0.0.1:5001/worker:${IMAGE_TAG:-latest}
+x-api-image: &api-image 127.0.0.1:5001/api:${APP_IMAGE_TAG}
+x-worker-image: &worker-image 127.0.0.1:5001/worker:${APP_IMAGE_TAG}
 
 services:
 
@@ -142,7 +142,7 @@ services:
   # ===========================================================================
 
   frontend:
-    image: 127.0.0.1:5001/frontend:${IMAGE_TAG:-latest}
+    image: 127.0.0.1:5001/frontend:${APP_IMAGE_TAG}
     <<: *restart
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/"]
@@ -156,7 +156,7 @@ services:
   # ===========================================================================
 
   netbox-mcp-custom:
-    image: 127.0.0.1:5001/mcp-netbox:${IMAGE_TAG:-latest}
+    image: 127.0.0.1:5001/mcp-netbox:${APP_IMAGE_TAG}
     <<: *restart
     environment:
       - PORT=8080
@@ -170,7 +170,7 @@ services:
       - "relay-ailab.rt-dc.ru:10.148.14.12"
 
   dbhub-mcp:
-    image: 127.0.0.1:5001/mcp-sql:${IMAGE_TAG:-latest}
+    image: 127.0.0.1:5001/mcp-sql:${APP_IMAGE_TAG}
     <<: *restart
     environment:
       - PORT=8080
@@ -182,7 +182,7 @@ services:
         condition: service_healthy
 
   atlassian-jira-mcp:
-     image: 127.0.0.1:5001/mcp-atlassian-jira:${IMAGE_TAG:-latest}
+     image: 127.0.0.1:5001/mcp-atlassian-jira:${APP_IMAGE_TAG}
      <<: *restart
      environment:
        - PORT=8080
@@ -195,7 +195,7 @@ services:
        - "tasks.rt-dc.ru:10.100.200.20"
 
   ml-inference-mcp:
-    image: 127.0.0.1:5001/mcp-ml-inference:${IMAGE_TAG:-latest}
+    image: 127.0.0.1:5001/mcp-ml-inference:${APP_IMAGE_TAG}
     <<: *restart
     environment:
       - PORT=8080
@@ -211,7 +211,7 @@ services:
   # ===========================================================================
 
   emb:
-    image: 127.0.0.1:5001/emb:${IMAGE_TAG:-latest}
+    image: 127.0.0.1:5001/emb:${APP_IMAGE_TAG}
     <<: *restart
     environment:
       - EMB_MODEL_PATH=/models_llm/all-MiniLM-L6-v2
@@ -228,7 +228,7 @@ services:
       start_period: 60s
 
   emb2:
-    image: 127.0.0.1:5001/emb:${IMAGE_TAG:-latest}
+    image: 127.0.0.1:5001/emb:${APP_IMAGE_TAG}
     <<: *restart
     environment:
       - EMB_MODEL_PATH=/models_llm/bge-m3
@@ -249,7 +249,7 @@ services:
   # Example: second embedding model. Uncomment and adjust when needed.
   # ---------------------------------------------------------------------------
   # emb-large:
-  #   image: 127.0.0.1:5001/emb:${IMAGE_TAG:-latest}
+  #   image: 127.0.0.1:5001/emb:${APP_IMAGE_TAG}
   #   <<: *restart
   #   environment:
   #     - EMB_MODEL_PATH=/models_llm/intfloat--multilingual-e5-large
@@ -270,7 +270,7 @@ services:
   # ===========================================================================
 
   rerank:
-    image: 127.0.0.1:5001/rerank:${IMAGE_TAG:-latest}
+    image: 127.0.0.1:5001/rerank:${APP_IMAGE_TAG}
     <<: *restart
     environment:
       - RERANK_MODEL_PATH=/models_llm/ms-marco-MiniLM-L6-v2
