@@ -40,7 +40,7 @@ deploy-production:
     - test "$(git rev-parse HEAD)" = "$CI_COMMIT_SHA"
     - test -f release.env
     - test -f docker-compose.prod.yml
-    - test -x /usr/local/sbin/ml-portal-deploy
+    - test -f /usr/local/sbin/ml-portal-deploy
   script:
     # Do not add git pull here. A retry must deploy this exact commit state.
     - sudo --non-interactive /usr/local/sbin/ml-portal-deploy deploy --source "$CI_PROJECT_DIR" --release "$CI_COMMIT_SHA"
