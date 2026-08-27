@@ -113,7 +113,7 @@ services:
     volumes:
       # Models are stored on the host, not baked into the image
       - ${MODELS_ROOT:-/srv/ml-portal/models_llm}:/app/models_llm:ro
-    env_file: .env
+    env_file: ${PROD_ENV_FILE}
     environment:
       - PYTHONPATH=/app
       - MODELS_ROOT=/app/models_llm
@@ -292,7 +292,7 @@ services:
     <<: *restart
     volumes:
       - ${MODELS_ROOT:-/srv/ml-portal/models_llm}:/models_llm:ro
-    env_file: .env
+    env_file: ${PROD_ENV_FILE}
     environment:
       - PYTHONPATH=/app
     depends_on:
