@@ -88,16 +88,25 @@ validate_host_mounts() {
   models_dir="$(host_env_value MODELS_ROOT)"
 
   test -n "$nginx_dir" || fail "NGINX_CONF_DIR is required in $PROD_ENV_FILE"
-  test "$nginx_dir" = /* || fail "NGINX_CONF_DIR must be an absolute host path"
+  case "$nginx_dir" in
+    /*) ;;
+    *) fail "NGINX_CONF_DIR must be an absolute host path" ;;
+  esac
   test -f "$nginx_dir/prod.conf" || fail "Missing nginx config: $nginx_dir/prod.conf"
   test -f "$nginx_dir/files.conf" || fail "Missing nginx config: $nginx_dir/files.conf"
 
   test -n "$ssl_dir" || fail "SSL_CERT_DIR is required in $PROD_ENV_FILE"
-  test "$ssl_dir" = /* || fail "SSL_CERT_DIR must be an absolute host path"
+  case "$ssl_dir" in
+    /*) ;;
+    *) fail "SSL_CERT_DIR must be an absolute host path" ;;
+  esac
   test -d "$ssl_dir" || fail "Missing TLS directory: $ssl_dir"
 
   test -n "$models_dir" || fail "MODELS_ROOT is required in $PROD_ENV_FILE"
-  test "$models_dir" = /* || fail "MODELS_ROOT must be an absolute host path"
+  case "$models_dir" in
+    /*) ;;
+    *) fail "MODELS_ROOT must be an absolute host path" ;;
+  esac
   test -d "$models_dir" || fail "Missing models directory: $models_dir"
 }
 
