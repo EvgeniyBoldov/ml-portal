@@ -22,8 +22,8 @@ validate-production-release:
 
 deploy-production:
   stage: deploy
-  # tags:
-  #   - production
+  tags:
+    - production
   resource_group: production
   environment:
     name: production
