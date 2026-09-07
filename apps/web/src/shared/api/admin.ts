@@ -791,7 +791,6 @@ export interface PlatformSettings {
   operations_rules_text?: string;
   intent_messages?: Record<string, string>;
   default_max_iters?: number;
-  synth_chunk_size?: number;
   // Global Caps / Rails
   abs_max_plan_steps?: number;
   abs_max_concurrency?: number;
@@ -814,7 +813,6 @@ export interface PlatformSettingsUpdate {
   operations_rules_text?: string;
   intent_messages?: Record<string, string>;
   default_max_iters?: number;
-  synth_chunk_size?: number;
   abs_max_plan_steps?: number;
   abs_max_concurrency?: number;
   abs_max_task_runtime_s?: number;
@@ -841,7 +839,7 @@ export const platformSettingsApi = {
 export interface RuntimeLimits {
   wall_time_ms_max?: number | null;
   max_parallel_tasks?: number | null;
-  max_replans?: number | null;
+  max_iterations?: number | null;
   max_task_executions?: number | null;
   sources?: Record<string, string>;
 }

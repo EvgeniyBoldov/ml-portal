@@ -1,21 +1,9 @@
 export const PLANNER_INPUT_CONTRACT = {
   type: 'object',
   properties: {
-    goal: { type: 'string', description: 'Текущая цель текущего плана' },
-    trigger: { type: ['string', 'null'], description: 'Причина вызова planner: initial или причина репланирования' },
-    plan: {
-      type: 'object',
-      description: 'Текущее сохранённое состояние графа: revision, tasks, outputs и статусы',
-      properties: {
-        revision: { type: 'integer', description: 'Версия плана, обязательная для expected_revision' },
-        tasks: { type: 'object', description: 'Задачи текущего графа' },
-        outputs: { type: 'object', description: 'Результаты задач текущего графа' },
-      },
-      required: ['revision', 'tasks', 'outputs'],
-    },
-    completed_outputs: { type: 'object', description: 'Новые завершённые результаты для решения planner' },
-    needs: { type: 'array', description: 'Незакрытые потребности задач' },
-    last_failure: { type: ['object', 'null'], description: 'Последняя техническая или агентская ошибка' },
+    goal: { type: 'string', description: 'Цель runtime run' },
+    trigger: { type: 'string', description: 'Причина planner invocation' },
+    execution_ledger: { type: 'object', description: 'Полный структурный ledger задач, попыток, needs и resolutions' },
     available_agents: {
       type: 'array',
       description: 'Доступные агенты для вызова',
@@ -28,61 +16,106 @@ export const PLANNER_INPUT_CONTRACT = {
         required: ['slug'],
       },
     },
+    available_artifacts: {
+      type: 'array',
+      description: 'Доступные runtime-owned attachment metadata и безопасные snippets.',
+      items: { type: 'object' },
+    },
+    memory_context: {
+      type: 'array',
+      description: 'Отобранная runtime-проекция долговременной памяти.',
+      items: { type: 'object' },
+    },
+    iteration_contract: { type: 'object', description: 'Tasks are agents only; terminal is planner or synthesis.' },
   },
-  required: ['goal', 'trigger', 'plan', 'completed_outputs', 'needs', 'last_failure', 'available_agents'],
+  required: [
+    'goal',
+    'trigger',
+    'execution_ledger',
+    'available_agents',
+    'available_artifacts',
+    'memory_context',
+    'iteration_contract',
+  ],
 };
 
 export const SYNTHESIZER_INPUT_CONTRACT = {
   type: 'object',
   properties: {
-    answer_brief: {
+    user_question: {
       type: 'string',
-      description: 'Канонический черновик ответа пользователю. Synthesizer редактирует форму, но не меняет смысл.',
+      description: 'Неизменяемая исходная цель runtime run.',
     },
-    generated_files: {
+    synthesis_brief: {
+      type: 'object',
+      description: 'Цель и требования финального ответа, заданные terminal=synthesis iteration.',
+      properties: {
+        user_question: { type: 'string' },
+        planned_work: { type: 'string' },
+        purpose: { type: 'string' },
+        answer_requirements: { type: 'string' },
+      },
+      required: ['user_question', 'planned_work', 'purpose', 'answer_requirements'],
+    },
+    completed_task_reports: {
       type: 'array',
-      description: 'Файлы, которые нужно явно упомянуть или отдать ссылкой пользователю',
+      description: 'Все актуальные успешно завершённые agent-задачи final plan; это единственный фактический контекст ответа.',
       items: {
         type: 'object',
         properties: {
-          artifact_id: { type: 'string', description: 'Непрозрачный идентификатор артефакта' },
-          file_name: { type: 'string', description: 'Имя файла для показа в ответе' },
-          download_url: { type: 'string', description: 'Ссылка на скачивание файла' },
-          content_type: { type: 'string', description: 'MIME-тип файла' },
-          size_bytes: { type: ['integer', 'null'], description: 'Размер файла в байтах' },
+          task_id: { type: 'string' },
+          intent: { type: 'string' },
+          description: { type: 'string' },
+          outputs: { type: 'object', description: 'Runtime-owned outputs.' },
+        },
+        required: ['task_id', 'intent', 'description', 'outputs'],
+      },
+    },
+    plan_outline: {
+      type: 'array',
+      description: 'Порядок и terminal завершённых итераций без внутренних task payloads.',
+      items: { type: 'object' },
+    },
+    resolution_decisions: {
+      type: 'array',
+      description: 'Актуальные решения по partial и незавершённым задачам.',
+      items: { type: 'object' },
+    },
+    limitations: {
+      type: 'array',
+      description: 'Актуальные user-visible ограничения, которые нельзя скрывать.',
+      items: { type: 'object' },
+    },
+    artifacts: {
+      type: 'array',
+      description: 'Только verified metadata уже созданных файлов; файлы не читаются повторно.',
+      items: {
+        type: 'object',
+        properties: {
+          artifact_id: { type: 'string' },
+          file_name: { type: 'string' },
+          content_type: { type: 'string' },
+          size_bytes: { type: ['integer', 'null'] },
         },
         required: ['artifact_id', 'file_name'],
       },
     },
-    rag_sources: {
+    sources: {
       type: 'array',
-      description: 'Структурированные источники из RAG/документного поиска для цитирования',
-      items: {
-        type: 'object',
-        properties: {
-          source_id: { type: 'string', description: 'Идентификатор источника' },
-          source_name: { type: 'string', description: 'Отображаемое имя документа/источника' },
-          text: { type: 'string', description: 'Короткий фрагмент или snippet' },
-          page: { type: ['integer', 'null'], description: 'Номер страницы, если известен' },
-          score: { type: ['number', 'null'], description: 'Оценка релевантности' },
-        },
-      },
-    },
-    language_hint: {
-      type: ['string', 'null'],
-      description: 'Подсказка по языку итогового ответа',
-    },
-    style_constraints: {
-      type: ['object', 'null'],
-      description: 'Ограничения на форму итогового текста',
-      properties: {
-        concise: { type: 'boolean', description: 'Сделать ответ компактным' },
-        preserve_lists: { type: 'boolean', description: 'Сохранять списки из answer_brief' },
-        preserve_order: { type: 'boolean', description: 'Сохранять порядок тезисов из answer_brief' },
-      },
+      description: 'Разрешённые source metadata для цитирования.',
+      items: { type: 'object' },
     },
   },
-  required: ['answer_brief', 'generated_files', 'rag_sources'],
+  required: [
+    'user_question',
+    'synthesis_brief',
+    'plan_outline',
+    'resolution_decisions',
+    'completed_task_reports',
+    'limitations',
+    'artifacts',
+    'sources',
+  ],
 };
 
 export const FACT_EXTRACTOR_INPUT_CONTRACT = {

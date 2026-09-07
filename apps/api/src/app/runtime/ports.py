@@ -24,7 +24,6 @@ from typing import (
     AsyncIterator,
     Dict,
     List,
-    Literal,
     Optional,
     Protocol,
     runtime_checkable,
@@ -34,11 +33,10 @@ from uuid import UUID
 from app.agents.context import ToolContext
 from app.runtime.orchestrator_contracts import (
     AgentExecutionResult,
-    PlanPatch,
+    IterationProposal,
     PlanRequest,
     TaskAttemptFailure,
     TaskRequest,
-    PlannerDecisionKind,
 )
 from app.runtime.budgets import BudgetRegistry, BudgetResolver
 from app.runtime.events import RuntimeEvent
@@ -56,10 +54,9 @@ from app.runtime.turn_state import RuntimeTurnState
 class PlannerPort(Protocol):
     """Planner boundary for the canonical persisted execution graph."""
 
-    async def plan(self, *, request: PlanRequest, **kwargs: Any) -> PlanPatch: ...
+    async def plan(self, *, request: PlanRequest, **kwargs: Any) -> IterationProposal: ...
 
 
-@runtime_checkable
 @runtime_checkable
 class TaskExecutionPort(Protocol):
     """Executes one agent attempt; the runtime reduces it to task state."""
@@ -77,24 +74,21 @@ class TaskFailureClassifier(Protocol):
 # --------------------------------------------------------------------------- #
 
 
-@runtime_checkable
-# --------------------------------------------------------------------------- #
 # Synthesizer                                                                  #
 # --------------------------------------------------------------------------- #
 
 
 @runtime_checkable
 class SynthesizerPort(Protocol):
-    """Renders the final answer stream from RuntimeTurnState."""
+    """Renders the terminal synthesis checkpoint from final-plan context."""
 
     def stream(
         self,
         *,
         runtime_state: RuntimeTurnState,
         run_id: UUID,
+        synthesis_context: Dict[str, Any],
         model: Optional[str] = None,
-        answer_brief: Optional[str] = None,
-        final_answer_strategy: Literal["synthesize", "verbatim", "use_agent_result"] = "synthesize",
         platform_config: Optional[Dict[str, Any]] = None,
         sandbox_overrides: Optional[Dict[str, Any]] = None,
         budget_registry: Optional[BudgetRegistry] = None,

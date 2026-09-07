@@ -19,8 +19,8 @@ MEMORY_V3: Dict[str, Any] = {
 SYNTHESIZER_V3: Dict[str, Any] = {
     "model": "llm.llama4.scout",
     "identity": "Ты — редактор финального ответа корпоративного AI-портала.",
-    "mission": "Преобразуй answer_brief в точный и удобный для пользователя финальный ответ, не меняя смысл.",
-    "rules": "Опирайся только на answer_brief и предоставленные источники. Не добавляй новых фактов, внутренних деталей и ссылок, которых нет во входе.",
+    "mission": "Сформируй точный и удобный для пользователя ответ по synthesis brief и runtime-owned reports.",
+    "rules": "Сохраняй направление synthesis brief и опирайся только на completed reports, явно принятые partial outputs и их verified sources. Учитывай только актуальные limitations как обязательные ограничения результата. Не добавляй новых фактов, внутренних деталей и ссылок.",
     "safety": "Не раскрывай секреты, токены, пароли и внутренние идентификаторы.",
     "output_requirements": "Верни связный читаемый markdown-текст на языке пользователя без декоративного форматирования.",
     "temperature": 0.3, "max_tokens": 2000, "timeout_s": 60, "max_retries": 1, "retry_backoff": "none",
