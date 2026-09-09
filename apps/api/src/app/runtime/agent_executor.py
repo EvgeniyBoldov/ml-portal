@@ -201,7 +201,7 @@ class AgentExecutor:
         # system prompt where it takes precedence over that stale instruction.
         sub_request.prompt = self._with_terminal_contract_prompt(sub_request.prompt, task)
 
-        # Fast-path fallback: do not spend LLM calls when planner chose CALL_AGENT,
+        # Do not spend LLM calls when planner chose CALL_AGENT,
         # but the sub-agent ended up with zero executable operations.
         if not sub_request.resolved_operations and task.freshness_policy.value == "allow_memory":
             # No operations is not an execution error for a reasoning task.
@@ -226,7 +226,6 @@ class AgentExecutor:
         )
 
         # 3. Run sub-agent tool loop and forward canonical runtime events.
-        buffered_answer: List[str] = []
         sub_sources: List[dict] = []
         artifacts: List[Dict[str, Any]] = []
         final_content = ""
@@ -286,9 +285,7 @@ class AgentExecutor:
                             if isinstance(item, dict)
                         )
 
-                if runtime_event.type == RuntimeEventType.DELTA:
-                    buffered_answer.append(str(runtime_event.data.get("content", "")))
-                elif runtime_event.type == RuntimeEventType.FINAL:
+                if runtime_event.type == RuntimeEventType.FINAL:
                     final_content = str(runtime_event.data.get("content", "") or "")
                     for src in runtime_event.data.get("sources") or []:
                         if isinstance(src, dict):
@@ -326,9 +323,10 @@ class AgentExecutor:
                 debug=build_debug_payload(exc=exc),
             )
 
-        # 4. Normalize the terminal task contract.  Agent prose is not an
-        # implicit task result: graph tasks must end with strict JSON.
-        raw_summary = final_content or "".join(buffered_answer)
+        # 4. The terminal response is the sole task contract.  A second LLM
+        # commit pass would make a valid response non-authoritative and add an
+        # untracked failure point after all tool execution has completed.
+        raw_summary = final_content
         if not success:
             ctx.extra["agent_execution_failure"] = {
                 "code": final_error_code or "agent_failed",
@@ -338,16 +336,16 @@ class AgentExecutor:
             }
         else:
             try:
-                execution = await self._commit_declaration(
-                    task=task,
-                    model=model,
-                    observed=self._commit_observation(ledger_entries=state.tool_ledger.entries[ledger_start:], artifacts=artifacts),
-                )
+                execution = parse_task_completion_declaration(raw_summary)
             except ValueError as exc:
                 ctx.extra["agent_execution_failure"] = {
                     "code": "agent_task_completion_invalid",
-                    "message": str(exc),
-                    "retryable": True,
+                    "message": f"terminal task contract validation failed: {exc}",
+                    "retryable": False,
+                    "details": {
+                        "retry_scope": "terminal_contract",
+                        "validation_stage": "agent_terminal_response",
+                    },
                 }
             else:
                 verified = self._verified_task_result(
@@ -440,12 +438,14 @@ class AgentExecutor:
         failure = ctx.extra.pop("agent_execution_failure", None)
         if isinstance(failure, dict):
             retry_after_ms = failure.get("retry_after_ms")
+            details = dict(failure.get("details") or {})
+            if isinstance(retry_after_ms, int) and retry_after_ms > 0:
+                details["retry_after_ms"] = retry_after_ms
             raise TaskExecutionError(
                 code=str(failure.get("code") or "agent_failed"),
                 message=str(failure.get("message") or "Task execution failed"),
                 retryable=bool(failure.get("retryable")),
-                details={"retry_after_ms": retry_after_ms}
-                if isinstance(retry_after_ms, int) and retry_after_ms > 0 else {},
+                details=details,
             )
         execution = ctx.extra.pop("agent_execution_result", None)
         verified = ctx.extra.pop("agent_execution_verified", {})
@@ -453,28 +453,13 @@ class AgentExecutor:
             raise TaskExecutionError(
                 code="agent_task_completion_missing",
                 message="Agent did not return a terminal task completion",
-                retryable=True,
+                retryable=False,
+                details={
+                    "retry_scope": "terminal_contract",
+                    "validation_stage": "agent_terminal_response",
+                },
             )
         return TaskExecutionReceipt(declaration=execution, verified=verified if isinstance(verified, dict) else {})
-
-    def _commit_observation(self, *, ledger_entries: List[Any], artifacts: List[Dict[str, Any]]) -> Dict[str, Any]:
-        """Bounded, runtime-authored evidence projection for the tool-free commit pass."""
-        results = []
-        for entry in ledger_entries:
-            if getattr(entry, "status", None) != "succeeded" or not getattr(entry, "success", False):
-                continue
-            results.append({
-                "result_ref": str(getattr(entry, "result_ref", None) or getattr(entry, "call_id", "")),
-                "operation": str(getattr(entry, "operation", "")),
-                "result_preview": str(getattr(entry, "result_preview", "") or "")[:1200],
-            })
-        manifests = [{
-            "artifact_ref": str(item.get("artifact_id") or ""),
-            "file_name": str(item.get("file_name") or item.get("name") or "artifact"),
-            "content_type": str(item.get("content_type") or ""),
-            "size_bytes": item.get("size_bytes"),
-        } for item in self._dedupe_artifacts(artifacts)]
-        return {"results": results[:20], "artifacts": manifests[:20]}
 
     @staticmethod
     async def _externalize_large_results(verified: Dict[str, Any], scope: str) -> None:
@@ -502,54 +487,6 @@ class AgentExecutor:
             if uploaded:
                 record["payload_ref"] = {"bucket": bucket, "key": key, "size_bytes": len(body), "content_type": "application/json"}
                 record["payload"] = None
-
-    async def _commit_declaration(
-        self,
-        *,
-        task: TaskRequest,
-        model: Optional[str],
-        observed: Dict[str, Any],
-    ) -> TaskCompletionDeclaration:
-        """Run the terminal commit independently from the tool-decision loop.
-
-        This call has no tool payload and therefore cannot execute operations.
-        Retrying it never replays an already completed operation attempt.
-        """
-        commit_prompt = self._with_terminal_contract_prompt(
-            "You are in the commit phase. Tools are disabled. Use only the runtime observation below; "
-            "do not invent unseen data or artifact references.",
-            task,
-        )
-        messages = [
-            {"role": "system", "content": commit_prompt},
-            {"role": "user", "content": json.dumps({
-                "task": {"instructions": task.instructions, "inputs": task.inputs},
-                "runtime_observation": observed,
-            }, ensure_ascii=False, default=str)},
-        ]
-        last_error: Optional[Exception] = None
-        for _attempt in range(2):
-            try:
-                content = await self._tool_runtime.llm.call(
-                    messages=messages,
-                    model=model,
-                    temperature=0.0,
-                    max_tokens=1800,
-                    timeout_s=30,
-                    response_format={
-                        "type": "json_schema",
-                        "json_schema": {
-                            "name": "task_completion_declaration",
-                            "schema": task_completion_json_schema(task),
-                            "strict": False,
-                        },
-                    },
-                )
-                return parse_task_completion_declaration(content)
-            except Exception as exc:
-                last_error = exc
-                messages.append({"role": "user", "content": "Return the declaration again as one valid JSON object matching the schema. Do not add prose."})
-        raise ValueError(f"commit declaration invalid: {last_error}")
 
     @staticmethod
     def _verified_task_result(
@@ -772,10 +709,10 @@ class AgentExecutor:
             "[Terminal task completion declaration]",
             "Return exactly one JSON object and no prose or markdown.",
             "The runtime owns tool execution, evidence and artifact storage. Do not copy raw tool results into outputs.",
-            "Use direct output values: outputs.<key> is the value itself, never {data,text,artifacts}.",
-            "Select only relevant runtime results with evidence_selections=[{result_ref,output_keys,description}] and relevant files with artifact_selections=[{artifact_ref,output_key,description}].",
+            "Each outputs.<key> is a typed slot: {kind:'value',value:<value>}, {kind:'evidence',refs:[result_ref]}, or {kind:'artifact',refs:[artifact_ref]} exactly as required by that output.",
+            "Do not copy raw tool results into value slots; reference runtime evidence or artifacts by their runtime-issued refs.",
             "completion is fulfilled, needs, or unfulfillable. fulfilled requires every required output; needs requires non-empty needs; unfulfillable requires limitation.",
-            "Required fields are completion, report, outputs, evidence_selections, artifact_selections, and needs. limitation is required only for unfulfillable.",
+            "Required fields are completion, report, outputs, and needs. limitation is required only for unfulfillable.",
             "A need has ref, key, kind (data|artifact|decision), description, schema, required, and context.",
         ]
         if task.expected_outputs:
@@ -799,8 +736,9 @@ class AgentExecutor:
             "# RUNTIME TASK COMPLETION DECLARATION\n"
             "This contract overrides any conflicting output format. Return one strict JSON object only. "
             "The runtime, not the agent, executes tools and owns their evidence and artifacts. "
-            "outputs is a JSON object of direct values keyed by expected output key: never use data/text/artifacts wrappers. "
-            "Select relevant runtime evidence only via evidence_selections ({result_ref,output_keys,description}) and artifacts only via artifact_selections ({artifact_ref,output_key,description}). "
+            "outputs is a JSON object keyed by expected output key. Each value is exactly one typed slot: "
+            "{kind:'value',value:<schema-validated value>}, {kind:'evidence',refs:[result_ref]}, or "
+            "{kind:'artifact',refs:[artifact_ref]}. Never copy raw tool payloads into a value slot. "
             "Use completion=fulfilled only when required outputs are present; completion=needs only with non-empty needs; completion=unfulfillable only with limitation. "
             f"Expected outputs (including required/schema): {expected}. "
             "Your declaration must conform to this JSON Schema: "
