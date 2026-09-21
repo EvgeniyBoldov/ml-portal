@@ -37,6 +37,8 @@ from .orchestration_settings import OrchestrationSettings
 from .system_llm_role import SystemLLMRole, SystemLLMRoleType, RetryBackoffType
 from .chat_summary import ChatSummary
 from .chat_turn import ChatTurn
+from .chat_memory import ChatMemoryItem
+from .chat_context_head import ChatContextHead
 from .sandbox import SandboxSession, SandboxOverride, SandboxRun
 from .discovered_tool import DiscoveredTool
 from .memory import Fact, FactScope, FactSource, DialogueSummary
@@ -44,6 +46,18 @@ from .memory import FactObservation, FactStatus, MemoryClaim, MemoryItem, Memory
 from .project import Project
 from .glossary import GlossaryEntry, GlossaryObservation, GlossaryScope, GlossaryStatus
 from .knowledge_entity import KnowledgeEntity, KnowledgeEntitySource
+from .document_memory_staging import (
+    DocumentMemorySnapshot,
+    MemoryExtractionCandidate,
+    MemoryCandidateProjectBinding,
+    GlossaryTerm,
+    GlossaryMeaning,
+    GlossaryMeaningProjectBinding,
+    GlossaryMeaningSource,
+    MemoryConflictCase,
+    MemoryConflictMember,
+    MemoryCandidateDecision,
+)
 from .execution_limit import (
     ActorExecutionLimit,
     ActorExecutionLimitScope,
@@ -114,6 +128,8 @@ __all__ = [
     "RetryBackoffType",
     "ChatSummary",
     "ChatTurn",
+    "ChatMemoryItem",
+    "ChatContextHead",
     "SandboxSession",
     "SandboxOverride",
     "SandboxRun",
@@ -134,6 +150,16 @@ __all__ = [
     "GlossaryObservation",
     "KnowledgeEntity",
     "KnowledgeEntitySource",
+    "DocumentMemorySnapshot",
+    "MemoryExtractionCandidate",
+    "MemoryCandidateProjectBinding",
+    "GlossaryTerm",
+    "GlossaryMeaning",
+    "GlossaryMeaningProjectBinding",
+    "GlossaryMeaningSource",
+    "MemoryConflictCase",
+    "MemoryConflictMember",
+    "MemoryCandidateDecision",
     "GlossaryScope",
     "GlossaryStatus",
     "ExecutionLimit",

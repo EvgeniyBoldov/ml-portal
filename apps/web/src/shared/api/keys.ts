@@ -23,14 +23,8 @@ export const qk = {
       list: (sessionId: string, branchId: string) =>
         ['sandbox', 'branch-overrides', sessionId, branchId] as const,
     },
-    branchArtifacts: {
-      meta: (sessionId: string, branchId: string) =>
-        ['sandbox', 'branch-artifacts', 'meta', sessionId, branchId] as const,
-      facts: (sessionId: string, branchId: string) =>
-        ['sandbox', 'branch-artifacts', 'facts', sessionId, branchId] as const,
-      summary: (sessionId: string, branchId: string) =>
-        ['sandbox', 'branch-artifacts', 'summary', sessionId, branchId] as const,
-    },
+    branchMemory: (sessionId: string, branchId: string) =>
+      ['sandbox', 'branch-memory', sessionId, branchId] as const,
     runs: {
       list: (sessionId: string, branchId?: string) =>
         ['sandbox', 'runs', sessionId, branchId ?? 'all'] as const,
@@ -69,7 +63,7 @@ export const qk = {
     },
     systemLlmRoles: {
       all: () => ['admin', 'system-llm-roles'] as const,
-      active: (role: 'planner' | 'turn_preflight' | 'memory' | 'synthesizer' | 'fact_extractor' | 'fact_compactor') =>
+      active: (role: 'planner' | 'turn_preflight' | 'memory' | 'synthesizer' | 'fact_extractor' | 'fact_compactor' | 'chat_context_compactor') =>
         ['admin', 'system-llm-roles', 'active', role] as const,
     },
     audit: (params?: {
@@ -147,6 +141,7 @@ export const qk = {
     list: (q?: string) => ['chats', 'list', q] as const,
     detail: (id: string) => ['chats', 'detail', id] as const,
     messages: (chatId: string) => ['chats', 'messages', chatId] as const,
+    context: (chatId: string) => ['chats', 'context', chatId] as const,
   },
   plans: {
     all: () => ['plans'] as const,

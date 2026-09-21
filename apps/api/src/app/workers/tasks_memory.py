@@ -24,7 +24,7 @@ from app.models.rag_ingest import DocumentCollectionMembership, RAGStatus, Sourc
 from app.models.collection import Collection
 from app.models.glossary import GlossaryObservation
 from app.workers.session_factory import get_worker_session
-from app.workers.transaction_utils import checkpoint_commit
+from app.workers.transaction_utils import checkpoint_commit, worker_transaction
 from app.models.system_llm_role import SystemLLMRoleType
 from app.runtime.context_snapshot import compact_snapshot, prompt_snapshot
 from app.runtime.memory.dto import SummaryDTO, FactDTO
@@ -34,6 +34,8 @@ from app.runtime.memory.writer import MemoryWriter
 from app.runtime.events import RuntimeEvent, RuntimeEventType
 from app.runtime.entity_ids import memory_component_entity_id, memory_orchestrator_id as make_memory_orchestrator_id
 from app.services.system_llm_role_service import SystemLLMRoleService
+from app.services.chat_context_compactor import ChatContextCompactor
+from app.services.chat_context_service import ChatContextService
 from app.services.runtime_event_logger import RuntimeEventJournalFactory
 from app.runtime.memory.evidence_feedback import (
     MemoryEvidenceEvaluator, MemoryEvidenceFeedbackService, bounded_document_evidence,
@@ -44,9 +46,7 @@ from app.runtime.memory.evidence_feedback import (
 def reextract_stale_document_memory(batch_size: int = 20) -> Dict[str, Any]:
     """Gradually refresh document memory withdrawn by a content contract change."""
     async def _reextract() -> Dict[str, Any]:
-        from app.services.rag_status_manager import RAGStatusManager, StageStatus
-        from app.repositories.factory import AsyncRepositoryFactory
-        from app.workers.tasks_rag_ingest.document_memory import extract_document_memory, is_memory_trusted_source
+        from app.workers.tasks_shadow_document_memory import shadow_study_rag_document
 
         jobs: list[tuple[str, dict[str, str]]] = []
         async with get_worker_session() as session:
@@ -69,8 +69,6 @@ def reextract_stale_document_memory(batch_size: int = 20) -> Dict[str, Any]:
                 if document.id in seen or len(jobs) >= max(1, min(int(batch_size), 50)):
                     continue
                 seen.add(document.id)
-                if not is_memory_trusted_source(source.meta, document_scope=str(document.scope or "local")):
-                    continue
                 metrics = dict(status.metrics_json or {}) if status is not None else {}
                 if status is not None and status.status in {"queued", "processing"}:
                     continue
@@ -79,14 +77,12 @@ def reextract_stale_document_memory(batch_size: int = 20) -> Dict[str, Any]:
                 tenant_id = source.tenant_id or document.tenant_id
                 if tenant_id is None:
                     continue
-                manager = RAGStatusManager(session, AsyncRepositoryFactory(session, tenant_id))
-                await manager.transition_stage(document.id, "memory.extract", StageStatus.QUEUED)
                 jobs.append((str(tenant_id), {
-                    "source_id": str(document.id), "canonical_key": str(document.s3_key_processed),
+                    "source_id": str(document.id),
                 }))
             await session.commit()
         for tenant_id, job in jobs:
-            extract_document_memory.delay(job, tenant_id, True)
+            shadow_study_rag_document.delay(job, tenant_id)
         return {"queued": len(jobs)}
 
     return asyncio.run(_reextract())
@@ -237,14 +233,59 @@ def reconcile_collection_memory_policy(collection_id: str) -> Dict[str, Any]:
         if active_ids:
             index_memory_items.delay([str(item_id) for item_id in active_ids])
         if enabled_jobs:
-            from app.workers.tasks_rag_ingest.document_memory import extract_document_memory
+            from app.workers.tasks_shadow_document_memory import shadow_study_rag_document
             for tenant_id, job in enabled_jobs:
-                extract_document_memory.delay(job, tenant_id, True)
+                shadow_study_rag_document.delay(job, tenant_id)
         return {"processed": len(enabled_jobs) + len(stale_ids) + len(active_ids), "enabled": len(enabled_jobs)}
 
     return asyncio.run(_reconcile())
 
 logger = get_logger(__name__)
+
+
+class ChatContextCompactionPayload(BaseModel):
+    chat_id: str
+    chat_turn_id: str
+    user_id: str
+    tenant_id: str
+    expected_revision: int = Field(ge=0)
+    snapshot: dict[str, Any]
+    recent_dialogue: list[dict[str, str]] = Field(default_factory=list, max_length=8)
+    outcome: dict[str, Any] = Field(default_factory=dict)
+    valid_source_ids: list[str] = Field(default_factory=list, max_length=20)
+    sandbox_branch_id: Optional[str] = None
+
+
+@shared_task(name="app.workers.tasks_memory.compact_chat_context", queue="memory")
+def compact_chat_context(payload_dict: Dict[str, Any]) -> Dict[str, Any]:
+    """Best-effort semantic compaction guarded by the snapshot revision."""
+    async def _compact() -> Dict[str, Any]:
+        payload = ChatContextCompactionPayload.model_validate(payload_dict)
+        async with get_worker_session() as session:
+            from app.core.di import get_llm_client, reset_llm_client
+
+            reset_llm_client()
+            llm_client = get_llm_client()
+            compactor = ChatContextCompactor(session=session, llm_client=llm_client)
+            operations = await compactor.propose(
+                snapshot=payload.snapshot, recent_dialogue=payload.recent_dialogue,
+                outcome=payload.outcome, valid_source_ids=payload.valid_source_ids,
+                expected_revision=payload.expected_revision, chat_id=payload.chat_id,
+                user_id=payload.user_id, tenant_id=payload.tenant_id,
+            )
+            if not operations:
+                from app.core.prometheus_metrics import record_chat_context_reconciliation
+                record_chat_context_reconciliation(origin="compactor", outcome="no_op")
+                return {"status": "skipped", "reason": "no_valid_operations"}
+            async with worker_transaction(session, "compact_chat_context"):
+                receipt = await ChatContextService(session, llm_client, None).apply_compaction(
+                    chat_id=payload.chat_id, branch_id=payload.sandbox_branch_id,
+                    chat_turn_id=payload.chat_turn_id, expected_revision=payload.expected_revision,
+                    operations=operations, tenant_id=payload.tenant_id,
+                )
+            return {"status": "completed", "revision": receipt.revision, "applied": receipt.applied_count, "skipped": receipt.skipped_count, "degraded": receipt.degradation_codes}
+
+    return asyncio.run(_compact())
 
 
 @shared_task(name="app.workers.tasks_memory.evaluate_memory_rag_evidence", queue="memory")
@@ -327,9 +368,9 @@ def evaluate_memory_rag_evidence(payload: Dict[str, Any]) -> Dict[str, Any]:
                     (str(row.tenant_id), {"source_id": str(row.id), "canonical_key": row.s3_key_processed})
                     for row in rows if row.s3_key_processed and row.tenant_id
                 ]
-            from app.workers.tasks_rag_ingest.document_memory import extract_document_memory
+            from app.workers.tasks_shadow_document_memory import shadow_study_rag_document
             for document_tenant_id, job in jobs:
-                extract_document_memory.delay(job, document_tenant_id, True)
+                shadow_study_rag_document.delay(job, document_tenant_id)
         return {"evaluated": evaluated, "reextract_documents": len(reextract_document_ids)}
 
     return asyncio.run(_evaluate())
@@ -391,6 +432,10 @@ class MemoryFinalizePayload(BaseModel):
     retrieved_facts: List[FactPayload] = Field(default_factory=list)
     agent_results: List[AgentResultPayload] = Field(default_factory=list)
     fact_evidence: List[FactEvidencePayload] = Field(default_factory=list)
+    # TurnPreflight candidates are hints for FactExtractor, not durable facts.
+    # They must survive the default Celery handoff so inline and async
+    # finalization apply the same evidence-validation path.
+    preflight_candidates: List[Dict[str, Any]] = Field(default_factory=list)
     
     # Control flags
     skip_llm_helpers: bool = False
@@ -447,6 +492,7 @@ def _deserialize_turn_memory(payload: MemoryFinalizePayload) -> TurnMemory:
         goal="",  # Not needed for writeback
         summary=summary,
         retrieved_facts=facts,
+        preflight_candidates=list(payload.preflight_candidates),
     )
     
     # Attach agent results

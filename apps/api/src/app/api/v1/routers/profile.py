@@ -15,12 +15,16 @@ from app.core.security import verify_password, hash_password
 from app.core.security import UserCtx
 from app.core.crypto import get_crypto_service
 from app.models.user import Users
+from app.models.tenant import UserTenants
 from app.models.api_token import ApiToken
 from app.models.credential_set import Credential
 from app.models.tool_instance import ToolInstance
 from app.models.tool import Tool
 from app.runtime.memory.fact_store import FactStore
-from app.models.memory import Fact
+from app.models.memory import Fact, FactScope, FactSource, FactStatus
+from app.runtime.memory.dto import FactDTO
+from app.runtime.memory.project_context import PROJECT_SCOPE_SUBJECT
+from app.models.project import Project
 from app.runtime.memory.service import MemoryService
 from app.runtime.memory.fact_reconciler import FactReconciler
 from sqlalchemy import select
@@ -92,6 +96,10 @@ class UserFactResponse(BaseModel):
     source: str
     observed_at: datetime
     created_at: datetime
+    owner_type: str = "user"
+    owner_id: str | None = None
+    tenant_id: str | None = None
+    can_edit: bool = True
 
 
 class FactsDeleteRequest(BaseModel):
@@ -105,6 +113,14 @@ class FactsDeleteResponse(BaseModel):
 class UserFactUpdate(BaseModel):
     subject: str
     value: str
+
+
+class ProjectScopeUpdate(BaseModel):
+    project_keys: List[str]
+
+
+class ProjectScopeResponse(BaseModel):
+    project_keys: List[str]
 
 
 class ProfilePasswordChangeRequest(BaseModel):
@@ -248,18 +264,75 @@ async def list_user_facts(
 
     session_factory = get_session_factory()
     async with session_factory() as session:
-        rows = await MemoryService(fact_store=FactStore(session)).list_user_visible(
+        memory = MemoryService(fact_store=FactStore(session))
+        rows = await memory.list_user_visible(
             user_id=user_id, limit=safe_limit, offset=safe_offset
         )
+        # Tenant facts are visible context to every tenant member. They are
+        # returned alongside personal facts with an explicit capability flag;
+        # the browser must never infer write access from the fact scope.
+        tenant_ids = list((await session.execute(
+            select(UserTenants.tenant_id).where(UserTenants.user_id == user_id)
+        )).scalars().all())
+        tenant_rows = []
+        for tenant_id in tenant_ids:
+            tenant_rows.extend(await FactStore(session).retrieve(
+                scopes=[FactScope.TENANT], owner_type="tenant", owner_id=tenant_id, limit=safe_limit,
+            ))
 
-    return [
+    personal = [
         UserFactResponse(
             id=str(row.id), scope=row.scope.value, subject=row.subject, value=row.value,
             confidence=row.confidence, source=row.source.value,
-            observed_at=row.observed_at, created_at=row.observed_at,
+            observed_at=row.observed_at, created_at=row.created_at or row.observed_at,
+            owner_type="user", owner_id=str(user_id), tenant_id=str(row.tenant_id) if row.tenant_id else None,
+            can_edit=True,
         )
         for row in rows
     ]
+    tenant = [
+        UserFactResponse(
+            id=str(row.id), scope=row.scope.value, subject=row.subject, value=row.value,
+            confidence=row.confidence, source=row.source.value,
+            observed_at=row.observed_at, created_at=row.created_at or row.observed_at,
+            owner_type="tenant", owner_id=str(row.owner_id) if row.owner_id else None,
+            tenant_id=str(row.tenant_id) if row.tenant_id else None,
+            can_edit=current_user.role == "admin",
+        )
+        for row in tenant_rows
+    ]
+    return [*personal, *tenant]
+
+
+@router.get("/project-scope", response_model=ProjectScopeResponse)
+async def get_project_scope(current_user: UserCtx = Depends(get_current_user)):
+    async with get_session_factory()() as session:
+        fact = await FactStore(session).get_active_by_key(
+            scope=FactScope.USER, subject=PROJECT_SCOPE_SUBJECT, owner_type="user", owner_id=UUID(current_user.id),
+        )
+    return ProjectScopeResponse(project_keys=list((fact.metadata or {}).get("project_keys") or []) if fact else [])
+
+
+@router.put("/project-scope", response_model=ProjectScopeResponse)
+async def set_project_scope(payload: ProjectScopeUpdate, current_user: UserCtx = Depends(get_current_user)):
+    keys = list(dict.fromkeys(str(key).strip().casefold() for key in payload.project_keys if str(key).strip()))
+    if len(keys) > 12:
+        raise HTTPException(status_code=422, detail="At most 12 projects may be selected")
+    user_id = UUID(current_user.id)
+    async with get_session_factory()() as session:
+        known = {str(key).casefold() for key in (await session.execute(select(Project.key))).scalars().all()}
+        unknown = sorted(set(keys) - known)
+        if unknown:
+            raise HTTPException(status_code=422, detail={"unknown_project_keys": unknown})
+        value = ", ".join(keys)
+        await FactStore(session).upsert_with_supersede(FactDTO(
+            scope=FactScope.USER, subject=PROJECT_SCOPE_SUBJECT, value=value,
+            source=FactSource.MANUAL, owner_type="user", owner_id=user_id, kind="project_scope",
+            metadata={"project_keys": keys}, status=FactStatus.CONFIRMED, confidence=1.0,
+            support_count=1, user_visible=True,
+        ))
+        await session.commit()
+    return ProjectScopeResponse(project_keys=keys)
 
 
 @router.delete("/facts", response_model=FactsDeleteResponse)

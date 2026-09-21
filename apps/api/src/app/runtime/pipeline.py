@@ -46,16 +46,35 @@ from app.core.prometheus_metrics import memory_writer_finalize_failures_total
 from app.models.system_llm_role import SystemLLMRoleType
 from app.runtime.memory.recall import MemoryRecallContext
 from app.runtime.memory.mechanical_lookup import MechanicalLookupService
+from app.runtime.memory.project_context import ProjectContextResolver
 from app.runtime.memory.search import MemorySearchService
 from app.runtime.turn_preflight import TaskBrief, TurnPreflight, TurnPreflightDecision
 from app.services.agent_service import AgentService
 from app.services.permission_service import PermissionService
 from app.services.system_llm_role_service import SystemLLMRoleService
 from app.services.runtime_event_logger import RuntimeEventJournalFactory, RuntimeLogContext, RuntimeLoggingLevel
+from app.runtime.context_outcome import RuntimeOutcomeProjector
 
 # Memory writeback runs via Celery (single canonical execution mode).
 RUNTIME_MEMORY_INLINE = False
 logger = get_logger(__name__)
+
+
+def _recent_dialogue(messages: list[dict[str, Any]], *, limit: int = 8, max_chars: int = 1_200) -> list[dict[str, str]]:
+    """Bound transcript projection for the routing role, never a raw journal."""
+    result: list[dict[str, str]] = []
+    for message in messages[-limit:]:
+        if not isinstance(message, dict) or message.get("role") not in {"user", "assistant"}:
+            continue
+        content = str(message.get("content") or "").strip()
+        if content:
+            result.append({"role": str(message["role"]), "content": content[:max_chars]})
+    return result
+
+
+def _sandbox_branch_id(overrides: dict[str, Any] | None) -> str | None:
+    value = (overrides or {}).get("sandbox_branch_id")
+    return str(value) if value else None
 
 
 def _tool_fact_evidence_text(value: Any, *, limit: int = 8_000) -> str:
@@ -303,6 +322,25 @@ class RuntimePipeline:
                 "confidence": 1.0,
             },
         ]
+        branch_id = _sandbox_branch_id(request.sandbox_overrides)
+        chat_context = (
+            request.chat_context_snapshot.model_dump(mode="json")
+            if request.chat_context_snapshot is not None
+            else {"chat_id": chat_id, "sandbox_branch_id": branch_id, "revision": 0}
+        )
+        scope_payload = chat_context.get("focus") if isinstance(chat_context.get("focus"), dict) else chat_context.get("scope") if isinstance(chat_context.get("scope"), dict) else {}
+        project_context = await ProjectContextResolver(self._session).resolve(
+            request_text=effective_user_query,
+            facts=turn_mem.durable_snapshot.entries,
+            tenant_id=tenant_id,
+            chat_project_keys=scope_payload.get("project_keys") or [],
+        )
+        turn_mem.project_context = project_context.as_dict()
+        # The typed context is visible to planner/task construction and is
+        # also the authoritative default for agent memory.search calls.
+        turn_mem.planner_memory_context.append({"type": "project_context", **turn_mem.project_context})
+        turn_mem.planner_memory_context.append({"type": "chat_context", **chat_context})
+        ctx.extra["project_context"] = turn_mem.project_context
 
         # Initialize RuntimeTurnState as the single source of truth
         # For resume, use the original run_id; otherwise generate new
@@ -444,6 +482,9 @@ class RuntimePipeline:
                 user_request=effective_user_query,
                 mechanical_lookup=lookup,
                 facts_context=turn_mem.planner_memory_context,
+                project_context=turn_mem.project_context,
+                chat_context=chat_context,
+                recent_dialogue=_recent_dialogue(list(request.messages or [])),
                 continuation=continuation_state,
                 chat_id=chat_id,
                 tenant_id=tenant_id,
@@ -494,19 +535,43 @@ class RuntimePipeline:
             memory_request = decision.memory_request
             assert memory_request is not None
             recall_id = _memory_recall_orchestrator_id(run_id_str)
+            selector_id = _memory_component_entity_id(run_id_str, "memory_selector", 0)
             yield await emitter.emit(RuntimeEvent.orchestrator_start(
                 orchestrator_id=recall_id, run_id=run_id_str, role="memory_recall",
+            ), phase=OrchestrationPhase.PREFLIGHT)
+            # Recall is a first-class traceable operation.  Do not leave the
+            # inspector to infer selected memory from a later preflight call.
+            yield await emitter.emit(RuntimeEvent.agent_start(
+                agent_execution_id=selector_id,
+                parent_entity_type="orchestrator", parent_entity_id=recall_id,
+                agent_slug="memory_selector", task_title="Отбор контекста памяти",
             ), phase=OrchestrationPhase.PREFLIGHT)
             try:
                 recall_context = await MemorySearchService(self._session).search(
                     query=memory_request.query, tenant_id=tenant_id, user_id=user_id,
-                    project_keys=memory_request.project_keys, kinds=memory_request.kinds,
+                    project_keys=memory_request.project_keys, fallback_project_keys=project_context.effective_project_keys, kinds=memory_request.kinds,
+                    scopes=memory_request.scopes,
                     entity_ids=memory_request.entity_ids, direction=memory_request.direction,
                     limit=memory_request.limit,
                 )
+                yield await emitter.emit(RuntimeEvent.status(
+                    "memory_context_prepared",
+                    fallback=False,
+                    selected_facts=len((recall_context.get("memory_context") or {}).get("durable_facts") or []),
+                    selected_projects=len(recall_context.get("projects") or []),
+                    selected_glossary=len(recall_context.get("glossary") or []),
+                    selected_memory_items=len(recall_context.get("items") or []),
+                    memory_context=recall_context.get("memory_context") or {},
+                    search_scope=recall_context.get("search_scope") or {},
+                    entity_type="agent_execution", entity_id=selector_id,
+                    parent_entity_type="orchestrator", parent_entity_id=recall_id,
+                ), phase=OrchestrationPhase.PREFLIGHT)
                 decision = await TurnPreflight(session=self._session, llm_client=self._assembler._llm_client).decide(
                     user_request=effective_user_query, mechanical_lookup=lookup,
                     facts_context=turn_mem.planner_memory_context,
+                    project_context=turn_mem.project_context,
+                    chat_context=chat_context,
+                    recent_dialogue=_recent_dialogue(list(request.messages or [])),
                     continuation=continuation_state, recall_context=recall_context,
                     chat_id=chat_id, tenant_id=tenant_id, user_id=user_id,
                     sandbox_overrides=request.sandbox_overrides,
@@ -517,6 +582,10 @@ class RuntimePipeline:
                 logger.error("TurnPreflight recall completion unavailable; planner route is blocked: %s", exc)
                 yield await emitter.emit(RuntimeEvent.orchestrator_end(
                     orchestrator_id=recall_id, run_id=run_id_str, status="failed",
+                ), phase=OrchestrationPhase.PREFLIGHT)
+                yield await emitter.emit(RuntimeEvent.agent_end(
+                    agent_execution_id=selector_id, parent_entity_type="orchestrator",
+                    parent_entity_id=recall_id, agent_slug="memory_selector", status="failed",
                 ), phase=OrchestrationPhase.PREFLIGHT)
                 yield await emitter.emit(RuntimeEvent.orchestrator_end(
                     orchestrator_id=preflight_id, run_id=run_id_str, status="failed",
@@ -537,6 +606,10 @@ class RuntimePipeline:
                     run_id=run_id_str, status=PipelineStopReason.FAILED.value,
                 ), phase=OrchestrationPhase.PIPELINE)
                 return
+            yield await emitter.emit(RuntimeEvent.agent_end(
+                agent_execution_id=selector_id, parent_entity_type="orchestrator",
+                parent_entity_id=recall_id, agent_slug="memory_selector", status="completed",
+            ), phase=OrchestrationPhase.PREFLIGHT)
             yield await emitter.emit(RuntimeEvent.orchestrator_end(
                 orchestrator_id=recall_id, run_id=run_id_str,
                 status="completed" if recall_context is not None else "failed",
@@ -571,6 +644,12 @@ class RuntimePipeline:
                                   question=clarification.question, context=clarification_context),
                 phase=OrchestrationPhase.PIPELINE,
             )
+            await self._apply_chat_context_outcome(
+                request=request, runtime_state=runtime_state, branch_id=branch_id,
+                terminal_state="waiting_input", project_context=project_context.as_dict(),
+                clarification={"question": clarification.question, "message": clarification_context.get("message")},
+                term_bindings=lookup.get("glossary") or [],
+            )
             yield await emitter.emit(RuntimeEvent.run_end(run_id=run_id_str, status="waiting_input"), phase=OrchestrationPhase.PIPELINE)
             return
         turn_mem.preflight_candidates = [
@@ -587,6 +666,7 @@ class RuntimePipeline:
                 "limitations": [], "artifacts": [], "sources": [],
                 "memory_context": recall_context or {},
                 "memory_candidates": turn_mem.preflight_candidates,
+                "chat_context": chat_context,
             }
             async for event in self._assembler.synthesizer.stream(
                 runtime_state=runtime_state, run_id=run_id, synthesis_context=direct_context,
@@ -609,6 +689,11 @@ class RuntimePipeline:
                         stop_reason=PipelineStopReason.COMPLETED, emitter=emitter,
                         logging_level=run_logging_level,
                     )
+                await self._apply_chat_context_outcome(
+                    request=request, runtime_state=runtime_state, branch_id=branch_id,
+                    terminal_state="completed", project_context=project_context.as_dict(),
+                    term_bindings=lookup.get("glossary") or [],
+                )
                 yield await emitter.emit(RuntimeEvent.run_end(run_id=run_id_str, status="completed"), phase=OrchestrationPhase.PIPELINE)
             else:
                 yield await emitter.emit(RuntimeEvent.run_end(run_id=run_id_str, status="failed"), phase=OrchestrationPhase.PIPELINE)
@@ -767,6 +852,13 @@ class RuntimePipeline:
                     RuntimeEvent.run_end(run_id=run_id_str, status=terminal_status),
                     phase=OrchestrationPhase.PIPELINE,
                 )
+            await self._apply_chat_context_outcome(
+                request=request, runtime_state=runtime_state, branch_id=branch_id,
+                terminal_state=("waiting_confirmation" if terminal_status == PipelineStopReason.WAITING_CONFIRMATION.value else "waiting_input" if terminal_status == PipelineStopReason.WAITING_INPUT.value else "failed"),
+                project_context=project_context.as_dict(),
+                clarification={"question": planning_outcome.pause_question, "message": planning_outcome.pause_message} if planning_outcome.kind == GraphPlanningOutcomeKind.PAUSED else None,
+                term_bindings=lookup.get("glossary") or [],
+            )
             return
 
         # The terminal synthesis checkpoint already emitted the final answer.
@@ -780,6 +872,12 @@ class RuntimePipeline:
         )
         self._dispatch_memory_evidence_feedback(
             recall_item=memory_recall.as_item(), runtime_state=runtime_state, tenant_id=tenant_id,
+        )
+
+        await self._apply_chat_context_outcome(
+            request=request, runtime_state=runtime_state, branch_id=branch_id,
+            terminal_state="completed", project_context=project_context.as_dict(),
+            term_bindings=lookup.get("glossary") or [],
         )
 
         if await_background_tail:
@@ -820,6 +918,42 @@ class RuntimePipeline:
                 ),
                 phase=OrchestrationPhase.PIPELINE,
             )
+
+    async def _apply_chat_context_outcome(
+        self,
+        *,
+        request: PipelineRequest,
+        runtime_state: RuntimeTurnState,
+        branch_id: str | None,
+        terminal_state: str,
+        project_context: dict[str, Any],
+        clarification: dict[str, Any] | None = None,
+        term_bindings: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Apply deterministic chat context without reading journal data.
+
+        Context is optional for detached sandbox runs. Deterministic writes
+        remain part of the owning chat transaction; unlike optional semantic
+        compaction, reconciliation failure must abort final persistence.
+        """
+        if not request.chat_id or not request.chat_turn_id:
+            return
+        projection = RuntimeOutcomeProjector.project(
+            runtime_state=runtime_state, chat_id=request.chat_id,
+            chat_turn_id=request.chat_turn_id, terminal_state=terminal_state,
+            project_context=project_context, clarification=clarification, term_bindings=term_bindings,
+            user_message_id=request.chat_user_message_id,
+            current_user_intent=runtime_state.current_user_query,
+        )
+        receipt = await self._assembler.chat_context_outcome_port.apply(
+            projection=projection, expected_context_revision=request.expected_context_revision,
+            branch_id=branch_id, owner_id=request.user_id, tenant_id=request.tenant_id,
+        )
+        logger.info("chat_context_reconciled", extra={
+            "chat_id": request.chat_id, "chat_turn_id": request.chat_turn_id,
+            "run_id": str(runtime_state.run_id), "revision": receipt.revision,
+            "applied_count": receipt.applied_count, "skipped_count": receipt.skipped_count,
+        })
 
     @staticmethod
     def _dispatch_memory_evidence_feedback(
@@ -999,8 +1133,10 @@ class RuntimePipeline:
                 turn_number=turn_mem.turn_number,
                 agent_results=len(turn_mem.agent_results or []),
                 mode="inline" if inline_memory else "celery",
-                parent_entity_type="orchestrator",
-                parent_entity_id=_memory_orchestrator_id(str(runtime_state.run_id)),
+                entity_type="orchestrator",
+                entity_id=_memory_orchestrator_id(str(runtime_state.run_id)),
+                parent_entity_type="run",
+                parent_entity_id=str(runtime_state.run_id),
             ),
             phase=OrchestrationPhase.PIPELINE,
         )
@@ -1230,6 +1366,7 @@ class RuntimePipeline:
                     for r in turn_mem.agent_results
                 ],
                 fact_evidence=[FactEvidencePayload(**item.model_dump()) for item in turn_mem.fact_evidence],
+                preflight_candidates=list(turn_mem.preflight_candidates or []),
                 skip_llm_helpers=False,
                 terminal_reason=stop_reason.value if stop_reason else None,
                 sandbox_overrides=request.sandbox_overrides,
@@ -1255,6 +1392,10 @@ class RuntimePipeline:
                     tail_id=tail_id,
                     stream_key=stream_key,
                     runtime_run_id=str(runtime_state.run_id),
+                    entity_type="orchestrator",
+                    entity_id=_memory_orchestrator_id(str(runtime_state.run_id)),
+                    parent_entity_type="run",
+                    parent_entity_id=str(runtime_state.run_id),
                 ),
                 phase=OrchestrationPhase.PIPELINE,
             )
