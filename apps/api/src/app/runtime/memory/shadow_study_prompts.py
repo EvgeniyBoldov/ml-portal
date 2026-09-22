@@ -1,8 +1,8 @@
 """Fixed prompts for the shadow document-memory study pipeline.
 
-These prompts are intentionally code-owned.  The workflow must remain
-reproducible independently of editable system-role text; the role is used
-only for the shared transport, timeout and tracing mechanics.
+These are bootstrap defaults. Operators edit the active prompts from the
+"Изучатель документов" orchestration tab; the runtime falls back to these
+values for installations that have not yet applied the prompt data migration.
 """
 
 SHADOW_DOCUMENT_SCREENING_PROMPT = """
@@ -53,3 +53,25 @@ SHADOW_MEMORY_CONFLICT_PROMPT = """
 contradiction, если они несовместимы в одинаковой области; иначе
 insufficient_evidence. Верни только JSON по schema.
 """.strip()
+
+
+DOCUMENT_MEMORY_PROMPT_EXTRA_KEYS = {
+    "screening": "document_memory_screening_prompt",
+    "study": "document_memory_study_prompt",
+    "conflict": "document_memory_conflict_prompt",
+}
+
+
+def document_memory_prompt(extras: object, *, stage: str) -> str:
+    """Return the operator-managed prompt for a document-memory stage."""
+    defaults = {
+        "screening": SHADOW_DOCUMENT_SCREENING_PROMPT,
+        "study": SHADOW_DOCUMENT_STUDY_PROMPT,
+        "conflict": SHADOW_MEMORY_CONFLICT_PROMPT,
+    }
+    key = DOCUMENT_MEMORY_PROMPT_EXTRA_KEYS[stage]
+    if isinstance(extras, dict):
+        configured = extras.get(key)
+        if isinstance(configured, str) and configured.strip():
+            return configured.strip()
+    return defaults[stage]
