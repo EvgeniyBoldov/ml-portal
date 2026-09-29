@@ -383,3 +383,4 @@ volumes:
   redis_data:
   minio_data:
   qdrant_data:
+  postgres_tool_results_data:
