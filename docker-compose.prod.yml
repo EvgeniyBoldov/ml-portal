@@ -22,7 +22,7 @@ x-restart: &restart
   restart: unless-stopped
 
 x-api-image: &api-image 127.0.0.1:5001/api:${APP_IMAGE_TAG}
-x-worker-image: &worker-image 127.0.0.1:5001/worker:${APP_IMAGE_TAG}
+# x-worker-image: &worker-image 127.0.0.1:5001/worker:${APP_IMAGE_TAG}
 
 services:
 
@@ -303,7 +303,7 @@ services:
   # ===========================================================================
 
   worker:
-    image: *worker-image
+    image: 127.0.0.1:5001/worker:${APP_IMAGE_TAG}
     <<: *restart
     volumes:
       - ${MODELS_ROOT:-/srv/ml-portal/models_llm}:/models_llm:ro
@@ -325,7 +325,7 @@ services:
       - "relay-ailab.rt-dc.ru:10.148.14.12"
 
   beat:
-    image: *worker-image
+    image: 127.0.0.1:5001/worker:${APP_IMAGE_TAG}
     <<: *restart
     env_file: ${PROD_ENV_FILE:?PROD_ENV_FILE is required}
     environment:
