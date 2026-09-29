@@ -324,6 +324,22 @@ services:
       - "dcbox.rt-dc.ru:10.100.52.196"
       - "relay-ailab.rt-dc.ru:10.148.14.12"
 
+  beat:
+    image: *worker-image
+    <<: *restart
+    env_file: ${PROD_ENV_FILE:?PROD_ENV_FILE is required}
+    environment:
+      - PYTHONPATH=/app
+      - TOOL_RESULTS_DB_URL=${TOOL_RESULTS_DB_URL:?TOOL_RESULTS_DB_URL is required}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-tool-results:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["celery", "-A", "app.celery_app", "beat", "--loglevel=info", "--pidfile=/tmp/celerybeat.pid"]
+
   # ===========================================================================
   # FLOWER (Celery monitoring)
   # ===========================================================================
