@@ -75,4 +75,3 @@ rollback-production:
     expire_in: 90 days
     paths:
       - deployment-status.env
-
