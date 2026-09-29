@@ -45,6 +45,21 @@ services:
       timeout: 5s
       retries: 5
 
+  postgres-tool-results:
+    image: postgres:15-alpine
+    <<: *restart
+    environment:
+      POSTGRES_DB: ${TOOL_RESULTS_POSTGRES_DB}
+      POSTGRES_USER: ${TOOL_RESULTS_POSTGRES_USER}
+      POSTGRES_PASSWORD: ${TOOL_RESULTS_POSTGRES_PASSWORD}
+    volumes:
+      - postgres_tool_results_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${TOOL_RESULTS_POSTGRES_USER} -d ${TOOL_RESULTS_POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   postgres-remote:
     image: 127.0.0.1:5001/postgres:15-alpine
     <<: *restart
