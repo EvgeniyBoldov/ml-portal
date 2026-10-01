@@ -201,7 +201,7 @@ services:
      <<: *restart
      environment:
        - PORT=8080
-       - VERIFY_SSL=true
+       - VERIFY_SSL=false
        - JIRA_CA_BUNDLE=${JIRA_CA_BUNDLE:-}
        - JIRA_TIMEOUT_SECONDS=${JIRA_TIMEOUT_SECONDS:-20}
        - JIRA_MCP_MAX_RESULTS=${JIRA_MCP_MAX_RESULTS:-50}
