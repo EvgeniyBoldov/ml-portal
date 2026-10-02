@@ -493,8 +493,8 @@ export interface SemanticMemoryAdminDetail extends SemanticMemoryAdminItem {
   related_project_keys: string[];
   applicability: Record<string, unknown>;
   visibility: Record<string, unknown>;
-  sources: Array<{ document_id: string; canonical_checksum: string; section_id: string; label: string | null; start_offset: number | null; end_offset: number | null }>;
-  claims: Array<{ id: string; document_id: string; canonical_checksum: string; scope: string; item_type: string; project_id: string | null; scope_keys: string[]; normalized_subject: string; confidence: number; state: string; evidence_section_ids: string[]; content: Record<string, unknown>; applicability: Record<string, unknown>; visibility_tenant_id: string | null; updated_at: string }>;
+  sources: Array<{ document_id: string; document_title: string | null; canonical_checksum: string; section_id: string; label: string | null; start_offset: number | null; end_offset: number | null }>;
+  claims: Array<{ id: string; approved_candidate_id: string | null; document_id: string; canonical_checksum: string; scope: string; item_type: string; project_id: string | null; scope_keys: string[]; normalized_subject: string; confidence: number; state: string; evidence_section_ids: string[]; content: Record<string, unknown>; applicability: Record<string, unknown>; visibility_tenant_id: string | null; updated_at: string }>;
   relations: Array<{ relation_type: string; target_type: string; target_id: string }>;
   evaluations: Array<{ tool_call_id: string; outcome: string; reason: string; evidence_refs: string[]; created_at: string }>;
 }
@@ -514,6 +514,8 @@ export interface AdminGlossaryTerm {
 export interface ShadowMemoryCandidate {
   id: string;
   snapshot_id: string;
+  document_title?: string | null;
+  document_access_scope?: string | null;
   visibility_tenant_id: string | null;
   candidate_type: string;
   subject: string;
@@ -524,6 +526,7 @@ export interface ShadowMemoryCandidate {
   content_error: string | null;
   aliases: string[];
   related_entities: Array<Record<string, unknown>>;
+  glossary_term_ids?: string[];
   related_project_keys: string[];
   evidence_section_ids: string[];
   scope_candidate: string | null;
@@ -536,6 +539,38 @@ export interface ShadowMemoryCandidate {
   unmatched_scope_names: string[];
   scope_rationale: string | null;
   conflict_ids: string[];
+  scope_proposals: Array<{ id: string; name: string; scope_type: string; status: string; role: string; binding_status: string; term_name: string | null; rejection_reason: string | null }>;
+  related_terms: Array<{ term: string; scope: string; status: string }>;
+  approval_blockers: string[];
+}
+
+export interface MemoryCandidateTags {
+  scope_ids: string[];
+  company_wide: boolean;
+  glossary_term_ids: string[];
+  reason: string;
+}
+
+export type PublishedMemoryTerm = Pick<AdminGlossaryTerm, 'id' | 'canonical_term' | 'definition' | 'aliases'>;
+
+export interface MemoryScopeProposalAdminItem {
+  id: string;
+  snapshot_id: string;
+  visibility_tenant_id: string | null;
+  scope_type: 'product' | 'project' | 'team';
+  proposed_key: string;
+  name: string;
+  aliases: string[];
+  term_candidate_id: string | null;
+  glossary_term_id: string | null;
+  term_name: string;
+  memory_scope_id: string | null;
+  evidence_section_ids: string[];
+  rationale: string;
+  status: 'awaiting_term' | 'needs_review' | 'approved' | 'rejected';
+  rejection_reason: string | null;
+  dependent_candidate_ids: string[];
+  approval_blockers: string[];
 }
 
 export interface ShadowCandidateEvidence {
@@ -557,6 +592,12 @@ export interface MemoryScopeAdminItem {
 
 // API functions
 export const adminApi = {
+  async getMemoryTermCatalog(): Promise<PublishedMemoryTerm[]> {
+    return apiRequest('/admin/memory/staging/term-catalog');
+  },
+  async updateShadowCandidateTags(id: string, body: MemoryCandidateTags): Promise<ShadowMemoryCandidate> {
+    return apiRequest(`/admin/memory/staging/candidates/${id}/tags`, { method: 'PATCH', body: JSON.stringify(body) });
+  },
   async getMemoryScopes(): Promise<MemoryScopeAdminItem[]> { return apiRequest('/admin/memory/scopes'); },
   async createMemoryScope(body: Pick<MemoryScopeAdminItem, 'scope_type' | 'key' | 'name' | 'aliases' | 'is_all'>): Promise<MemoryScopeAdminItem> {
     return apiRequest('/admin/memory/scopes', { method: 'POST', body: JSON.stringify(body) });
@@ -594,23 +635,35 @@ export const adminApi = {
     if (params.offset !== undefined) search.set('offset', String(params.offset));
     return apiRequest(`/admin/memory/staging/candidates?${search.toString()}`);
   },
-  async approveShadowMemoryCandidate(id: string, body: { reason?: string; scope?: 'global' | 'project' | 'scoped'; project_id?: string; scope_ids?: string[]; promote_to_company?: boolean; replace_existing_definition?: boolean; content?: Record<string, unknown> } = {}): Promise<ShadowMemoryCandidate> {
+  async approveShadowMemoryCandidate(id: string, body: { reason?: string; replace_existing_definition?: boolean } = {}): Promise<ShadowMemoryCandidate> {
     return apiRequest(`/admin/memory/staging/candidates/${id}/approve`, { method: 'POST', body: JSON.stringify(body) });
   },
   async getShadowCandidateEvidence(id: string): Promise<ShadowCandidateEvidence> {
     return apiRequest(`/admin/memory/staging/candidates/${id}/evidence`);
   },
-  async bulkApproveShadowTerms(ids: string[]): Promise<{ approved_ids: string[]; review_ids: string[] }> {
-    return apiRequest('/admin/memory/staging/candidates/bulk-approve', { method: 'POST', body: JSON.stringify({ ids }) });
+  async getShadowMemoryCandidate(id: string): Promise<ShadowMemoryCandidate> {
+    return apiRequest(`/admin/memory/staging/candidates/${id}`);
   },
-  async rejectShadowMemoryCandidate(id: string, reason?: string): Promise<ShadowMemoryCandidate> {
+  async rejectShadowMemoryCandidate(id: string, reason: string): Promise<ShadowMemoryCandidate> {
     return apiRequest(`/admin/memory/staging/candidates/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) });
   },
-  async deactivateShadowMemoryCandidates(ids: string[]): Promise<{ changed: number }> {
-    return apiRequest('/admin/memory/staging/candidates/bulk-deactivate', { method: 'POST', body: JSON.stringify({ ids }) });
+  async getRetryableShadowSnapshots(): Promise<Array<{ snapshot_id: string; document_title: string; status: string; attempt_number: number | null }>> {
+    return apiRequest('/admin/memory/staging/retryable-snapshots');
   },
-  async deleteShadowMemoryCandidates(ids: string[]): Promise<{ changed: number }> {
-    return apiRequest('/admin/memory/staging/candidates', { method: 'DELETE', body: JSON.stringify({ ids }) });
+  async reextractShadowMemorySnapshot(id: string): Promise<{ snapshot_id: string; attempt_id: string; attempt_number: number; status: string }> {
+    return apiRequest(`/admin/memory/staging/snapshots/${id}/reextract`, { method: 'POST' });
+  },
+  async getMemoryScopeProposals(status: 'pending' | 'needs_review' | 'awaiting_term' | 'approved' | 'rejected' = 'pending', params: { limit?: number; offset?: number } = {}): Promise<MemoryScopeProposalAdminItem[]> {
+    const search = new URLSearchParams({ status });
+    if (params.limit !== undefined) search.set('limit', String(params.limit));
+    if (params.offset !== undefined) search.set('offset', String(params.offset));
+    return apiRequest(`/admin/memory/staging/scope-proposals?${search.toString()}`);
+  },
+  async approveMemoryScopeProposal(id: string, reason?: string): Promise<MemoryScopeProposalAdminItem> {
+    return apiRequest(`/admin/memory/staging/scope-proposals/${id}/approve`, { method: 'POST', body: JSON.stringify({ reason }) });
+  },
+  async rejectMemoryScopeProposal(id: string, reason: string): Promise<MemoryScopeProposalAdminItem> {
+    return apiRequest(`/admin/memory/staging/scope-proposals/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) });
   },
   // Users
   async getUsers(
