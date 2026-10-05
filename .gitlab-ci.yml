@@ -8,6 +8,8 @@ stages:
 
 validate-production-release:
   stage: validate
+  tags:
+    - production
   rules:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
       changes:
