@@ -298,6 +298,40 @@ services:
       retries: 3
       start_period: 60s
 
+  rerank2:
+    image: 127.0.0.1:5001/rerank:${APP_IMAGE_TAG}
+    <<: *restart
+    environment:
+      - RERANK_MODEL_PATH=/models_llm/BAAI--bge-reranker-v2-m3
+    volumes:
+      - ${MODELS_ROOT:-/srv/ml-portal/models_llm}:/models_llm:ro
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+  hipporag:
+    image: 127.0.0.1:5001/hipporag:${APP_IMAGE_TAG}
+    <<: *restart
+    environment:
+      HIPPO_DATA_DIR: /data
+      HIPPO_CHUNK_TOKENS: ${HIPPO_CHUNK_TOKENS:-480}
+      HF_HUB_OFFLINE: "1"
+      TOKENIZERS_PARALLELISM: "false"
+    volumes:
+      - hipporag_data:/data
+    expose:
+      - "8080"
+    stop_grace_period: 120s
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=5)"]
+      interval: 15s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
   # ===========================================================================
   # CELERY WORKER
   # ===========================================================================
@@ -400,6 +434,7 @@ services:
 # =============================================================================
 
 volumes:
+  hipporag_data:
   postgres_data:
   postgres_remote_data:
   redis_data:
