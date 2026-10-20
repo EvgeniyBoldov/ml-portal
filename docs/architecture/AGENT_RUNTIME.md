@@ -317,6 +317,14 @@ control after tasks complete. Empty terminal synthesis remains valid for a requi
 clarification or an established limitation. In planned synthesis, empty reports do
 not establish missing integration, permissions or empty inventory; final answers
 must not promise automatic continuation.
+The provider receives the `PlannerStep` envelope, not a standalone
+`IterationProposal` schema. Payload selection and terminal constraints are
+projected with Pydantic JSON Schema hooks so that nested `$defs` retain them:
+`terminal=planner` requires nonempty tasks and no synthesis brief;
+`terminal=synthesis` requires a nonnull brief and may also schedule real tasks.
+An empty ledger needs no placeholder task or cleanup resolution. Empty published
+contracts allow dynamic tasks when the agent advertises that capability;
+`requires_fresh_retrieval=false` does not prohibit fresh retrieval.
 Corrections are bounded by max_retries (at least one correction), as well as
 the existing LLM-call and wall-time budgets, and each changed prompt receives
 a new LLM-call identity. Transport retries retain the original identity.
@@ -735,3 +743,9 @@ agents retain their execution-artifact capabilities. The final user-facing answe
 comes from synthesis. See [root routing](ADR_TURN_PREFLIGHT_ROUTING.md),
 [file storage and delivery](CHAT_FILE_ATTACHMENTS.md), and
 [chat context](CHAT_CONTEXT_MEMORY.md) for persistence and transaction ownership.
+
+Document-local operations are described in [File Data](FILE_DATA.md).
+Preflight/planner may read canonical pages and search explicitly prepared files;
+agents can prepare private vector or LongMemory indexes. A missing index/scope
+or absent document chunks is `document_not_indexed`, never a successful empty
+search. File search does not publish files into the shared memory corpus.
