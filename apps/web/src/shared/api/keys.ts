@@ -36,6 +36,7 @@ export const qk = {
   },
   admin: {
     all: () => ['admin'] as const,
+    dashboard: (days: 1 | 7 | 30) => ['admin', 'dashboard', days] as const,
     glossary: {
       all: () => ['admin', 'glossary'] as const,
       detail: (id: string) => ['admin', 'glossary', id] as const,
@@ -45,10 +46,25 @@ export const qk = {
       candidate: (id: string) => ['admin', 'memory', 'candidate', id] as const,
       item: (id: string) => ['admin', 'memory', 'item', id] as const,
       scopes: () => ['admin', 'memory', 'scopes'] as const,
-      longMemoryDocuments: (params?: { query?: string; scope_key?: string; status?: string; limit?: number; offset?: number }) =>
-        ['admin', 'memory', 'long-memory', 'documents', params] as const,
-      longMemoryDocument: (id: string) => ['admin', 'memory', 'long-memory', 'documents', id] as const,
-      longMemoryDocumentTriples: (id: string, offset: number) => ['admin', 'memory', 'long-memory', 'documents', id, 'triples', offset] as const,
+      longMemoryDocuments: (params?: {
+        query?: string;
+        scope_key?: string;
+        status?: string;
+        limit?: number;
+        offset?: number;
+      }) => ['admin', 'memory', 'long-memory', 'documents', params] as const,
+      longMemoryDocument: (id: string) =>
+        ['admin', 'memory', 'long-memory', 'documents', id] as const,
+      longMemoryDocumentTriples: (id: string, offset: number) =>
+        [
+          'admin',
+          'memory',
+          'long-memory',
+          'documents',
+          id,
+          'triples',
+          offset,
+        ] as const,
       termCatalog: () => ['admin', 'memory', 'term-catalog'] as const,
       review: () => ['admin', 'memory', 'staging-review'] as const,
       candidateEvidence: (id: string) =>
@@ -64,7 +80,7 @@ export const qk = {
     },
     tenants: {
       all: () => ['admin', 'tenants'] as const,
-      list: (params?: { page?: number }) =>
+      list: (params?: { page?: number; size?: number; search?: string; include_deprecated?: boolean; is_active?: boolean }) =>
         ['admin', 'tenants', 'list', params] as const,
       detail: (id: string) => ['admin', 'tenants', id] as const,
       facts: (id: string) => ['admin', 'tenants', id, 'facts'] as const,
@@ -170,6 +186,7 @@ export const qk = {
     credentials: (level: 'user' | 'tenant') =>
       ['profile', 'credentials', level] as const,
     credentialInstances: () => ['profile', 'credential-instances'] as const,
+    tenantManagement: (tenantId: string) => ['profile', 'tenant-management', tenantId] as const,
   },
   rbac: {
     all: () => ['rbac'] as const,
@@ -203,9 +220,11 @@ export const qk = {
     runPlans: (runId: string, status?: string) =>
       ['plans', 'run', runId, status ?? 'all'] as const,
   },
+  memory: {
+    scopeCatalog: () => ['memory', 'scope-catalog'] as const,
+  },
   collections: {
     all: () => ['collections'] as const,
-    memoryScopeCatalog: () => ['collections', 'memory-scope-catalog'] as const,
     appList: (params?: { active_only?: boolean }) =>
       ['collections', 'app-list', params] as const,
     adminList: (params?: {
@@ -213,6 +232,8 @@ export const qk = {
       size?: number;
       tenant_id?: string;
       is_active?: boolean;
+      include_deprecated?: boolean;
+      search?: string;
     }) => ['collections', 'admin-list', params] as const,
     presets: () => ['collections', 'type-presets'] as const,
     detail: (slug: string) => ['collections', 'detail', slug] as const,
@@ -228,17 +249,14 @@ export const qk = {
         tenant_id?: string;
       }
     ) => ['collections', 'data', slug, params] as const,
+    documentsRoot: (id: string) => ['collections', 'documents', id] as const,
     documents: (
       id: string,
       params?: { page?: number; size?: number; status?: string; query?: string }
     ) => ['collections', 'documents', id, params] as const,
-    projectMemoryOverview: (params?: Record<string, unknown>) =>
-      ['collections', 'project-memory', 'overview', params] as const,
-    projectMemoryProject: (
-      projectKey: string,
-      params?: Record<string, unknown>
-    ) =>
-      ['collections', 'project-memory', 'project', projectKey, params] as const,
+    documentStatus: (id: string) => ['collections', 'doc-status', id] as const,
+    templateStatus: (collectionId: string, rowId: string) =>
+      ['collections', 'template-status', collectionId, rowId] as const,
     glossaryAll: () => ['collections', 'glossary', 'overview'] as const,
     glossaryOverview: (params?: Record<string, unknown>) =>
       ['collections', 'glossary', 'overview', params] as const,

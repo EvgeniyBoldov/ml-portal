@@ -17,7 +17,7 @@ export interface PaginatedResponse<T> {
   pagination?: Pagination;
 }
 
-export interface ApiResponse<T = any> {
+export interface ApiResponse<T = unknown> {
   data?: T;
   error?: {
     code: string;
@@ -72,27 +72,6 @@ export interface ChatTagsUpdateRequest {
   tags: string[];
 }
 
-export interface ChatMessageCreateRequest {
-  content: string;
-  use_rag?: boolean;
-  response_stream?: boolean;
-  execution_mode?: ExecutionMode;
-  artifact_ids?: string[];
-  confirmation_tokens?: string[];
-}
-
-export interface ChatMessageResponse {
-  id: string;
-  chat_id: string;
-  role: 'user' | 'assistant' | 'system';
-  content: string | Record<string, unknown>;
-  model?: string;
-  tokens_in?: number;
-  tokens_out?: number;
-  meta?: Record<string, unknown>;
-  created_at: string;
-}
-
 export interface User {
   id: string;
   email: string;
@@ -106,7 +85,6 @@ export interface LoginResponse {
   access_token: string;
   token_type: string;
   user: User;
-  refresh_token?: string;
   expires_in?: number;
 }
 

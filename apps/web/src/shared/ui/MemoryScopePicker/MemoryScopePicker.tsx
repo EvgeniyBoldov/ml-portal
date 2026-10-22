@@ -1,7 +1,7 @@
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 
-import { collectionsApi } from '@/shared/api/collections';
+import { memoryScopesApi } from '@/shared/api/memoryScopes';
 import { qk } from '@/shared/api/keys';
 import Checkbox from '@/shared/ui/Checkbox';
 import Button from '@/shared/ui/Button';
@@ -26,8 +26,8 @@ export function MemoryScopePicker({
   inheritedKeys = [],
 }: MemoryScopePickerProps) {
   const catalog = useQuery({
-    queryKey: qk.collections.memoryScopeCatalog(),
-    queryFn: collectionsApi.getMemoryScopeCatalog,
+    queryKey: qk.memory.scopeCatalog(),
+    queryFn: memoryScopesApi.list,
     staleTime: 30_000,
     gcTime: 5 * 60_000,
     retry: 1,
@@ -57,9 +57,7 @@ export function MemoryScopePicker({
           {readOnly ? (
             <p>
               {value
-                .map(
-                  key => scopes.find(scope => scope.key === key)?.name ?? key
-                )
+                .map(key => scopes.find(scope => scope.key === key)?.name ?? key)
                 .join(', ') || 'Не выбраны'}
             </p>
           ) : (
@@ -86,14 +84,10 @@ export function MemoryScopePicker({
                   checked
                   disabled={disabled}
                   description="Проект больше недоступен — снимите выбор"
-                  onChange={() =>
-                    onChange(value.filter(selected => selected !== key))
-                  }
+                  onChange={() => onChange(value.filter(selected => selected !== key))}
                 />
               ))}
-              {!scopes.length && (
-                <p className={styles.hint}>Нет доступных проектов</p>
-              )}
+              {!scopes.length && <p className={styles.hint}>Нет доступных проектов</p>}
             </>
           )}
           {inheritedKeys.length > 0 && (

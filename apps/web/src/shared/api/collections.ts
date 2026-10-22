@@ -30,7 +30,7 @@ export interface BackendCollectionField {
 
 export interface CollectionField extends Partial<BackendCollectionField> {
   name: string;
-  type?: 'text' | 'integer' | 'float' | 'boolean' | 'datetime' | 'date' | 'file';
+  type?: BackendCollectionField['data_type'];
   required: boolean;
   search_modes: SearchMode[];
   description?: string;
@@ -155,74 +155,6 @@ export interface CollectionListResponse {
   has_more?: boolean;
 }
 
-export interface ProjectMemoryProject {
-  key: string;
-  name: string;
-  aliases: string[];
-  status_counts: Record<string, number>;
-  updated_at: string | null;
-}
-
-export interface ProjectCatalogItem {
-  key: string;
-  name: string;
-  aliases: string[];
-}
-
-export interface MemoryScopeCatalogItem {
-  id: string;
-  scope_type: 'project' | 'team';
-  key: string;
-  name: string;
-  aliases: string[];
-  is_all: boolean;
-}
-
-export interface ProjectMemoryOverviewResponse {
-  projects: ProjectMemoryProject[];
-  total: number;
-  limit?: number;
-  offset?: number;
-}
-
-export interface ProjectMemoryItem {
-  id: string;
-  subject: string;
-  value: string;
-  content: Record<string, unknown>;
-  kind: string;
-  status: string;
-  observed_at: string;
-  last_verified_at: string;
-  applicability: Record<string, unknown>;
-  source_count: number;
-  evidence_section_ids: string[];
-}
-
-export interface ProjectMemoryProjectDetailResponse {
-  project: ProjectMemoryProject;
-  items: ProjectMemoryItem[];
-  total?: number;
-  limit?: number;
-  offset?: number;
-}
-
-export interface GlobalMemoryOverviewResponse {
-  items: ProjectMemoryItem[];
-  total: number;
-  limit: number;
-  offset: number;
-}
-
-export interface ProjectMemoryEvidencePreview {
-  document_id: string;
-  section_id: string;
-  label: string;
-  start_offset: number;
-  end_offset: number;
-  excerpt: string;
-}
-
 export interface GlossaryCatalogTerm {
   canonical_term: string;
   aliases: string[];
@@ -280,7 +212,7 @@ export interface UpdateCollectionRequest {
   name?: string;
   is_active?: boolean;
   memory_enabled?: boolean;
-  data_instance_id?: string | null;
+  vector_config?: VectorConfig | null;
   table_name?: string | null;
   table_schema?: Record<string, unknown> | null;
   schema_ops?: SchemaOperation[];
@@ -428,7 +360,7 @@ export interface CollectionDocumentsResponse {
   page: number;
   size: number;
   has_more: boolean;
-  stats?: { total: number; ready: number; processing: number; failed: number; uploaded: number };
+  stats?: { total: number; ready: number; processing: number; partial: number; failed: number; uploaded: number; archived: number };
 }
 
 export interface CollectionReindexResponse {
@@ -485,10 +417,10 @@ function inferSearchModes(field: BackendCollectionField): SearchMode[] {
       modes.push('exact');
     }
   }
-  if (field.sortable) {
+  if (field.sortable && field.data_type !== 'file' && field.data_type !== 'json') {
     modes.push('range');
   }
-  if (field.used_in_retrieval) {
+  if (field.used_in_retrieval && field.data_type === 'text') {
     modes.push('vector');
   }
   return Array.from(new Set(modes));
@@ -514,12 +446,7 @@ function toFrontendField(field: CollectionField | BackendCollectionField): Colle
   const normalized = field as BackendCollectionField;
   return {
     ...normalized,
-    type:
-      normalized.data_type === 'string' ||
-      normalized.data_type === 'json' ||
-      normalized.data_type === 'enum'
-        ? 'text'
-        : normalized.data_type,
+    type: normalized.data_type,
     search_modes:
       'search_modes' in field && Array.isArray((field as CollectionField).search_modes)
         ? (field as CollectionField).search_modes
@@ -547,6 +474,7 @@ export const collectionsApi = {
     tenant_id?: string;
     is_active?: boolean;
     include_deprecated?: boolean;
+    search?: string;
   }): Promise<CollectionListResponse> => {
     const searchParams = new URLSearchParams();
     if (params?.page) searchParams.set('page', String(params.page));
@@ -556,6 +484,7 @@ export const collectionsApi = {
       searchParams.set('is_active', String(params.is_active));
     if (params?.include_deprecated !== undefined)
       searchParams.set('include_deprecated', String(params.include_deprecated));
+    if (params?.search?.trim()) searchParams.set('search', params.search.trim());
 
     const query = searchParams.toString();
     const response = await apiRequest<CollectionListResponse>(
@@ -819,46 +748,6 @@ export const collectionsApi = {
     return toFrontendCollection(collection);
   },
 
-  getProjectMemoryOverview: async (params?: { query?: string; state?: string }): Promise<ProjectMemoryOverviewResponse> => {
-    const search = new URLSearchParams();
-    if (params?.query) search.set('query', params.query);
-    if (params?.state) search.set('state', params.state);
-    return apiRequest<ProjectMemoryOverviewResponse>(`/collections/project-memory${search.toString() ? `?${search}` : ''}`);
-  },
-
-  getProjectCatalog: async (): Promise<ProjectCatalogItem[]> =>
-    apiRequest<ProjectCatalogItem[]>('/collections/project-memory/catalog'),
-
-  getMemoryScopeCatalog: async (): Promise<MemoryScopeCatalogItem[]> =>
-    apiRequest<MemoryScopeCatalogItem[]>('/collections/project-memory/scope-catalog'),
-
-  getProjectMemoryProject: async (
-    projectKey: string,
-    params?: { query?: string; item_type?: string; state?: string; limit?: number; offset?: number },
-  ): Promise<ProjectMemoryProjectDetailResponse> =>
-    apiRequest<ProjectMemoryProjectDetailResponse>(`/collections/project-memory/projects/${encodeURIComponent(projectKey)}${(() => {
-      const search = new URLSearchParams();
-      if (params?.query) search.set('query', params.query);
-      if (params?.item_type) search.set('item_type', params.item_type);
-      if (params?.state) search.set('state', params.state);
-      if (params?.limit !== undefined) search.set('limit', String(params.limit));
-      if (params?.offset !== undefined) search.set('offset', String(params.offset));
-      return search.toString() ? `?${search}` : '';
-    })()}`),
-
-  getProjectMemoryEvidence: async (itemId: string, sectionId: string): Promise<ProjectMemoryEvidencePreview> =>
-    apiRequest<ProjectMemoryEvidencePreview>(`/collections/project-memory/items/${encodeURIComponent(itemId)}/evidence/${encodeURIComponent(sectionId)}`),
-
-  getGlobalMemoryOverview: async (params?: { query?: string; item_type?: string; state?: string; limit?: number; offset?: number }): Promise<GlobalMemoryOverviewResponse> => {
-    const search = new URLSearchParams();
-    if (params?.query) search.set('query', params.query);
-    if (params?.item_type) search.set('item_type', params.item_type);
-    if (params?.state) search.set('state', params.state);
-    if (params?.limit !== undefined) search.set('limit', String(params.limit));
-    if (params?.offset !== undefined) search.set('offset', String(params.offset));
-    return apiRequest<GlobalMemoryOverviewResponse>(`/collections/global-memory${search.toString() ? `?${search}` : ''}`);
-  },
-
   getGlossaryOverview: async (params?: { query?: string; limit?: number; offset?: number }): Promise<GlossaryOverviewResponse> => {
     const search = new URLSearchParams();
     if (params?.query) search.set('query', params.query);
@@ -1023,6 +912,7 @@ export const collectionsApi = {
   },
 
   // Document status & ingest (scoped to collection, not RAG)
+  /** @deprecated Manual LongMemory extraction is retired; the server returns HTTP 410. */
   addDocumentToMemory: async (collectionId: string, docId: string): Promise<{ status: string; operation_id: string }> => {
     return apiRequest(`/collections/${collectionId}/docs/${docId}/memory`, { method: 'POST' });
   },
