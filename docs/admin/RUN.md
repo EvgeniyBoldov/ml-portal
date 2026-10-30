@@ -44,6 +44,25 @@ refreshes that address automatically. After editing nginx configuration, run
 - Docling Serve API (локальный HTTP): `http://localhost:8016/docs`
 - Docling playground: `http://localhost:8016/ui`
 
+### Visual review in Chromium
+
+The `chromium-review` container keeps a headless Chromium available over the
+local DevTools port. To capture a page, run the helper from the frontend
+container:
+
+```bash
+docker compose up -d chromium-review
+docker compose exec -T frontend node scripts/visual-review.mjs \
+  http://nginx:8080/gpt/collections collections
+```
+
+Screenshots are saved under `apps/web/test-results/visual-review/`. The helper
+removes screenshots older than seven days and keeps at most 20 recent captures.
+The DevTools endpoint is available only on the host at `127.0.0.1:9222`.
+For the local visual-review environment, sign in with `admin` / `admin123`.
+The Chromium profile is persistent, so the session remains available between
+container restarts.
+
 ### Docling Serve
 
 Сервис `docling` использует официальный CPU-образ
@@ -90,6 +109,14 @@ as container environments. Native memory uses registry-default models via API
 callbacks, so production does not need the dev Qwen IP in worker settings.
 Keep `hipporag_data` across deployments and include it in backups; the volume
 stores the corpus, graph and extraction caches. See [Environment Setup](ENV.md).
+
+The release script builds and pushes every image service declared in
+`docker-compose.build.yml`; it does not maintain a second image list.
+`APPLICATION_SERVICES` and `STATEFUL_SERVICES` in `release.env` define which
+production services are validated, pulled, stopped, and started. The release
+job carries these values into each new release file, so rollback uses the service
+groups associated with that release. Add a new runtime service to the appropriate
+list in `release.env.example`; deploy functions use the release's values.
 
 Локальные модели для русских документов: `emb-bge` обслуживает `BAAI/bge-m3`
 (1024 измерения, 8192 токена), `rerank-bge` — `BAAI/bge-reranker-v2-m3`

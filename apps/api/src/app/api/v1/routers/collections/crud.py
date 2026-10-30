@@ -8,14 +8,25 @@ from typing import List, Optional
 import uuid
 
 from fastapi import APIRouter, HTTPException, Depends, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import db_uow, get_current_user, resolve_active_user_tenant_ids
 from app.core.security import UserCtx
 from app.core.logging import get_logger
 from app.models.collection import Collection
+from app.schemas.collections_public import (
+    CollectionCapabilities,
+    PublicCollectionCount,
+    PublicCollectionSource,
+    CollectionWorkspacesResponse,
+    PublishedCollectionVersion,
+)
 from app.agents.runtime_rbac_resolver import RuntimeRbacResolver
+from app.services.collection_public_service import (
+    CollectionPublicService,
+    build_collection_display_metadata,
+)
 from app.services.collection_service import CollectionService
 from app.services.permission_service import PermissionService
 
@@ -27,25 +38,68 @@ router = APIRouter()
 async def _build_collection_response(
     service: CollectionService,
     collection,
+    *,
+    user: UserCtx | None = None,
 ) -> CollectionResponse:
-    if str(getattr(collection, "collection_type", "") or "") == "template":
+    raw_collection_type = getattr(collection, "collection_type", "")
+    collection_type = str(getattr(raw_collection_type, "value", raw_collection_type) or "")
+    is_external = collection_type in {"api", "sql"}
+    if collection_type == "template":
         await service.ensure_contract_fields_present(collection, ensure_vector_infra=False)
-    snapshot = await service.sync_collection_status(collection, persist=False)
-    effective_total_rows = await service.get_effective_total_rows(collection)
+
+    if is_external:
+        status = "unknown"
+        status_details = None
+        effective_total_rows = 0  # Retained for older clients; external count is explicitly unknown below.
+        count = PublicCollectionCount()
+    else:
+        snapshot = await service.sync_collection_status(collection, persist=False)
+        status = snapshot["status"]
+        status_details = snapshot["details"]
+        effective_total_rows = await service.get_effective_total_rows(collection)
+        count_kind, count_unit = {
+            "document": ("documents", "документов"),
+            "template": ("templates", "шаблонов"),
+        }.get(collection_type, ("rows", "строк"))
+        count = PublicCollectionCount(
+            value=effective_total_rows,
+            kind=count_kind,
+            unit=count_unit,
+        )
+
+    display = build_collection_display_metadata(collection)
+    if user is None:
+        capabilities = CollectionCapabilities()
+        capability_reasons = {"can_edit_content": "editing_permission_required"}
+    else:
+        capabilities, capability_reasons = await CollectionPublicService(session=service.session).build_capabilities(
+            collection,
+            user_id=str(user.id),
+            collection_allowed=True,
+        )
+
     return CollectionResponse(
         id=collection.id,
-        collection_type=collection.collection_type,
+        tenant_id=collection.tenant_id,
+        collection_type=collection_type,
         slug=collection.slug,
         name=collection.name,
         fields=collection.fields,
-        status=snapshot["status"],
-        status_details=snapshot["details"],
+        status=status,
+        status_details=status_details,
         total_rows=effective_total_rows,
         is_active=collection.is_active,
         memory_enabled=bool(getattr(collection, "memory_enabled", False)),
         has_vector_search=collection.has_vector_search,
         created_at=collection.created_at.isoformat(),
         updated_at=collection.updated_at.isoformat(),
+        source=display.source,
+        description=display.description,
+        purpose=display.purpose,
+        version=display.version,
+        count=count,
+        capabilities=capabilities,
+        capability_reasons=capability_reasons,
     )
 
 
@@ -120,6 +174,7 @@ async def _resolve_requested_tenant_id(
 
 class CollectionResponse(BaseModel):
     id: uuid.UUID
+    tenant_id: uuid.UUID
     collection_type: str = "table"
     slug: str
     name: str
@@ -132,6 +187,13 @@ class CollectionResponse(BaseModel):
     has_vector_search: bool = False
     created_at: str
     updated_at: str
+    source: PublicCollectionSource | None = None
+    description: str | None = None
+    purpose: str | None = None
+    version: PublishedCollectionVersion | None = None
+    count: PublicCollectionCount = Field(default_factory=PublicCollectionCount)
+    capabilities: CollectionCapabilities = Field(default_factory=CollectionCapabilities)
+    capability_reasons: dict[str, str] = Field(default_factory=dict)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -167,9 +229,19 @@ async def list_collections(
         )
     ]
 
-    items = [await _build_collection_response(service, c) for c in collections]
+    items = [await _build_collection_response(service, c, user=user) for c in collections]
 
     return CollectionListResponse(items=items, total=len(items))
+
+
+@router.get("/workspaces", response_model=CollectionWorkspacesResponse)
+async def list_collection_workspaces(
+    session: AsyncSession = Depends(db_uow),
+    user: UserCtx = Depends(get_current_user),
+) -> CollectionWorkspacesResponse:
+    """List active tenant workspaces available to the current user."""
+    workspaces = await CollectionPublicService(session).workspaces(str(user.id))
+    return CollectionWorkspacesResponse(items=workspaces)
 
 
 @router.get("/{slug}", response_model=CollectionResponse)
@@ -182,7 +254,7 @@ async def get_collection(
     """Get a collection by slug inside the resolved tenant scope."""
     service = CollectionService(session)
     resolved_tenant_id = await _resolve_requested_tenant_id(session, user, tenant_id)
-    collection = await service.get_by_slug(slug)
+    collection = await service.get_by_slug(slug, include_inactive=True)
 
     if not collection:
         raise HTTPException(status_code=404, detail=f"Collection '{slug}' not found")
@@ -190,4 +262,4 @@ async def get_collection(
         raise HTTPException(status_code=404, detail=f"Collection '{slug}' not found")
     await require_collection_permission(session, user, collection)
 
-    return await _build_collection_response(service, collection)
+    return await _build_collection_response(service, collection, user=user)
