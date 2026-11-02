@@ -151,6 +151,8 @@ services:
     extra_hosts:
       - "dcbox.rt-dc.ru:10.100.52.196"
       - "relay-ailab.rt-dc.ru:10.148.14.12"
+      - "ml-infererce-service.rt-dc.ru:10.148.14.13"
+      - "wiki.rt-dc.ru:10.100.200.21"
 
   # ===========================================================================
   # FRONTEND (static, served by `serve`)
@@ -224,6 +226,9 @@ services:
       - ATLASSIAN_MCP_ENABLED_TOOLS=${ATLASSIAN_JIRA_MCP_ENABLED_TOOLS:-jira_search,jira_get_issue,jira_get_project_issues}
       - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
       - ATLASSIAN_MCP_TIMEOUT_SECONDS=${ATLASSIAN_MCP_TIMEOUT_SECONDS:-120}
+    extra_hosts:
+      - "ml-infererce-service.rt-dc.ru:10.148.14.13"
+      - "wiki.rt-dc.ru:10.100.200.21"
 
   atlassian-confluence-mcp:
     image: 127.0.0.1:5001/mcp-atlassian:${APP_IMAGE_TAG}
