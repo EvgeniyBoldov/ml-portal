@@ -28,7 +28,7 @@ x-api-image: &api-image 127.0.0.1:5001/api:${APP_IMAGE_TAG}
 x-extra-hosts: &extra-hosts
   dcbox.rt-dc.ru: "10.100.52.196"
   relay-ailab.rt-dc.ru: "10.148.14.12"
-  ml-infererce-service.rt-dc.ru: "10.148.14.13"
+  ml-inference-service.rt-dc.ru: "10.148.14.13"
   wiki.rt-dc.ru: "10.100.200.21"
   tasks.rt-dc.ru: "10.100.200.20"
 
