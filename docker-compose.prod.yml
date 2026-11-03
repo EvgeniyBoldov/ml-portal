@@ -32,6 +32,12 @@ x-extra-hosts: &extra-hosts
   wiki.rt-dc.ru: "10.100.200.21"
   tasks.rt-dc.ru: "10.100.200.20"
 
+# Host CA bundle (/etc/ssl/certs store already contains internal roots) is mounted
+# directly over the containers' default trust paths (OpenSSL + certifi),
+# so no per-service environment is needed.
+x-ca-openssl: &ca-openssl ${CA_BUNDLE_FILE:-/etc/ssl/certs/ca-certificates.crt}:/etc/ssl/certs/ca-certificates.crt:ro
+x-ca-certifi: &ca-certifi ${CA_BUNDLE_FILE:-/etc/ssl/certs/ca-certificates.crt}:/usr/local/lib/python3.11/site-packages/certifi/cacert.pem:ro
+
 services:
 
   # ===========================================================================
@@ -136,10 +142,13 @@ services:
     volumes:
       # Models are stored on the host, not baked into the image
       - ${MODELS_ROOT:-/srv/ml-portal/models_llm}:/app/models_llm:ro
+      - *ca-openssl
+      - *ca-certifi
     env_file: ${PROD_ENV_FILE}
     environment:
       - PYTHONPATH=/app
       - MODELS_ROOT=/app/models_llm
+
     depends_on:
       postgres:
         condition: service_healthy
@@ -186,6 +195,10 @@ services:
       - VERIFY_SSL=false
       - NETBOX_TIMEOUT_SECONDS=20
       - MCP_SECRET_BROKER_TIMEOUT_SECONDS=10
+
+    volumes:
+      - *ca-openssl
+      - *ca-certifi
     extra_hosts:
       <<: *extra-hosts
       host.docker.internal: "host-gateway"
@@ -199,6 +212,10 @@ services:
       - DB_DSN=postgres://${REMOTE_POSTGRES_USER}:${REMOTE_POSTGRES_PASSWORD}@${REMOTE_POSTGRES_HOST:-postgres-remote}:5432/${REMOTE_POSTGRES_DB}?sslmode=disable
       - DB_READONLY=true
       - DB_MAX_ROWS=200
+
+    volumes:
+      - *ca-openssl
+      - *ca-certifi
     depends_on:
       postgres-remote:
         condition: service_healthy
@@ -213,6 +230,9 @@ services:
        - JIRA_TIMEOUT_SECONDS=${JIRA_TIMEOUT_SECONDS:-20}
        - JIRA_MCP_MAX_RESULTS=${JIRA_MCP_MAX_RESULTS:-50}
        - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
+     volumes:
+       - *ca-openssl
+       - *ca-certifi
      extra_hosts: *extra-hosts
 
   atlassian-jira-mcp:
@@ -230,6 +250,10 @@ services:
       - ATLASSIAN_MCP_ENABLED_TOOLS=${ATLASSIAN_JIRA_MCP_ENABLED_TOOLS:-jira_search,jira_get_issue,jira_get_project_issues}
       - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
       - ATLASSIAN_MCP_TIMEOUT_SECONDS=${ATLASSIAN_MCP_TIMEOUT_SECONDS:-120}
+
+    volumes:
+      - *ca-openssl
+      - *ca-certifi
     extra_hosts: *extra-hosts
 
   atlassian-confluence-mcp:
@@ -249,6 +273,10 @@ services:
       - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
       - ATLASSIAN_MCP_TIMEOUT_SECONDS=${ATLASSIAN_MCP_TIMEOUT_SECONDS:-120}
 
+    volumes:
+      - *ca-openssl
+      - *ca-certifi
+
   ml-inference-mcp:
     image: 127.0.0.1:5001/mcp-ml-inference:${APP_IMAGE_TAG}
     <<: *restart
@@ -261,6 +289,10 @@ services:
       - ML_INFERENCE_MAX_MODELS_PER_PAGE=${ML_INFERENCE_MAX_MODELS_PER_PAGE:-100}
       - ML_INFERENCE_MAX_RESPONSE_BYTES=${ML_INFERENCE_MAX_RESPONSE_BYTES:-262144}
       - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
+
+    volumes:
+      - *ca-openssl
+      - *ca-certifi
 
   # ===========================================================================
   # EMBEDDING SERVICE
@@ -387,9 +419,12 @@ services:
     <<: *restart
     volumes:
       - ${MODELS_ROOT:-/srv/ml-portal/models_llm}:/models_llm:ro
+      - *ca-openssl
+      - *ca-certifi
     env_file: ${PROD_ENV_FILE}
     environment:
       - PYTHONPATH=/app
+
     depends_on:
       postgres:
         condition: service_healthy
@@ -406,10 +441,14 @@ services:
     image: 127.0.0.1:5001/worker:${APP_IMAGE_TAG}
     <<: *restart
     extra_hosts: *extra-hosts
+    volumes:
+      - *ca-openssl
+      - *ca-certifi
     env_file: ${PROD_ENV_FILE:?PROD_ENV_FILE is required}
     environment:
       - PYTHONPATH=/app
       - TOOL_RESULTS_DB_URL=${TOOL_RESULTS_DB_URL:?TOOL_RESULTS_DB_URL is required}
+
     depends_on:
       postgres:
         condition: service_healthy
