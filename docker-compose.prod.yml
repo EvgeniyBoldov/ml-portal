@@ -24,6 +24,14 @@ x-restart: &restart
 x-api-image: &api-image 127.0.0.1:5001/api:${APP_IMAGE_TAG}
 # x-worker-image: &worker-image 127.0.0.1:5001/worker:${APP_IMAGE_TAG}
 
+# Mapping form allows per-service additions via the YAML merge key (<<:).
+x-extra-hosts: &extra-hosts
+  dcbox.rt-dc.ru: "10.100.52.196"
+  relay-ailab.rt-dc.ru: "10.148.14.12"
+  ml-infererce-service.rt-dc.ru: "10.148.14.13"
+  wiki.rt-dc.ru: "10.100.200.21"
+  tasks.rt-dc.ru: "10.100.200.20"
+
 services:
 
   # ===========================================================================
@@ -148,11 +156,7 @@ services:
       timeout: 10s
       retries: 3
       start_period: 40s
-    extra_hosts:
-      - "dcbox.rt-dc.ru:10.100.52.196"
-      - "relay-ailab.rt-dc.ru:10.148.14.12"
-      - "ml-infererce-service.rt-dc.ru:10.148.14.13"
-      - "wiki.rt-dc.ru:10.100.200.21"
+    extra_hosts: *extra-hosts
 
   # ===========================================================================
   # FRONTEND (static, served by `serve`)
@@ -161,6 +165,7 @@ services:
   frontend:
     image: 127.0.0.1:5001/frontend:${APP_IMAGE_TAG}
     <<: *restart
+    extra_hosts: *extra-hosts
     healthcheck:
       test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/"]
       interval: 30s
@@ -182,13 +187,13 @@ services:
       - NETBOX_TIMEOUT_SECONDS=20
       - MCP_SECRET_BROKER_TIMEOUT_SECONDS=10
     extra_hosts:
-      - "host.docker.internal:host-gateway"
-      - "dcbox.rt-dc.ru:10.100.52.196"
-      - "relay-ailab.rt-dc.ru:10.148.14.12"
+      <<: *extra-hosts
+      host.docker.internal: "host-gateway"
 
   dbhub-mcp:
     image: 127.0.0.1:5001/mcp-sql:${APP_IMAGE_TAG}
     <<: *restart
+    extra_hosts: *extra-hosts
     environment:
       - PORT=8080
       - DB_DSN=postgres://${REMOTE_POSTGRES_USER}:${REMOTE_POSTGRES_PASSWORD}@${REMOTE_POSTGRES_HOST:-postgres-remote}:5432/${REMOTE_POSTGRES_DB}?sslmode=disable
@@ -208,8 +213,7 @@ services:
        - JIRA_TIMEOUT_SECONDS=${JIRA_TIMEOUT_SECONDS:-20}
        - JIRA_MCP_MAX_RESULTS=${JIRA_MCP_MAX_RESULTS:-50}
        - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
-     extra_hosts:
-       - "tasks.rt-dc.ru:10.100.200.20"
+     extra_hosts: *extra-hosts
 
   atlassian-jira-mcp:
     image: 127.0.0.1:5001/mcp-atlassian:${APP_IMAGE_TAG}
@@ -226,13 +230,12 @@ services:
       - ATLASSIAN_MCP_ENABLED_TOOLS=${ATLASSIAN_JIRA_MCP_ENABLED_TOOLS:-jira_search,jira_get_issue,jira_get_project_issues}
       - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
       - ATLASSIAN_MCP_TIMEOUT_SECONDS=${ATLASSIAN_MCP_TIMEOUT_SECONDS:-120}
-    extra_hosts:
-      - "ml-infererce-service.rt-dc.ru:10.148.14.13"
-      - "wiki.rt-dc.ru:10.100.200.21"
+    extra_hosts: *extra-hosts
 
   atlassian-confluence-mcp:
     image: 127.0.0.1:5001/mcp-atlassian:${APP_IMAGE_TAG}
     <<: *restart
+    extra_hosts: *extra-hosts
     environment:
       - PORT=8080
       - JIRA_URL=
@@ -249,6 +252,7 @@ services:
   ml-inference-mcp:
     image: 127.0.0.1:5001/mcp-ml-inference:${APP_IMAGE_TAG}
     <<: *restart
+    extra_hosts: *extra-hosts
     environment:
       - PORT=8080
       - VERIFY_SSL=${ML_INFERENCE_VERIFY_SSL:-true}
@@ -265,6 +269,7 @@ services:
   emb:
     image: 127.0.0.1:5001/emb:${APP_IMAGE_TAG}
     <<: *restart
+    extra_hosts: *extra-hosts
     environment:
       - EMB_MODEL_PATH=/models_llm/all-MiniLM-L6-v2
       - EMB_BATCH_SIZE=32
@@ -282,6 +287,7 @@ services:
   emb2:
     image: 127.0.0.1:5001/emb:${APP_IMAGE_TAG}
     <<: *restart
+    extra_hosts: *extra-hosts
     environment:
       - EMB_MODEL_PATH=/models_llm/bge-m3
       - EMB_BATCH_SIZE=32
@@ -324,6 +330,7 @@ services:
   rerank:
     image: 127.0.0.1:5001/rerank:${APP_IMAGE_TAG}
     <<: *restart
+    extra_hosts: *extra-hosts
     environment:
       - RERANK_MODEL_PATH=/models_llm/ms-marco-MiniLM-L6-v2
     volumes:
@@ -338,6 +345,7 @@ services:
   rerank2:
     image: 127.0.0.1:5001/rerank:${APP_IMAGE_TAG}
     <<: *restart
+    extra_hosts: *extra-hosts
     environment:
       - RERANK_MODEL_PATH=/models_llm/BAAI--bge-reranker-v2-m3
     volumes:
@@ -352,6 +360,7 @@ services:
   hipporag:
     image: 127.0.0.1:5001/hipporag:${APP_IMAGE_TAG}
     <<: *restart
+    extra_hosts: *extra-hosts
     environment:
       HIPPO_DATA_DIR: /data
       HIPPO_CHUNK_TOKENS: ${HIPPO_CHUNK_TOKENS:-480}
@@ -391,13 +400,12 @@ services:
       qdrant:
         condition: service_started
     command: ["celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--concurrency=4", "--max-tasks-per-child=100"]
-    extra_hosts:
-      - "dcbox.rt-dc.ru:10.100.52.196"
-      - "relay-ailab.rt-dc.ru:10.148.14.12"
+    extra_hosts: *extra-hosts
 
   beat:
     image: 127.0.0.1:5001/worker:${APP_IMAGE_TAG}
     <<: *restart
+    extra_hosts: *extra-hosts
     env_file: ${PROD_ENV_FILE:?PROD_ENV_FILE is required}
     environment:
       - PYTHONPATH=/app
@@ -424,6 +432,7 @@ services:
   flower:
     image: 127.0.0.1:5001/flower:2.0.1
     <<: *restart
+    extra_hosts: *extra-hosts
     environment:
       FLOWER_BASIC_AUTH: ${DEFAULT_ADMIN_LOGIN}:${DEFAULT_ADMIN_PASSWORD}
       FLOWER_PORT: 5555
@@ -443,6 +452,7 @@ services:
   nginx:
     image: 127.0.0.1:5001/nginx:1.25-alpine
     <<: *restart
+    extra_hosts: *extra-hosts
     ports:
       - "${NGINX_PORT_HTTP:-80}:80"
       - "${NGINX_PORT_HTTPS:-443}:443"
