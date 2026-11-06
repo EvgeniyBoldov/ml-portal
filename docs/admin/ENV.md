@@ -149,6 +149,7 @@ variables. The separate experimental `server:app` remains in the source tree.
 ## MinIO / S3
 - `MINIO_ROOT_USER` — root user MinIO.
 - `MINIO_ROOT_PASSWORD` — root password MinIO.
+- `MINIO_CONSOLE_PORT` — внешний HTTP-порт MinIO Console (по умолчанию `9002`).
 - `S3_ENDPOINT` — endpoint S3-совместимого хранилища.
 - `S3_ACCESS_KEY` — access key.
 - `S3_SECRET_KEY` — secret key.

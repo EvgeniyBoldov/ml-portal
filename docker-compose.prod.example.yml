@@ -152,6 +152,8 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
       MINIO_DOMAIN: ${MINIO_DOMAIN:-files.localhost}
+    ports:
+      - "${MINIO_CONSOLE_PORT:-9002}:9001"
     volumes:
       - minio_data:/data
     healthcheck:
