@@ -163,8 +163,7 @@ compatible and use the same SQL storage engine.
   An empty dataset has an empty schema; scalar records expose `value`.
   Schema delivery is paginated with `next_schema_offset`, `schema_total_columns`,
   `schema_matched_columns` and `schema_page_complete`. `query` accepts comma-separated
-  column-name search terms, without filtering records. The initial tool descriptor
-  uses this same column map. Keys retain spelling and case; SQL quoting is needed
+  column-name search terms, without filtering records. Keys retain spelling and case; SQL quoting is needed
   for punctuation or reserved words. Invalid PostgreSQL identifiers (empty, NUL,
   longer than 63 UTF-8 bytes) fail explicitly rather than being silently renamed.
 * `result.read(result_id, fields?, offset?, limit?, revision?)` reads a bounded
@@ -233,24 +232,36 @@ message remains available independently of diagnostic content.
 
 ## Model presentation
 
-Every stored result has a descriptor and `delivery=inline|stored`. Complete small
-payloads may accompany the descriptor. Large payloads expose bounded observed
-fields/SQL columns and valid JSON samples. Samples are examples, never coverage
-proofs. Oversized sample records are omitted rather than sliced into invalid JSON.
-Descriptions explain how to read, analyze, or fetch source pages next. Internal
-pagination arguments are not shown to the model. The column schema has priority
-over samples and SQL lineage in the context budget. Complete inline values take
-priority over optional descriptor metadata: if the combined reply exceeds the
-budget, runtime retries presentation with a compact identity/completeness
-descriptor. SQL replies then include complete rows without duplicating their
-schema, samples and lineage. If values still cannot fit, the model receives only
-a stored reference, never a clipped record. `tool_result.result_inline_complete`
-and its safe payload's `inline_complete` report this actual model presentation,
-rather than the store's preliminary eligibility. Storage `delivery=stored|direct`
-is a separate property from model `delivery=inline|stored`.
-Inline data is not duplicated as a sample. Catalog and tool descriptors both
-expose the same column contract,
-and nested fields can be inspected with result.read before using JSON operators.
+Model-facing dataset replies use a compact typed receipt: `status` (`ready` or
+`already_completed`), `result_id`, `revision`, and `source_coverage` (source
+completion, known source total and number of saved records). A reply contains
+complete `records` when they fit the allocated context budget, or a concrete
+`next_action` with the available workspace tool and arguments. Source completion
+refers to this selection, not completion of the agent's task. An empty records
+array is a real empty result. Unknown source coverage is not false.
+
+Ordinary receipts omit SQL schema pages, generic SQL examples, samples and
+redundant delivery/completeness flags. `result.describe` provides schema on demand.
+`result.read` reads saved records; it does not repeat the source operation. Its
+reply returns the effective `requested_fields` when a projection was selected;
+the formatter carries that projection together with `next_offset` and the
+dataset `revision` into the next `result.read` action. This keeps paging on
+the same saved view. Oversized records require a narrower projection; no partial
+record is presented as complete.
+The model presentation uses the actual allocated budget rather than the store's
+preliminary inline eligibility. Persistence limits remain independent.
+
+The complete journal/checkpoint transcript is retained. Model requests use a
+separate projection that preserves native assistant/tool call pairing and direct
+or otherwise unrecoverable evidence. Older recoverable dataset responses may be
+represented by compact receipts. The authorized, task-selected result inventory
+is refreshed before decisions, so new results and revisions are visible.
+Each outbound agent decision uses one projected request snapshot: that same
+message list and tool/schema options are sent to the provider, recorded in
+`llm_request` and `llm_turn.request_snapshot`, and used for fallback
+input-token estimation.
+The full journal transcript remains available for resume and audit, but is not
+reported as the content sent to the model.
 
 Before executing a batch of tool calls, runtime estimates the input room for
 the next model request with `inspect_context`, including current history, the
@@ -258,13 +269,25 @@ assistant tool-call message, placeholder tool replies, tool schemas,
 `tool_choice` and `response_format`, while preserving the configured output
 reserve. It uses the selected model's registry context window when available;
 otherwise it falls back to the default context window. The remaining input
-budget is divided evenly among calls in that batch. This is conservative: an
-unused share is not redistributed. Result serialization is checked against
-that per-call budget with the selected model's token estimator. Direct results
-are delivered whole when they fit; if they do not, the model receives an
-explicit `context_budget_exceeded` limitation and guidance to retry with a
-narrower request. Runtime does not silently clip direct JSON or move an
-oversized direct result into Result Store.
+budget is allocated across the batch after all operation results have
+completed. Runtime measures a minimum receipt and full formatted candidate for
+each redacted direct or stored result, reserves every minimum receipt first,
+then upgrades candidates in deterministic order by incremental token cost.
+This makes full results independent of tool-call order whenever their combined
+size fits. It re-formats existing result objects only: tools are not re-executed
+and results are not persisted again. Native tool replies keep their original
+call IDs. Bounded workspace readers receive the whole batch candidate allowance
+at execution time so an early large read does not discard rows before the
+presentation pass can reuse space left by a small sibling. The final assembled request, including history, tool schemas and
+response format, is checked again with `inspect_context`; if an upgrade does not
+fit, runtime falls back to minimum receipts, and if even those do not fit it
+returns the typed context-window error. The final `llm_request` snapshot is
+authoritative for the exact presentation the model received; the linked
+`tool_result_batch_projected` status reports final per-call inline coverage,
+while `tool_result` remains the execution result/event. Direct results are
+delivered whole when they fit; if they do not, the model receives an explicit
+`context_budget_exceeded` limitation. Runtime does not silently clip direct JSON
+or move an oversized direct result into Result Store.
 
 The same budget is passed to `result.describe`, `result.read`, and
 `result.analyze` projections. These readers return bounded pages and preserve
