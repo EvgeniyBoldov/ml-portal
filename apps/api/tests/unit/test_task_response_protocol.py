@@ -36,6 +36,8 @@ def test_runtime_artifact_needs_no_model_selection():
                     verified={"artifacts": [{"artifact_id": "f", "artifact_ref": "f"}]})
     assert result.outcome.value == "completed"
     assert result.attachments[0]["artifact_id"] == "f"
+    assert result.output_states["file"]["status"] == "unbound"
+    assert result.output_states["file"]["available_artifact_count"] == 1
     missing = reduce({"completion": "fulfilled", "answer": "File creation failed"}, outputs=[spec])
     assert missing.reason_code == "required_artifact_missing"
     assert missing.answer == "File creation failed"
@@ -55,11 +57,11 @@ def test_legacy_result_is_adapted_without_normalizing_values():
 
 def finish(store, plan_id, task_id, payload):
     from app.runtime.orchestrator_contracts import TaskExecutionReceipt
-    store.claim_task(plan_id, task_id)
-    request = TaskRequest.model_validate(store.task_request(plan_id, task_id))
+    claim = store.claim_task(plan_id, task_id)
+    request = TaskRequest.model_validate(store.task_request(plan_id, task_id, expected_attempt_number=claim["attempts"]))
     declaration = TaskCompletionDeclaration.model_validate(payload)
     result = TaskAttemptResultReducer().reduce(request=request, declaration=declaration, verified={})
-    store.finish_attempt(plan_id, task_id, execution=TaskExecutionReceipt(declaration=declaration), result=result)
+    store.finish_attempt(plan_id, task_id, expected_attempt_number=claim["attempts"], execution=TaskExecutionReceipt(declaration=declaration), result=result)
 
 
 def handoff_plan(selector):
@@ -90,8 +92,8 @@ def handoff_plan(selector):
 def test_prior_completed_result_handoff_preserves_schema_deviation_and_null():
     store, plan = handoff_plan("/structured_response/rows")
     assert store.next_decision(plan["id"]).task_id == "consumer"
-    store.claim_task(plan["id"], "consumer")
-    request = store.task_request(plan["id"], "consumer")
+    consumer_claim = store.claim_task(plan["id"], "consumer")
+    request = store.task_request(plan["id"], "consumer", expected_attempt_number=consumer_claim["attempts"])
     assert request["inputs"]["rows"] == [None]
     assert request["dependency_outputs"] == {}
     assert plan["tasks"]["source"]["result"]["diagnostics"]
@@ -132,7 +134,8 @@ async def test_large_task_context_is_saved_without_cutting_json(monkeypatch):
     task = TaskRequest(task_id="a", executor="agent", intent="use", instructions="use", inputs={"rows": ["x" * 10000]})
     ctx = SimpleNamespace(extra={"runtime_root_run_id": "root"}, tenant_id="t", user_id="u")
     bounded = await AgentExecutor._prepare_task_context(task, ctx, "execution")
-    assert save.await_args.kwargs["payload"] == task.inputs
-    assert bounded.inputs["saved_context"]["sql_ref"] == "result_stored"
+    assert save.await_args.kwargs["payload"] == {"value": task.inputs}
+    assert bounded.inputs["saved_context"]["path"] == "/value"
+    assert bounded.inputs["saved_context"]["reader"] == "result.read"
     assert task.inputs == {"rows": ["x" * 10000]}
-    assert "result_stored" in AgentExecutor._build_sub_messages([], bounded, "g")[-1]["content"]
+    assert '"result_id": "stored"' in AgentExecutor._build_sub_messages([], bounded, "g")[-1]["content"]

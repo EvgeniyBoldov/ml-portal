@@ -19,7 +19,7 @@ from app.runtime.orchestrator_contracts import (
     FreshnessPolicy, ResponseSpec, TaskOutputFulfillment, TaskOutputSpec, TerminalKind,
 )
 from app.runtime.interaction import InteractionRequired, RuntimeInteraction, InteractionQuestion, InteractionRequester, interaction_history
-from app.runtime.plan_store import PlanValidationError
+from app.runtime.plan_store import PlanValidationError, StaleTaskClaimError
 from app.runtime.synthesis_context import SynthesisContextBuilder, SynthesisContextError
 from app.runtime.phase_limits import stream_synthesis_with_deadline
 from app.runtime.task_result_reducer import TaskAttemptResultReducer
@@ -338,7 +338,7 @@ class GraphOrchestrator:
         self._task_state_lock = asyncio.Lock()
 
     async def _execute_with_heartbeat(
-        self, *, plan_id: UUID, task_id: str, heartbeat_seconds: float, **kwargs: Any,
+        self, *, plan_id: UUID, task_id: str, attempt: int, heartbeat_seconds: float, **kwargs: Any,
     ) -> TaskExecutionReceipt:
         """Keep a claimed task live while an agent waits on an external call."""
         execution_task = asyncio.create_task(self.executor.execute_attempt(**kwargs))
@@ -350,7 +350,7 @@ class GraphOrchestrator:
                     return execution_task.result()
                 if heartbeat is not None:
                     async with self._task_state_lock:
-                        await heartbeat(plan_id, task_id)
+                        await heartbeat(plan_id, task_id, expected_attempt_number=attempt)
         except BaseException:
             if not execution_task.done():
                 execution_task.cancel()
@@ -437,6 +437,8 @@ class GraphOrchestrator:
             context=PlannerContext(goal=goal, trigger=trigger, execution_ledger=ledger,
                                    available_agents=available_agents, available_artifacts=current_artifacts,
                                    available_results=catalog, result_catalog_status=catalog_status,
+                                   prior_result_inventory=dict(getattr(getattr(runtime_state, "run_context", None),
+                                                                       "prior_result_inventory", {}) or {}),
                                    deleted_artifact_ids=list(deleted),
                                    memory_context=list(snapshot.get("memory_context", planner_kwargs.get("planner_memory_context")) or []),
                                    task_brief=dict(getattr(getattr(runtime_state, "run_context", None), "task_brief", {})
@@ -460,44 +462,98 @@ class GraphOrchestrator:
             "depends_on", "replacement_task_ids", "output_keys",
         }
 
-        def compact(value: Any, *, depth: int = 0, key: str | None = None) -> Any:
+        def compact(value: Any, *, depth: int = 0, key: str | None = None,
+                    owner_task_id: str | None = None) -> Any:
             if isinstance(value, str):
-                return value if len(value) <= 1_024 else value[:1_024] + "…[truncated]"
+                return value if len(value) <= 1_024 else {
+                    "_omitted": True, "reason": "planner_context_budget",
+                    "omitted_characters": len(value), "recoverable_from_task_id": owner_task_id,
+                }
             if isinstance(value, list):
                 preserve_all = key in structural_lists
                 selected = value if preserve_all else value[:40]
-                items = [compact(item, depth=depth + 1) for item in selected]
+                items = [compact(item, depth=depth + 1, owner_task_id=owner_task_id) for item in selected]
                 if not preserve_all and len(value) > 40:
                     items.append({"_truncated_items": len(value) - 40})
                 return items
             if isinstance(value, dict):
                 if depth > 8:
-                    return {"_truncated": "nested value omitted"}
-                return {str(child_key): compact(item, depth=depth + 1, key=str(child_key))
-                        for child_key, item in list(value.items())[:80]}
+                    return {"_omitted": True, "reason": "depth_limit", "recoverable_from_task_id": owner_task_id}
+                pairs = list(value.items())
+                owner_task_id = str(value.get("task_id") or owner_task_id or "") or None
+                output = {str(child_key): compact(item, depth=depth + 1, key=str(child_key),
+                                                  owner_task_id=owner_task_id)
+                          for child_key, item in pairs[:80]}
+                if len(pairs) > 80:
+                    output["_omission_manifest"] = {
+                        "reason": "key_limit", "omitted_count": len(pairs) - 80,
+                        "omitted_key_sample": [str(child_key) for child_key, _ in pairs[80:90]],
+                        "recoverable_from_task_id": owner_task_id,
+                    }
+                return output
             return value
 
         def size(value: Dict[str, Any]) -> int:
             return len(json.dumps(value, ensure_ascii=False, default=str))
 
         bounded = compact(ledger)
+        # The canonical planner ledger may keep a large-result pointer under
+        # result.evidence, while generic compaction can replace that mapping
+        # with an omission marker. Preserve the trusted runtime pointer by task
+        # identity before any destructive compaction pass.
+        recovery_refs: dict[str, Dict[str, Any]] = {}
+        original_tasks = ledger.get("tasks", [])
+        if isinstance(original_tasks, list):
+            for original_task in original_tasks:
+                if not isinstance(original_task, dict) or not original_task.get("task_id"):
+                    continue
+                original_result = original_task.get("result") if isinstance(original_task.get("result"), dict) else {}
+                original_evidence = original_result.get("evidence") if isinstance(original_result.get("evidence"), dict) else {}
+                original_verified = original_result.get("verified") if isinstance(original_result.get("verified"), dict) else {}
+                result_ref = (original_evidence.get("task_result_ref")
+                              or original_verified.get("task_result_ref")
+                              or original_result.get("task_result_ref"))
+                if isinstance(result_ref, dict) and result_ref.get("status") == "available" and result_ref.get("result_id"):
+                    recovery_refs[str(original_task["task_id"])] = result_ref
+        for task in bounded.get("tasks", []):
+            if not isinstance(task, dict):
+                continue
+            result = task.get("result") if isinstance(task.get("result"), dict) else {}
+            task_id = str(task.get("task_id") or "")
+            if task_id in recovery_refs:
+                evidence = result.get("evidence") if isinstance(result.get("evidence"), dict) else {}
+                result["evidence"] = {**evidence, "task_result_ref": recovery_refs[task_id]}
+            rendered = json.dumps(result, ensure_ascii=False, default=str)
+            if '"_omitted": true' not in rendered:
+                continue
+            evidence = result.get("evidence") if isinstance(result.get("evidence"), dict) else {}
+            result_ref = evidence.get("task_result_ref") if isinstance(evidence.get("task_result_ref"), dict) else None
+            task["omission_manifest"] = {
+                "recoverable_task_id": task.get("task_id"),
+                "status": (result_ref or {}).get("status", "unavailable"),
+                **({"result_ref": result_ref} if result_ref else {}),
+            }
         if size(bounded) <= max_chars:
             return bounded
 
-        # Outputs and evidence payloads are available in the task journal. Keep
-        # compact status and failure information in the planner's context.
+        # Large values remain available from the task-specific result catalog;
+        # state exactly what was omitted so the planner cannot mistake a
+        # projection for the canonical result.
         for task in bounded.get("tasks", []):
             result = task.get("result") if isinstance(task, dict) else None
             if isinstance(result, dict):
                 for key in ("outputs", "structured_response", "attachments", "sources", "evidence", "receipts"):
                     if result.get(key):
-                        result[key] = {"_truncated": "details retained in task journal"}
+                        result[key] = {"_omitted": True, "reason": "planner_context_budget",
+                                       "recoverable_from_task": task.get("task_id")}
         if size(bounded) <= max_chars:
             return bounded
 
         # Preserve one compact record per task so resolutions remain complete.
         # Keep only result fields useful for recovery and final reporting.
         minimal_tasks = []
+        iteration_ids = {str(task.get("iteration_id") or "") for task in bounded.get("tasks", [])
+                         if isinstance(task, dict) and task.get("iteration_id")}
         for task in bounded.get("tasks", []):
             if not isinstance(task, dict):
                 continue
@@ -506,10 +562,23 @@ class GraphOrchestrator:
                 key: result[key] for key in ("reason_code", "answer", "limitation", "completion")
                 if result.get(key) is not None
             }
+            evidence = result.get("evidence") if isinstance(result.get("evidence"), dict) else {}
+            verified = result.get("verified") if isinstance(result.get("verified"), dict) else {}
+            result_ref = (evidence.get("task_result_ref") or verified.get("task_result_ref")
+                          or result.get("task_result_ref"))
+            task_manifest = task.get("omission_manifest") if isinstance(task.get("omission_manifest"), dict) else {}
+            result_ref = result_ref or task_manifest.get("result_ref")
+            if isinstance(result_ref, dict) and result_ref.get("status") == "available" and result_ref.get("result_id"):
+                result_summary["task_result_ref"] = result_ref
             minimal_tasks.append({
-                key: task[key] for key in ("task_id", "iteration_id", "status", "attempts", "intent", "executor")
+                key: task[key] for key in ("task_id", "status", "attempts", *( ("iteration_id",) if len(iteration_ids) > 1 else () ))
                 if key in task
-            } | ({"result": result_summary} if result_summary else {}))
+            } | ({"result": result_summary} if result_summary else {}) | {
+                "omission_manifest": {"omitted": ["intent", "executor", "inputs", "result_details", "evidence"],
+                                      "recoverable_task_id": task.get("task_id"),
+                                      **({"result_ref": result_summary["task_result_ref"]}
+                                         if "task_result_ref" in result_summary else {})}
+            })
         bounded = {
             "plan_status": bounded.get("plan_status"),
             "iterations": bounded.get("iterations", []),
@@ -520,7 +589,7 @@ class GraphOrchestrator:
         }
         if size(bounded) > max_chars:
             raise ValueError(
-                f"planner execution ledger structural state exceeds max_chars={max_chars}"
+                f"planner execution ledger structural state exceeds max_chars={max_chars} ({size(bounded)} chars)"
             )
         return bounded
 
@@ -534,7 +603,8 @@ class GraphOrchestrator:
             verified = result.get("verified") if isinstance(result.get("verified"), dict) else {}
             # Agent transcripts and internal telemetry are not planner context.
             # The planner receives only runtime-owned evidence metadata.
-            evidence = {key: verified.get(key) for key in ("receipts", "evidence", "fresh_retrieval") if key in verified}
+            evidence = {key: verified.get(key) for key in
+                        ("receipts", "evidence", "fresh_retrieval", "task_result_ref") if key in verified}
             tasks.append({"task_id": task_id, "iteration_id": task.get("iteration_id"), "intent": task.get("intent"),
                           "executor": task.get("executor"), "instructions": task.get("instructions"), "inputs": task.get("inputs", {}),
                           "response_spec": task.get("response_spec") or task.get("contract", {}).get("response_spec", {}), "expected_outputs": task.get("expected_outputs", []), "freshness_policy": task.get("freshness_policy"),
@@ -593,7 +663,8 @@ class GraphOrchestrator:
 
     @staticmethod
     def _compile(proposal: IterationProposal, available_agents: list[dict[str, Any]], ledger: Dict[str, Any],
-                 scope_context: dict[str, Any] | None = None) -> IterationProposal:
+                 scope_context: dict[str, Any] | None = None,
+                 canonical_snapshot: Dict[str, Any] | None = None) -> IterationProposal:
         agent_catalog = {str(item.get("slug") or ""): item for item in available_agents if isinstance(item, dict)}
         available = set(agent_catalog)
         unknown = sorted({task.executor for task in proposal.tasks if task.executor not in available})
@@ -645,6 +716,11 @@ class GraphOrchestrator:
             }))
         proposal = proposal.model_copy(update={"tasks": compiled_tasks})
         prior_tasks = {str(item.get("task_id")): item for item in ledger.get("tasks", [])}
+        if canonical_snapshot is not None:
+            prior_tasks = {
+                str(task_id): {**task, "result": task.get("result") or {}}
+                for task_id, task in dict(canonical_snapshot.get("tasks") or {}).items()
+            }
         need_items = {(str(item.get("task_id")), str(item.get("ref"))): item for item in ledger.get("needs", [])}
         proposed = {task.task_id: task for task in proposal.tasks}
         # Resolutions describe dispositions for tasks from the previous
@@ -677,7 +753,10 @@ class GraphOrchestrator:
             prior = prior_tasks.get(resolution.task_id)
             if prior is None or prior.get("status") == "completed":
                 raise PlanValidationError(f"resolution must target a prior incomplete task: {resolution.task_id}")
-            outputs = set((prior.get("result") or {}).get("outputs") or {})
+            prior_result = prior.get("result") or {}
+            canonical_outputs = prior_result.get("outputs") if isinstance(prior_result.get("outputs"), dict) else {}
+            structured = prior_result.get("structured_response")
+            outputs = set(canonical_outputs) | (set(structured) if isinstance(structured, dict) else set())
             if any(key not in outputs for key in resolution.output_keys):
                 raise PlanValidationError(f"resolution accepts an absent output on {resolution.task_id}")
         resolution_map = {item.task_id: item for item in proposal.resolutions}
@@ -773,8 +852,9 @@ class GraphOrchestrator:
             interaction_answers=answers,
             **planner_kwargs,
         )
+        canonical_snapshot = await self.store.snapshot(plan_id)
         proposal = self._compile(proposal, available_agents, request.context.execution_ledger,
-                                 request.context.scope_context)
+                                 request.context.scope_context, canonical_snapshot)
         if request.context.planner_search_results:
             await self.store.update_memory_context(plan_id, [*document_memory(request.context.memory_context),
                                                            *request.context.planner_search_results])
@@ -789,10 +869,11 @@ class GraphOrchestrator:
                   planner_kwargs: Optional[Dict[str, Any]] = None) -> AsyncIterator[OrchestratorEvent]:
         planner_kwargs = dict(planner_kwargs or {})
         artifacts = list(available_artifacts or [])
-        async def pause_user(interaction: RuntimeInteraction, task_id: str | None = None) -> OrchestratorEvent:
+        async def pause_user(interaction: RuntimeInteraction, task_id: str | None = None,
+                             expected_attempt_number: int | None = None) -> OrchestratorEvent:
             requester = interaction.requester.model_copy(update={"plan_id": str(plan_id), "task_id": task_id})
             interaction = interaction.model_copy(update={"requester": requester})
-            await self.store.pause_interaction(plan_id, interaction)
+            await self.store.pause_interaction(plan_id, interaction, expected_attempt_number=expected_attempt_number)
             event_type = (RuntimeEventType.CONFIRMATION_REQUIRED if interaction.reason == "waiting_confirmation"
                           else RuntimeEventType.WAITING_INPUT)
             return OrchestratorEvent(type="_runtime_event", runtime_event=RuntimeEvent(event_type, {
@@ -1099,7 +1180,14 @@ class GraphOrchestrator:
                     "agent_execution_id": execution_id,
                     "step_id": current_step_id,
                 }
-                await self.store.link_attempt_execution(plan_id, task_id, UUID(execution_id))
+                try:
+                    await self.store.link_attempt_execution(
+                        plan_id, task_id, UUID(execution_id), expected_attempt_number=attempt,
+                    )
+                except StaleTaskClaimError:
+                    yield OrchestratorEvent(type="plan_terminal", plan_id=str(plan_id),
+                                            status="waiting_retry", reason="task_claim_superseded")
+                    return
                 yield OrchestratorEvent(type="_runtime_event", runtime_event=RuntimeEvent.step_start(
                     step_id=current_step_id, iteration_id=iteration_id, kind="agent_task",
                     title=(task.intent if hasattr(task, "intent") else task.get("intent")),
@@ -1124,7 +1212,9 @@ class GraphOrchestrator:
                     attempt=attempt,
                 ))
                 try:
-                    request = TaskRequest.model_validate(await self.store.task_request(plan_id, task_id))
+                    request = TaskRequest.model_validate(await self.store.task_request(
+                        plan_id, task_id, expected_attempt_number=attempt,
+                    ))
                     plan_snapshot = await self.store.snapshot(plan_id)
                     context_items = list(plan_snapshot.get("memory_context", planner_kwargs.get("planner_memory_context")) or [])
                     request = request.model_copy(update={
@@ -1139,13 +1229,19 @@ class GraphOrchestrator:
                     task_kwargs = dict(planner_kwargs)
                     async def persist_task_memory(context: list[dict[str, Any]]) -> None:
                         async with self._task_state_lock:
-                            await self.store.update_task_memory(plan_id, task_id, context)
+                            await self.store.update_task_memory(
+                                plan_id, task_id, context, expected_attempt_number=attempt,
+                            )
                     task_kwargs["memory_persist"] = persist_task_memory
                     task_ctx = task_kwargs.get("ctx")
                     if task_ctx is not None and hasattr(task_ctx, "with_extra"):
                         task_scope_context = dict(request.scope_context or {})
                         selected = task_scope_context.get("selected") or []
                         task_kwargs["ctx"] = task_ctx.with_extra(
+                            runtime_root_run_id=str(plan_snapshot.get("root_run_id") or ""),
+                            runtime_plan_id=str(plan_id),
+                            runtime_task_id=str(task_id),
+                            runtime_task_attempt_number=int(attempt),
                             project_context={"effective_scope_keys": [row.get("key") for row in selected],
                                              "effective_project_keys": [], "effective_team_keys": [],
                                              "scope_ceiling_keys": [row.get("key") for row in selected],
@@ -1158,6 +1254,7 @@ class GraphOrchestrator:
                     execution = await self._execute_with_heartbeat(
                         plan_id=plan_id,
                         task_id=task_id,
+                        attempt=attempt,
                         heartbeat_seconds=max(5.0, min(30.0, lease_seconds / 3)),
                         request=request,
                         lifecycle_agent_execution_id=execution_id,
@@ -1167,7 +1264,10 @@ class GraphOrchestrator:
                     if not isinstance(execution, TaskExecutionReceipt):
                         raise TypeError("executor must return TaskExecutionReceipt")
                     result = self.reducer.reduce(request=request, declaration=execution.declaration, verified=execution.verified)
-                    await self.store.finish_attempt(plan_id, task_id, execution=execution, result=result)
+                    await self.store.finish_attempt(
+                        plan_id, task_id, expected_attempt_number=attempt,
+                        execution=execution, result=result,
+                    )
                     runtime_state = planner_kwargs.get("runtime_state")
                     if runtime_state is not None and hasattr(runtime_state, "add_task_result"):
                         runtime_state.add_task_result({
@@ -1215,7 +1315,12 @@ class GraphOrchestrator:
                     try:
                         await self.store.finish_failure(
                             plan_id, task_id, failure, max_attempts=self.max_attempts,
+                            expected_attempt_number=attempt,
                         )
+                    except StaleTaskClaimError:
+                        yield OrchestratorEvent(type="plan_terminal", plan_id=str(plan_id),
+                                                status="waiting_retry", reason="task_claim_superseded")
+                        return
                     except Exception:
                         logger.exception(
                             "runtime_task_cancel_persist_failed plan_id=%s task_id=%s",
@@ -1250,7 +1355,12 @@ class GraphOrchestrator:
                         InteractionQuestion(question=str(exc.payload.get("question") or exc.payload.get("summary") or "Подтвердите действие"), response_type="boolean"),
                         InteractionRequester(stage="agent", entity_id=execution_id, task_id=task_id, agent_slug=task_executor),
                         operation=exc.payload)
-                    interaction_event = await pause_user(interaction, task_id)
+                    try:
+                        interaction_event = await pause_user(interaction, task_id, attempt)
+                    except StaleTaskClaimError:
+                        yield OrchestratorEvent(type="plan_terminal", plan_id=str(plan_id),
+                                                status="waiting_retry", reason="task_claim_superseded")
+                        return
                     yield OrchestratorEvent(type="task_paused", plan_id=str(plan_id), task_id=task_id, attempt=attempt, **trace_links)
                     yield OrchestratorEvent(type="_runtime_event", runtime_event=RuntimeEvent.agent_end(
                         agent_execution_id=execution_id,
@@ -1284,13 +1394,44 @@ class GraphOrchestrator:
                         for entry in getattr(getattr(planner_kwargs.get("runtime_state"), "tool_ledger", None), "entries", [])
                     )
                     retryable = bool(exc.retryable and not completed_task_calls)
+                    runtime_state = planner_kwargs.get("runtime_state")
+                    task_entries = [entry for entry in getattr(getattr(runtime_state, "tool_ledger", None), "entries", [])
+                                    if entry.phase_id == task_id and entry.status == "succeeded"]
+                    observed_partial = {
+                        "receipts": [
+                            {key: value for key, value in {
+                                "success": True,
+                                "operation": entry.operation,
+                                "call_id": entry.call_id,
+                                "result_id": entry.stored_result_id,
+                                "result_observation": entry.result_observation,
+                                "result_inline_complete": entry.result_inline_complete,
+                                "result_source_complete": entry.result_source_complete,
+                            }.items() if value is not None}
+                            for entry in task_entries
+                        ],
+                        "sources": [source for entry in task_entries for source in entry.sources],
+                        "artifacts": [],
+                    }
+                    if isinstance(exc.details, dict) and isinstance(exc.details.get("runtime_observed_partial"), dict):
+                        observed_partial = exc.details["runtime_observed_partial"]
                     failure = TaskAttemptFailure(code=exc.code, message=str(exc), retryable=retryable,
                                                  details={**(exc.details or {}),
+                                                          **({"runtime_observed_partial": observed_partial} if task_entries else {}),
                                                           **({"retry_suppressed": "task_has_completed_tool_calls"}
                                                              if completed_task_calls else {})})
                     retry_after_ms = exc.details.get("retry_after_ms") if isinstance(exc.details, dict) else None
                     retry_delay = max(0, int(retry_after_ms) / 1000) if isinstance(retry_after_ms, int) else self.retry_delay_seconds
-                    failed_task = await self.store.finish_failure(plan_id, task_id, failure, max_attempts=self.max_attempts, retry_at=datetime.now(timezone.utc) + timedelta(seconds=retry_delay))
+                    try:
+                        failed_task = await self.store.finish_failure(
+                            plan_id, task_id, failure, max_attempts=self.max_attempts,
+                            expected_attempt_number=attempt,
+                            retry_at=datetime.now(timezone.utc) + timedelta(seconds=retry_delay),
+                        )
+                    except StaleTaskClaimError:
+                        yield OrchestratorEvent(type="plan_terminal", plan_id=str(plan_id),
+                                                status="waiting_retry", reason="task_claim_superseded")
+                        return
                     yield OrchestratorEvent(type="task_attempt_failed", plan_id=str(plan_id), task_id=task_id, attempt=(failed_task.attempts if hasattr(failed_task, "attempts") else failed_task.get("attempts")), error=failure.model_dump(mode="json"), **trace_links)
                     failed_status = failed_task.status if hasattr(failed_task, "status") else failed_task.get("status")
                     yield OrchestratorEvent(type=("task_retry_scheduled" if failed_status == "waiting_retry" else "task_failed"), plan_id=str(plan_id), task_id=task_id, attempt=attempt, **trace_links)
@@ -1313,9 +1454,23 @@ class GraphOrchestrator:
                         plan_id=str(plan_id), task_id=task_id, task_entity_id=task_entity_id,
                         attempt=attempt, attempt_id=current_attempt_id, agent_execution_id=execution_id,
                     ))
+                except StaleTaskClaimError:
+                    # Another worker reclaimed or completed this task. This
+                    # execution no longer owns any lifecycle transition.
+                    yield OrchestratorEvent(type="plan_terminal", plan_id=str(plan_id),
+                                            status="waiting_retry", reason="task_claim_superseded")
+                    return
                 except Exception as exc:
                     failure = TaskAttemptFailure(code=type(exc).__name__, message=str(exc) or "task execution failed", retryable=False)
-                    failed_task = await self.store.finish_failure(plan_id, task_id, failure, max_attempts=self.max_attempts)
+                    try:
+                        failed_task = await self.store.finish_failure(
+                            plan_id, task_id, failure, max_attempts=self.max_attempts,
+                            expected_attempt_number=attempt,
+                        )
+                    except StaleTaskClaimError:
+                        yield OrchestratorEvent(type="plan_terminal", plan_id=str(plan_id),
+                                                status="waiting_retry", reason="task_claim_superseded")
+                        return
                     yield OrchestratorEvent(type="task_attempt_failed", plan_id=str(plan_id), task_id=task_id, attempt=(failed_task.attempts if hasattr(failed_task, "attempts") else failed_task.get("attempts")), error=failure.model_dump(mode="json"), **trace_links)
                     yield OrchestratorEvent(type="task_failed", plan_id=str(plan_id), task_id=task_id, attempt=attempt, **trace_links)
                     yield OrchestratorEvent(type="_runtime_event", runtime_event=RuntimeEvent.agent_end(

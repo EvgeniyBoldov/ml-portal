@@ -48,6 +48,23 @@ def test_agent_receives_task_inputs_and_terminal_contract_once() -> None:
     assert "structured_response" in system_prompt
 
 
+def test_agent_user_message_contains_dependency_binding_provenance_with_the_bound_value() -> None:
+    request = TaskRequest(
+        task_id="consumer", executor="research", intent="compare", instructions="Use the bound value.",
+        inputs={"selected": {"count": 0}},
+        dependency_bindings=[NeedBinding(
+            need_task_id="consumer", need_ref="need:selected", producer_task_id="producer",
+            output_key="summary", consumer_task_id="consumer", consumer_input_key="selected",
+        )],
+    )
+
+    message = AgentExecutor._build_sub_messages([], request, "compare")[-1]["content"]
+
+    assert '"count": 0' in message
+    assert '"producer_task_id":"producer"' in message
+    assert '"output_key":"summary"' in message
+
+
 def test_partial_artifact_is_runtime_verified_before_synthesis() -> None:
     request = _task(expected_outputs=[{
         "key": "file", "description": "Generated file", "fulfillment": "artifact",
@@ -143,6 +160,28 @@ def test_compile_ignores_resolution_for_task_created_in_same_iteration() -> None
     assert compiled.resolutions == []
 
 
+def test_compile_validates_partial_output_keys_against_canonical_result_snapshot() -> None:
+    proposal = IterationProposal.model_validate({
+        "terminal": "synthesis", "tasks": [], "resolutions": [{
+            "task_id": "partial", "action": "accept_partial",
+            "output_keys": ["rows"], "reason": "Rows are usable.",
+        }],
+        "synthesis_brief": {"user_question": "goal", "planned_work": "inspect",
+            "purpose": "answer", "answer_requirements": "summarize"},
+    })
+    snapshot = {"tasks": {"partial": {"status": "failed", "result": {
+        "outputs": {"rows": [1]}, "structured_response": {"rows": [1]},
+    }}}}
+    compact_prompt_ledger = {"tasks": [{"task_id": "partial", "status": "failed",
+        "result": {"structured_response": {"rows": [1]}}}], "needs": [], "bindings": [], "resolutions": []}
+
+    compiled = GraphOrchestrator._compile(
+        proposal, [], compact_prompt_ledger, canonical_snapshot=snapshot,
+    )
+
+    assert compiled.resolutions[0].output_keys == ["rows"]
+
+
 def test_data_agent_tasks_are_forced_to_require_fresh_retrieval() -> None:
     proposal = IterationProposal.model_validate({
         "terminal": "planner",
@@ -194,19 +233,21 @@ def test_verified_receipt_must_match_the_declared_operation() -> None:
 def test_binding_injects_the_schema_validated_value_not_its_storage_wrapper() -> None:
     store = InMemoryPlanStore()
     plan = store.create(goal="g", root_run_id="run", tenant_id="tenant")
+    plan["status"] = "active"
     plan["tasks"] = {
         "producer": {"result": {"outputs": {"value": {"id": 7}}}},
         "consumer": {
             "task_id": "consumer", "executor": "research", "intent": "use", "instructions": "use",
-            "inputs": {}, "depends_on": ["producer"], "expected_outputs": [], "freshness_policy": "allow_memory", "status": "running",
+            "inputs": {}, "depends_on": ["producer"], "expected_outputs": [], "freshness_policy": "allow_memory", "status": "running", "attempts": 1,
         },
     }
     plan["bindings"] = [{
         "producer_task_id": "producer", "output_key": "value",
         "consumer_task_id": "consumer", "consumer_input_key": "resolved",
     }]
+    plan["attempts"]["consumer"] = [{"attempt_number": 1, "status": "running"}]
 
-    assert store.task_request(plan["id"], "consumer")["inputs"]["resolved"] == {"id": 7}
+    assert store.task_request(plan["id"], "consumer", expected_attempt_number=1)["inputs"]["resolved"] == {"id": 7}
 
 
 def test_needs_continuation_has_typed_state_separate_from_interaction_resume() -> None:
@@ -289,13 +330,15 @@ def test_binding_schema_is_validated_against_the_actual_value_at_handoff() -> No
 
     store = InMemoryPlanStore()
     plan = store.create(goal="g", root_run_id="run", tenant_id="tenant")
+    plan["status"] = "active"
     plan["tasks"] = {
         "producer": {"result": {"outputs": {"value": "not-an-integer"}}},
-        "consumer": {"task_id": "consumer", "executor": "research", "intent": "use", "instructions": "use", "inputs": {}, "depends_on": ["producer"], "expected_outputs": [], "freshness_policy": "allow_memory", "status": "running"},
+        "consumer": {"task_id": "consumer", "executor": "research", "intent": "use", "instructions": "use", "inputs": {}, "depends_on": ["producer"], "expected_outputs": [], "freshness_policy": "allow_memory", "status": "running", "attempts": 1},
     }
     plan["needs"] = [{"task_id": "old", "ref": "missing", "schema": {"type": "integer"}}]
     plan["bindings"] = [{"need_task_id": "old", "need_ref": "missing", "producer_task_id": "producer", "output_key": "value", "consumer_task_id": "consumer", "consumer_input_key": "value"}]
-    assert store.task_request(plan["id"], "consumer")["inputs"]["value"] == "not-an-integer"
+    plan["attempts"]["consumer"] = [{"attempt_number": 1, "status": "running"}]
+    assert store.task_request(plan["id"], "consumer", expected_attempt_number=1)["inputs"]["value"] == "not-an-integer"
 
 
 def test_completed_task_resolution_is_ignored_when_planner_moves_to_synthesis() -> None:

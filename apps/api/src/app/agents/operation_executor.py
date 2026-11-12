@@ -117,6 +117,10 @@ class MCPFailureError(ValueError):
 
 
 class DirectOperationExecutor:
+    # OperationExecutionFacade requires this trusted handshake before allowing
+    # durable non-cacheable calls from a persisted task.
+    supports_runtime_execution_guard = True
+
     def __init__(self, *, tool_registry: Optional["ToolRegistry"] = None) -> None:
         self._tool_registry = tool_registry or ToolRegistry.get_instance()
         self._clients: Dict[str, httpx.AsyncClient] = {}
@@ -189,8 +193,12 @@ class DirectOperationExecutor:
             if not handler:
                 return ToolResult.fail(f"Local handler '{call.name}' not found")
             try:
+                await self._notify_runtime_dispatch(ctx)
                 return await handler.execute(ctx, call.arguments)
             except Exception as exc:
+                from app.services.runtime_execution_guard_service import RuntimeExecutionGuardError
+                if isinstance(exc, RuntimeExecutionGuardError):
+                    raise
                 return ToolResult.fail(str(exc))
 
         if target.provider_type == "mcp":
@@ -251,6 +259,12 @@ class DirectOperationExecutor:
 
         return ToolResult.fail(f"Unsupported provider type '{target.provider_type}'")
 
+    @staticmethod
+    async def _notify_runtime_dispatch(ctx: ToolContext) -> None:
+        callback = ctx.extra.get("runtime_operation_dispatch_guard")
+        if callback is not None:
+            await callback()
+
     async def _execute_unified_call(self, call: _UnifiedToolCall, ctx: ToolContext) -> ToolResult:
         """
         Unified execution path:
@@ -284,6 +298,9 @@ class DirectOperationExecutor:
         try:
             payload = await self._invoke_unified_tool_call(call, ctx)
         except Exception as exc:
+            from app.services.runtime_execution_guard_service import RuntimeExecutionGuardError
+            if isinstance(exc, RuntimeExecutionGuardError):
+                raise
             cause_type, cause_errno, cause_reason = _safe_transport_cause(exc)
             cause_reason = str(safe_diagnostic(cause_reason, secrets=_mcp_call_secrets(call.arguments)))
             logger.warning(
@@ -436,7 +453,11 @@ class DirectOperationExecutor:
             credential_access.get("auth_type") or instance_context.get("auth_type") or "-",
             credential_access.get("owner_type") or "-",
         )
+        await self._notify_runtime_dispatch(ctx)
         response, attempts = await self._post_with_retry(
+            # This is the first point after target resolution, credential
+            # merging and MCP initialization where the business operation is
+            # about to be sent to the provider.
             client=client,
             provider_url=provider_url,
             headers=headers,
@@ -583,7 +604,9 @@ class DirectOperationExecutor:
 
         structured = payload.get("structuredContent")
         if "structuredContent" in payload:
-            return ToolResult.ok(structured)
+            content = payload.get("content") or []
+            extras = _meaningful_mcp_content(content, structured)
+            return ToolResult.ok(structured, **({"mcp_content": safe_diagnostic(extras, secrets=secrets)} if extras else {}))
 
         content = payload.get("content") or []
         text = _extract_mcp_text_content(content)
@@ -1120,6 +1143,44 @@ def _extract_mcp_text_content(content: List[Dict[str, Any]]) -> str:
         if isinstance(text, str) and text:
             texts.append(text)
     return "\n".join(texts)
+
+
+def _meaningful_mcp_content(content: Any, structured: Any) -> dict[str, Any]:
+    """Retain bounded MCP annotations/resources with an explicit loss receipt."""
+    if not isinstance(content, list):
+        return {"items": [], "original_count": 0, "omitted_count": 0, "truncated": False,
+                "duplicate_count": 0, "warning_summaries": [], "warnings_omitted": 0}
+    canonical = None
+    try:
+        canonical = json.dumps(structured, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    except (TypeError, ValueError):
+        pass
+    extras: list[dict[str, Any]] = []
+    warning_summaries: list[str] = []
+    warning_count = 0
+    duplicate_count = 0
+    for item in content:
+        if not isinstance(item, dict):
+            continue
+        text_value = item.get("text")
+        if isinstance(text_value, str) and re.search(r"(?i)\b(warning|error|failed|failure|truncated|omitted)\b", text_value):
+            warning_count += 1
+            if len(warning_summaries) < 20:
+                warning_summaries.append(text_value[:1000])
+        if isinstance(text_value, str) and canonical is not None:
+            try:
+                if json.dumps(json.loads(text_value), ensure_ascii=False, sort_keys=True, separators=(",", ":")) == canonical:
+                    duplicate_count += 1
+                    continue
+            except (ValueError, TypeError):
+                pass
+        extras.append(item)
+    selected = extras[:50]
+    omitted = max(0, len(extras) - len(selected))
+    return {"items": selected, "original_count": len(content), "omitted_count": omitted,
+            "duplicate_count": duplicate_count, "truncated": omitted > 0,
+            "warning_summaries": warning_summaries,
+            "warnings_omitted": max(0, warning_count - len(warning_summaries))}
 
 
 def _extract_mcp_error_message(content: List[Dict[str, Any]]) -> Optional[str]:

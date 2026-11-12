@@ -168,9 +168,9 @@ def test_rejected_operation_returns_to_planner_without_rerunning_agent():
     store = Store()
     plan_id = store.plan["id"]
     store.inner.apply_iteration(plan_id, proposal([PlannedTask(task_id="work", executor="research", intent="write", instructions="write")]))
-    store.inner.claim_task(plan_id, "work")
+    claim = store.inner.claim_task(plan_id, "work")
     interaction = question(plan_id=plan_id, response_type="boolean", operation={"operation_fingerprint": "exact-write"})
-    store.inner.pause_interaction(plan_id, interaction)
+    store.inner.pause_interaction(plan_id, interaction, expected_attempt_number=claim["attempts"])
     store.inner.resume_interaction(plan_id, interaction.id, False)
     snapshot = store.inner.snapshot(plan_id)
     assert snapshot["tasks"]["work"]["status"] == "cancelled"
@@ -202,12 +202,19 @@ async def test_chat_resume_uses_same_typed_contract_for_text_and_boolean(monkeyp
     session = AsyncMock()
     session.execute.side_effect = [Result(turn), Result(None), Result(turn)]
     captured = {}
-    class Service:
+    async def start(**kwargs):
+        captured.update(kwargs)
+    class Subscriber:
         def __init__(self, **kwargs): pass
-        async def send_message_stream(self, **kwargs):
-            captured.update(kwargs)
-            yield {"type": "final", "message_id": str(uuid4()), "content": "done"}
-    monkeypatch.setattr(messages, "ChatStreamService", Service)
+        async def subscribe(self): pass
+        async def unsubscribe(self): pass
+        async def listen(self):
+            yield {"type": "done"}
+    monkeypatch.setattr(messages.chat_runtime_runner, "start", start)
+    monkeypatch.setattr(messages, "RuntimeTailSubscriber", Subscriber)
+    monkeypatch.setattr(messages, "get_redis", lambda: object())
+    monkeypatch.setattr(messages, "get_llm_client", lambda: object())
+    monkeypatch.setattr(messages, "get_session_factory", lambda: object())
     monkeypatch.setattr(messages, "resolve_chat_context", AsyncMock(return_value=ChatContext(
         chat_id=str(turn.chat_id), tenant_id=str(tenant_id), user_id=str(user_id),
     )))
@@ -215,13 +222,13 @@ async def test_chat_resume_uses_same_typed_contract_for_text_and_boolean(monkeyp
         action="answer", pause_id=interaction.id, response=value), session=session,
         current_user=UserCtx(id=str(user_id), tenant_ids=[str(tenant_id)]), _rl=None)
     assert [chunk async for chunk in response.body_iterator]
-    checkpoint = captured["continuation_meta"]["resume_checkpoint"]
+    checkpoint = captured["command"].continuation_meta["resume_checkpoint"]
     assert checkpoint["interaction_response"] == value
     assert checkpoint["interaction"]["requester"]["stage"] == "turn_preflight"
     # The turn remains durably paused until the SSE consumer starts; constructing
     # a StreamingResponse must not consume the only resumable checkpoint.
-    assert captured["resumed_turn_id"] == str(turn.id) and turn.status == "paused"
-    assert captured["persist_user_message"] is True
+    assert str(captured["command"].resumed_turn_id) == str(turn.id) and turn.status == "running"
+    assert captured["command"].persist_user_message is True
 
 
 @pytest.mark.asyncio
@@ -239,9 +246,12 @@ async def test_real_pipeline_resumes_saved_requester_without_calling_preflight(m
     plan_id = store.plan["id"]
     if stage == "agent":
         store.inner.apply_iteration(plan_id, proposal([PlannedTask(task_id="work", executor="research", intent="work", instructions="work")]))
-        store.inner.claim_task(plan_id, "work")
+        claim = store.inner.claim_task(plan_id, "work")
+    else:
+        claim = None
     interaction = question(stage=stage, plan_id=plan_id)
-    store.inner.pause_interaction(plan_id, interaction)
+    store.inner.pause_interaction(plan_id, interaction,
+        expected_attempt_number=claim["attempts"] if claim is not None else None)
     class Planner:
         async def plan(self, *, interaction_answers, **kwargs):
             assert interaction_answers[-1]["response"] == "Альфа"
@@ -341,5 +351,5 @@ async def test_agent_loop_preserves_prior_tool_result_across_question_and_answer
     assert any(event.type is RuntimeEventType.FINAL for event in second)
     messages = runtime.llm.call.await_args.kwargs["messages"]
     assert "Альфа" in str(messages)
-    assert any("Previously executed operation result omitted" in str(item.get("content")) for item in messages)
+    assert any("observed result" in str(item.get("content")) for item in messages)
     assert "new unrelated input" not in str(messages)

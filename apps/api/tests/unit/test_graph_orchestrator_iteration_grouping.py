@@ -23,13 +23,13 @@ class AsyncMemoryStore:
     async def next_decision(self, plan_id): return self.inner.next_decision(str(plan_id))
     async def claim_task(self, plan_id, task_id): return self.inner.claim_task(str(plan_id), task_id)
     async def claim_checkpoint(self, plan_id, kind): return self.inner.claim_checkpoint(str(plan_id), kind)
-    async def task_request(self, plan_id, task_id): return self.inner.task_request(str(plan_id), task_id)
+    async def task_request(self, plan_id, task_id, **kwargs): return self.inner.task_request(str(plan_id), task_id, **kwargs)
     async def finish_attempt(self, plan_id, task_id, **kwargs): return self.inner.finish_attempt(str(plan_id), task_id, **kwargs)
     async def finish_failure(self, plan_id, task_id, failure, **kwargs): return self.inner.finish_failure(str(plan_id), task_id, failure, **kwargs)
     async def complete_synthesis(self, plan_id): return self.inner.complete_synthesis(str(plan_id))
     async def mark_failed(self, plan_id, code, message): return self.inner.mark_failed(str(plan_id), code, message)
     async def recover_stale_claims(self, plan_id, **kwargs): return self.inner.recover_stale_claims(str(plan_id), **kwargs)
-    async def link_attempt_execution(self, plan_id, task_id, agent_execution_id): return self.inner.link_attempt_execution(str(plan_id), task_id, agent_execution_id)
+    async def link_attempt_execution(self, plan_id, task_id, agent_execution_id, **kwargs): return self.inner.link_attempt_execution(str(plan_id), task_id, agent_execution_id, **kwargs)
 
 
 class Planner:
@@ -47,6 +47,92 @@ class Synthesizer:
         runtime_state.final_answer = "answer"
         from app.runtime.events import RuntimeEvent
         yield RuntimeEvent.final("answer", sources=[], run_id=str(run_id), attachments=[])
+
+
+@pytest.mark.asyncio
+async def test_agent_runtime_failure_persists_observed_receipts_into_partial_synthesis(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+    from app.agents.context import ToolContext
+    from app.runtime.agent_executor import AgentExecutor
+    from app.runtime.memory.tool_ledger import ToolLedger
+    from app.runtime.events import RuntimeEvent
+    from app.runtime.orchestrator_contracts import ResolutionAction
+    from app.runtime.synthesis_context import SynthesisContextBuilder
+
+    class ReplanAfterFailure:
+        calls = 0
+
+        async def plan(self, *, request, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return IterationProposal(tasks=[PlannedTask(
+                    task_id="work", executor="research", intent="inspect", instructions="inspect",
+                )], terminal=TerminalKind.SYNTHESIS, synthesis_brief=SynthesisBrief(
+                    user_question="goal", planned_work="inspect", purpose="answer", answer_requirements="short"))
+            return IterationProposal(tasks=[], terminal=TerminalKind.SYNTHESIS,
+                resolutions=[TaskResolution(task_id="work", action=ResolutionAction.REPORT_UNRESOLVED,
+                    reason="Agent final generation failed after the source call.")],
+                synthesis_brief=SynthesisBrief(user_question="goal", planned_work="inspect",
+                    purpose="answer", answer_requirements="short"))
+
+    class ObservedState(State):
+        execution_limitations = []
+        tool_ledger = ToolLedger()
+
+    state = ObservedState()
+    entry = state.tool_ledger.register_call(operation="result.read", call_id="read-1",
+        arguments={"result_id": "source-1"}, iteration=0, agent_slug="research", phase_id="work")
+    state.tool_ledger.register_result(call_id="read-1", success=True, data={"records": [{"v": 1}]},
+        result_id="source-1", result_observation={"result_id": "source-1", "revision": 2,
+            "offset": 10, "limit": 1, "read_complete": False, "next_offset": 11})
+    entry.sources = [{"source_id": "doc", "chunk_id": "chunk-7", "text": "observed passage"}]
+
+    class RuntimeFailingExecutor:
+        async def execute_attempt(self, *, request, runtime_state, **kwargs):
+            agent_executor = AgentExecutor(session=AsyncMock(), llm_client=AsyncMock())
+            user_id, tenant_id = uuid4(), uuid4()
+            ctx = ToolContext(user_id=user_id, tenant_id=tenant_id, extra={})
+
+            async def fail_after_tool(*, task, ctx, runtime_state, **_kwargs):
+                verified = AgentExecutor._verified_task_result(task=task,
+                    ledger_entries=runtime_state.tool_ledger.entries,
+                    sources=entry.sources, verified_artifacts=[{"artifact_id": "created-file", "file_name": "report.pdf"}])
+                ctx.extra["agent_execution_failure"] = {"code": "llm_failed", "message": "final answer generation failed",
+                    "retryable": False, "details": {"runtime_observed_partial": verified}}
+                yield RuntimeEvent.error("final answer generation failed", retryable=False)
+
+            agent_executor.execute = fail_after_tool
+            return await agent_executor.execute_attempt(request=request, runtime_state=runtime_state,
+                messages=[], ctx=ctx, user_id=user_id, tenant_id=tenant_id)
+
+    class CaptureSynthesizer:
+        context = None
+
+        async def stream(self, *, synthesis_context, runtime_state, run_id, **kwargs):
+            self.context = synthesis_context
+            runtime_state.final_answer = "partial answer"
+            yield RuntimeEvent.final("partial answer", sources=synthesis_context["sources"],
+                run_id=str(run_id), attachments=synthesis_context["artifacts"])
+
+    store = AsyncMemoryStore()
+    synthesizer = CaptureSynthesizer()
+    monkeypatch.setattr("app.runtime.datastore_context.load_result_catalog", AsyncMock(return_value=([], "available")))
+    events = [event async for event in GraphOrchestrator(store=store, planner=ReplanAfterFailure(),
+        executor=RuntimeFailingExecutor(), synthesizer=synthesizer).run(
+            plan_id=store.plan["id"], goal="goal", available_agents=[{"slug": "research"}],
+            planner_kwargs={"runtime_state": state})]
+    snapshot = store.inner.get(store.plan["id"])
+    failed = snapshot["tasks"]["work"]["result"]
+    assert snapshot["tasks"]["work"]["status"] == "failed"
+    assert failed["verified"]["receipts"][0]["result_id"] == "source-1"
+    assert failed["verified"]["artifacts"][0]["artifact_id"] == "created-file"
+    assert synthesizer.context is not None
+    assert synthesizer.context["artifacts"][0]["artifact_id"] == "created-file"
+    assert synthesizer.context["sources"][0]["source_id"] == "doc"
+    assert synthesizer.context["completed_task_reports"][0]["verified_result_refs"][0]["result_id"] == "source-1"
+    assert synthesizer.context["limitations"][0]["reason_code"] == "llm_failed"
+    assert events[-1]["status"] == "completed", events[-1]
 
 
 def test_unresolved_continuation_closes_its_original_task() -> None:

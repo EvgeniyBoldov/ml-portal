@@ -38,6 +38,22 @@ class TaskNotFoundError(KeyError):
     pass
 
 
+class StaleTaskClaimError(PlanValidationError):
+    """Raised when a worker attempts to act on a superseded task claim."""
+
+
+def _validate_memory_claim(plan: Dict[str, Any], task: Dict[str, Any], expected_attempt_number: Optional[int]) -> int:
+    attempts = plan.get("attempts", {}).get(task.get("task_id"), [])
+    expected = expected_attempt_number
+    if (plan.get("status") != PlanStatus.ACTIVE.value
+            or task.get("status") != TaskStatus.RUNNING.value
+            or not isinstance(expected, int) or task.get("attempts") != expected
+            or not attempts or attempts[-1].get("attempt_number") != expected
+            or attempts[-1].get("status") != AttemptStatus.RUNNING.value):
+        raise StaleTaskClaimError("task claim is no longer current")
+    return expected
+
+
 def _task_interactions(snapshot: dict[str, Any], task_id: str) -> dict[str, Any]:
     history = interaction_history(snapshot.get("pauses", []), stage="agent", task_id=task_id)
     return {
@@ -81,10 +97,19 @@ def _continuation_context(task: dict[str, Any], snapshot: dict[str, Any], inputs
         if not isinstance(receipt, dict) or receipt.get("success") is not True or not receipt.get("result_id"):
             continue
         analysis = receipt.get("analysis") if isinstance(receipt.get("analysis"), dict) else {}
+        observation = receipt.get("result_observation") if isinstance(receipt.get("result_observation"), dict) else None
         references.append(ContinuationResultReference(
             result_id=str(receipt["result_id"]), operation=str(receipt.get("operation") or "observed"),
-            revision=analysis.get("revision") if isinstance(analysis.get("revision"), int) else None,
+            revision=(observation.get("revision") if isinstance(observation, dict) and isinstance(observation.get("revision"), int)
+                      else analysis.get("revision") if isinstance(analysis.get("revision"), int) else None),
             source_complete=receipt.get("source_complete") if isinstance(receipt.get("source_complete"), bool) else None,
+            observation=ResultObservation.model_validate(observation) if observation else None,
+        ))
+    task_result_ref = verified.get("task_result_ref")
+    if isinstance(task_result_ref, dict) and task_result_ref.get("status") == "available" and task_result_ref.get("result_id"):
+        references.append(ContinuationResultReference(
+            result_id=str(task_result_ref["result_id"]), operation="runtime.task.result",
+            revision=task_result_ref.get("revision") if isinstance(task_result_ref.get("revision"), int) else None,
         ))
     bindings = []
     need_by_ref = {str(item.get("ref")): item for item in snapshot.get("needs", [])
@@ -102,7 +127,15 @@ def _continuation_context(task: dict[str, Any], snapshot: dict[str, Any], inputs
             producer_task_id=str(item["producer_task_id"]), output_key=str(item["output_key"]),
         ))
     fulfilled_refs = {binding.need_ref for binding in bindings}
-    prior_outputs = result.outputs if result.outputs != result.structured_response else {}
+    bound_output_keys = {binding.output_key for binding in bindings}
+    prior_structured_response = deepcopy(result.structured_response)
+    prior_outputs = deepcopy(result.outputs if result.outputs != result.structured_response else {})
+    if bound_output_keys:
+        if isinstance(prior_structured_response, dict):
+            for key in bound_output_keys:
+                prior_structured_response.pop(key, None)
+        for key in bound_output_keys:
+            prior_outputs.pop(key, None)
     prior_constraints = (prior.get("inputs") or {}).get("constraints", [])
     if isinstance(prior_constraints, str):
         prior_constraints = [prior_constraints]
@@ -112,7 +145,7 @@ def _continuation_context(task: dict[str, Any], snapshot: dict[str, Any], inputs
         prior_task_id=str(prior_task_id),
         prior_goal=str(prior.get("intent") or prior.get("instructions") or "Continue prior task"),
         remaining_goal=str(task.get("instructions") or task.get("intent") or "Continue the task"),
-        prior_structured_response=result.structured_response,
+        prior_structured_response=prior_structured_response,
         prior_outputs=prior_outputs,
         verification_status=str(verified.get("status") or "unverified"),
         prior_diagnostics=result.diagnostics,
@@ -136,6 +169,14 @@ def _safe_failure_limitation(code: str) -> Dict[str, Any]:
     }
 
 
+def _terminal_execution_result(receipt: Dict[str, Any], previous: Any) -> Dict[str, Any]:
+    """Merge the reserved durable admission record into the typed receipt."""
+    result = dict(receipt)
+    if isinstance(previous, dict) and "operation_guard" in previous:
+        result["operation_guard"] = deepcopy(previous["operation_guard"])
+    return result
+
+
 def _binding_value(value: Any, schema: Optional[Dict[str, Any]] = None) -> Any:
     """Pass actual data unchanged; the consumer owns interpreting its schema."""
     return value
@@ -155,6 +196,34 @@ def _result_value(result: Dict[str, Any], selector: str) -> Any:
         return value
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise PlanValidationError("binding_result_missing: requested result path is absent") from exc
+
+
+def _remove_bound_output(result: Dict[str, Any], selector: str) -> None:
+    """Remove only the exact value selected by an explicit binding path."""
+    if not selector.startswith("/"):
+        outputs = result.get("outputs")
+        if isinstance(outputs, dict):
+            outputs.pop(selector, None)
+        structured = result.get("structured_response")
+        if isinstance(structured, dict):
+            structured.pop(selector, None)
+        return
+    tokens = [token.replace("~1", "/").replace("~0", "~") for token in selector.split("/")[1:]]
+    if not tokens:
+        return
+    current: Any = result
+    try:
+        for token in tokens[:-1]:
+            current = current[int(token)] if isinstance(current, list) and token.isdigit() else current[token]
+        last = tokens[-1]
+        if isinstance(current, list) and last.isdigit():
+            index = int(last)
+            if 0 <= index < len(current):
+                current[index] = {"_bound_to_consumer_input": True}
+        elif isinstance(current, dict):
+            current.pop(last, None)
+    except (KeyError, IndexError, TypeError, ValueError):
+        return
 
 
 
@@ -353,10 +422,11 @@ class InMemoryPlanStore:
         plan = self.get(plan_id)
         plan["memory_context"] = _merge_memory_results(list(plan.get("memory_context") or []), results)
 
-    def update_task_memory(self, plan_id: str, task_id: str, context: list[dict[str, Any]]) -> None:
-        task = self.get(plan_id)["tasks"][task_id]
-        if task["status"] != TaskStatus.RUNNING.value:
-            raise PlanValidationError("task memory update requires a running task")
+    def update_task_memory(self, plan_id: str, task_id: str, context: list[dict[str, Any]], *,
+                           expected_attempt_number: Optional[int] = None) -> None:
+        plan = self.get(plan_id)
+        task = plan["tasks"][task_id]
+        expected = _validate_memory_claim(plan, task, expected_attempt_number)
         task["memory_context"] = document_memory(context)
 
     def get(self, plan_id: str) -> Dict[str, Any]:
@@ -411,10 +481,12 @@ class InMemoryPlanStore:
                 pause["status"] = "cancelled"
         plan["status"] = PlanStatus.CANCELLED.value
 
-    def heartbeat_task(self, plan_id: str, task_id: str) -> None:
-        task = self.get(plan_id)["tasks"].get(task_id)
-        if task is None or task["status"] != TaskStatus.RUNNING.value:
+    def heartbeat_task(self, plan_id: str, task_id: str, *, expected_attempt_number: Optional[int] = None) -> None:
+        plan = self.get(plan_id)
+        task = plan["tasks"].get(task_id)
+        if task is None:
             raise PlanValidationError("task heartbeat requires a running task")
+        expected = _validate_memory_claim(plan, task, expected_attempt_number)
         # In-memory state has no updated_at column; retain a lease timestamp
         # for parity with SQL and for deterministic tests.
         task["lease_heartbeat_at"] = _now().isoformat()
@@ -481,12 +553,12 @@ class InMemoryPlanStore:
         iteration["checkpoint_claimed_at"] = _now().isoformat()
         return deepcopy(iteration)
 
-    def finish_attempt(self, plan_id: str, task_id: str, *, execution: TaskExecutionReceipt, result: TaskResult) -> Dict[str, Any]:
+    def finish_attempt(self, plan_id: str, task_id: str, *, expected_attempt_number: Optional[int] = None,
+                       execution: TaskExecutionReceipt, result: TaskResult) -> Dict[str, Any]:
         plan, task = self.get(plan_id), self.get(plan_id)["tasks"].get(task_id)
         if task is None:
             raise TaskNotFoundError(task_id)
-        if task["status"] != TaskStatus.RUNNING.value:
-            raise PlanValidationError("task is not running")
+        expected = _validate_memory_claim(plan, task, expected_attempt_number)
         if result.outcome == TaskOutcome.COMPLETED:
             task["status"] = TaskStatus.COMPLETED.value
         elif result.outcome == TaskOutcome.NEEDS_DEPENDENCY:
@@ -495,15 +567,19 @@ class InMemoryPlanStore:
         else:
             task["status"] = TaskStatus.UNFULFILLABLE.value
         task["result"] = result.model_dump(mode="json")
-        attempt = plan["attempts"][task_id][-1]
-        attempt.update({"status": AttemptStatus.COMPLETED.value, "execution_result": execution.model_dump(mode="json"), "finished_at": _now().isoformat()})
+        attempt = next(item for item in plan["attempts"][task_id] if item.get("attempt_number") == expected)
+        attempt.update({"status": AttemptStatus.COMPLETED.value, "execution_result": _terminal_execution_result(
+            execution.model_dump(mode="json"), attempt.get("execution_result")), "finished_at": _now().isoformat()})
         return deepcopy(task)
 
-    def finish_failure(self, plan_id: str, task_id: str, failure: TaskAttemptFailure, *, max_attempts: int, retry_at: Optional[datetime] = None) -> Dict[str, Any]:
+    def finish_failure(self, plan_id: str, task_id: str, failure: TaskAttemptFailure, *, max_attempts: int,
+                       expected_attempt_number: Optional[int] = None,
+                       retry_at: Optional[datetime] = None) -> Dict[str, Any]:
         plan, task = self.get(plan_id), self.get(plan_id)["tasks"].get(task_id)
-        if task is None or task["status"] != TaskStatus.RUNNING.value:
+        if task is None:
             raise PlanValidationError("task is not running")
-        attempt = plan["attempts"][task_id][-1]
+        expected = _validate_memory_claim(plan, task, expected_attempt_number)
+        attempt = next(item for item in plan["attempts"][task_id] if item.get("attempt_number") == expected)
         attempt.update({"status": AttemptStatus.TIMED_OUT.value if failure.timed_out else AttemptStatus.FAILED.value, "error": failure.model_dump(mode="json"), "finished_at": _now().isoformat()})
         if failure.retryable and task["attempts"] < max_attempts:
             task["status"] = TaskStatus.WAITING_RETRY.value
@@ -511,16 +587,17 @@ class InMemoryPlanStore:
         else:
             limitation = _safe_failure_limitation(failure.code)
             task["status"] = TaskStatus.FAILED.value
-            task["result"] = {"outcome": TaskOutcome.UNFULFILLABLE.value, "description": limitation["message"], "reason_code": failure.code, "outputs": {}, "limitation": limitation}
+            observed = failure.details.get("runtime_observed_partial") if isinstance(failure.details, dict) else None
+            task["result"] = {"outcome": TaskOutcome.UNFULFILLABLE.value, "description": limitation["message"], "reason_code": failure.code, "outputs": {}, "limitation": limitation,
+                               **({"verified": observed, "sources": observed.get("sources", []), "attachments": observed.get("artifacts", [])} if isinstance(observed, dict) else {})}
         return deepcopy(task)
 
-    def task_request(self, plan_id: str, task_id: str) -> Dict[str, Any]:
+    def task_request(self, plan_id: str, task_id: str, *, expected_attempt_number: Optional[int] = None) -> Dict[str, Any]:
         plan = self.get(plan_id)
         task = plan["tasks"].get(task_id)
         if task is None:
             raise TaskNotFoundError(task_id)
-        if task["status"] != TaskStatus.RUNNING.value:
-            raise PlanValidationError("task request requires a running claim")
+        _validate_memory_claim(plan, task, expected_attempt_number)
         inputs = deepcopy(task["inputs"])
         for binding in plan["bindings"]:
             if binding["consumer_task_id"] == task_id:
@@ -529,12 +606,25 @@ class InMemoryPlanStore:
                 need = next((item for item in plan["needs"] if item.get("task_id") == binding["need_task_id"] and item.get("ref") == binding["need_ref"]), {})
                 inputs[binding["consumer_input_key"]] = _binding_value(value, need.get("schema") if isinstance(need, dict) else None)
         _validate_compiled_inputs(task, inputs)
-        dependencies = {dep: plan["tasks"][dep]["result"] for dep in task["depends_on"]}
+        dependencies = {dep: deepcopy(plan["tasks"][dep]["result"]) for dep in task["depends_on"]}
+        # A bound output is already present under its consumer input key.
+        # Keep the dependency identity and all other outputs, but avoid
+        # serializing the same potentially large JSON value twice.
+        for binding in plan["bindings"]:
+            if binding["consumer_task_id"] != task_id:
+                continue
+            dependency = dependencies.get(binding["producer_task_id"])
+            if not isinstance(dependency, dict):
+                continue
+            _remove_bound_output(dependency, binding["output_key"])
         return {"task_id": task_id, "executor": task["executor"], "intent": task["intent"], "instructions": task["instructions"],
                 "inputs": inputs, "dependency_outputs": dependencies,
+                "dependency_bindings": [binding for binding in plan["bindings"]
+                                        if binding["consumer_task_id"] == task_id],
                 "expected_outputs": task["expected_outputs"], "response_spec": task.get("response_spec") or task.get("contract", {}).get("response_spec", {}), "contract": {key: value for key, value in task.get("contract", {}).items() if key not in {"response_spec", "protocol_version"}}, "freshness_policy": task["freshness_policy"], "scope_context": task.get("scope_context", {}), "memory_context": deepcopy(task.get("memory_context") or []), "continuation_of": task.get("continuation_of"), "continuation_context": _continuation_context(task, plan, inputs), **_task_interactions(plan, task_id)}
 
-    def pause_interaction(self, plan_id: str, interaction: RuntimeInteraction) -> None:
+    def pause_interaction(self, plan_id: str, interaction: RuntimeInteraction, *,
+                          expected_attempt_number: Optional[int] = None) -> None:
         plan = self.get(plan_id)
         if plan["status"] == PlanStatus.WAITING_INPUT.value:
             raise PlanValidationError("plan already has an active interaction")
@@ -543,8 +633,9 @@ class InMemoryPlanStore:
         task_id = interaction.requester.task_id
         if task_id:
             task = plan["tasks"].get(task_id)
-            if task is None or task["status"] != TaskStatus.RUNNING.value:
+            if task is None:
                 raise PlanValidationError("interaction requires a running task")
+            _validate_memory_claim(plan, task, expected_attempt_number)
             task["status"] = TaskStatus.WAITING_INPUT.value
             plan["attempts"][task_id][-1].update(status="cancelled", finished_at=_now().isoformat(),
                 error={"code": "interaction_required", "message": interaction.question})
@@ -582,14 +673,17 @@ class InMemoryPlanStore:
                     iteration["checkpoint_status"], iteration["checkpoint_claimed_at"] = "idle", None
         plan["status"] = PlanStatus.ACTIVE.value
 
-    def pause_confirmation(self, plan_id: str, task_id: str, payload: Dict[str, Any]) -> None:
+    def pause_confirmation(self, plan_id: str, task_id: str, payload: Dict[str, Any], *,
+                           expected_attempt_number: Optional[int] = None) -> None:
         plan = self.get(plan_id)
         task = plan["tasks"].get(task_id)
         fingerprint = str(payload.get("operation_fingerprint") or "").strip()
-        if task is None or task["status"] != TaskStatus.RUNNING.value or not fingerprint:
+        if task is None or not fingerprint:
             raise PlanValidationError("confirmation pause requires a running task and operation fingerprint")
+        expected = _validate_memory_claim(plan, task, expected_attempt_number)
         task["status"] = TaskStatus.WAITING_CONFIRMATION.value
-        attempt = plan["attempts"].get(task_id, [])[-1]
+        attempt = next(item for item in plan["attempts"].get(task_id, [])
+                       if item.get("attempt_number") == expected)
         attempt.update({"status": AttemptStatus.CANCELLED.value, "error": {"code": "confirmation_required", "message": "Operation requires confirmation"}, "finished_at": _now().isoformat()})
         plan["pauses"].append({"task_id": task_id, "kind": "confirmation", "operation_fingerprint": fingerprint, "payload": deepcopy(payload), "status": "waiting"})
         plan["status"] = PlanStatus.WAITING_INPUT.value
@@ -650,8 +744,14 @@ class InMemoryPlanStore:
                 iteration["checkpoint_status"] = "idle"
                 iteration["checkpoint_claimed_at"] = None
 
-    def link_attempt_execution(self, plan_id: str, task_id: str, agent_execution_id: UUID) -> None:
-        attempt = self.get(plan_id)["attempts"][task_id][-1]
+    def link_attempt_execution(self, plan_id: str, task_id: str, agent_execution_id: UUID, *,
+                               expected_attempt_number: Optional[int] = None) -> None:
+        plan = self.get(plan_id)
+        task = plan["tasks"].get(task_id)
+        if task is None:
+            raise PlanValidationError("attempt execution link requires a running task")
+        expected = _validate_memory_claim(plan, task, expected_attempt_number)
+        attempt = next(item for item in plan["attempts"][task_id] if item.get("attempt_number") == expected)
         attempt["agent_execution_id"] = str(agent_execution_id)
 
 
@@ -664,6 +764,28 @@ class SqlPlanStore:
     async def _commit(self) -> None:
         """Persist a lifecycle boundary before any caller can do external work."""
         await self._session.commit()
+
+    async def _claimed_attempt(
+        self, plan_id: UUID, task_id: str, expected_attempt_number: Optional[int],
+    ) -> tuple[RuntimePlan, RuntimePlanTask, RuntimeTaskAttempt]:
+        """Lock and validate the caller's exact live task claim."""
+        if expected_attempt_number is None:
+            raise StaleTaskClaimError("task claim attempt number is required")
+        plan = await self._plan(plan_id, lock=True)
+        task = (await self._session.execute(select(RuntimePlanTask).where(
+            RuntimePlanTask.plan_id == plan_id, RuntimePlanTask.task_id == task_id,
+        ).with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+        if task is None:
+            raise TaskNotFoundError(task_id)
+        attempt = (await self._session.execute(select(RuntimeTaskAttempt).where(
+            RuntimeTaskAttempt.task_row_id == task.id,
+            RuntimeTaskAttempt.attempt_number == expected_attempt_number,
+        ).with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+        if (plan.status != PlanStatus.ACTIVE.value or task.status != TaskStatus.RUNNING.value
+                or task.attempts != expected_attempt_number or attempt is None
+                or attempt.status != AttemptStatus.RUNNING.value):
+            raise StaleTaskClaimError("task claim is no longer current")
+        return plan, task, attempt
 
     async def get_by_run(self, root_run_id: UUID) -> Optional[RuntimePlan]:
         return (await self._session.execute(select(RuntimePlan).where(RuntimePlan.root_run_id == root_run_id))).scalar_one_or_none()
@@ -683,13 +805,8 @@ class SqlPlanStore:
         await self._session.flush()
         await self._commit()
 
-    async def update_task_memory(self, plan_id: UUID, task_id: str, context: list[dict[str, Any]]) -> None:
-        await self._plan(plan_id, lock=True)
-        row = (await self._session.execute(select(RuntimePlanTask).where(
-            RuntimePlanTask.plan_id == plan_id, RuntimePlanTask.task_id == task_id,
-        ).with_for_update())).scalar_one()
-        if row.status != TaskStatus.RUNNING.value:
-            raise PlanValidationError("task memory update requires a running task")
+    async def update_task_memory(self, plan_id: UUID, task_id: str, context: list[dict[str, Any]], *, expected_attempt_number: Optional[int] = None) -> None:
+        _, row, _ = await self._claimed_attempt(plan_id, task_id, expected_attempt_number)
         row.memory_context = document_memory(context)
         await self._session.flush()
         await self._commit()
@@ -745,11 +862,8 @@ class SqlPlanStore:
         await self._session.flush()
         await self._commit()
 
-    async def heartbeat_task(self, plan_id: UUID, task_id: str) -> None:
-        await self._plan(plan_id, lock=True)
-        row = (await self._session.execute(select(RuntimePlanTask).where(RuntimePlanTask.plan_id == plan_id, RuntimePlanTask.task_id == task_id).with_for_update())).scalar_one_or_none()
-        if row is None or row.status != TaskStatus.RUNNING.value:
-            raise PlanValidationError("task heartbeat requires a running task")
+    async def heartbeat_task(self, plan_id: UUID, task_id: str, *, expected_attempt_number: Optional[int] = None) -> None:
+        _, row, _ = await self._claimed_attempt(plan_id, task_id, expected_attempt_number)
         # Assigning the same status does not reliably mark an ORM row dirty;
         # updated_at is the durable lease heartbeat.
         row.updated_at = _now()
@@ -902,7 +1016,8 @@ class SqlPlanStore:
         await self._commit()
         return row
 
-    async def task_request(self, plan_id: UUID, task_id: str) -> Dict[str, Any]:
+    async def task_request(self, plan_id: UUID, task_id: str, *, expected_attempt_number: Optional[int] = None) -> Dict[str, Any]:
+        await self._claimed_attempt(plan_id, task_id, expected_attempt_number)
         snapshot = await self.snapshot(plan_id)
         task = snapshot["tasks"].get(task_id)
         if task is None:
@@ -917,9 +1032,17 @@ class SqlPlanStore:
                 need = next((item for item in snapshot.get("needs", []) if item.get("task_id") == binding["need_task_id"] and item.get("ref") == binding["need_ref"]), {})
                 inputs[binding["consumer_input_key"]] = _binding_value(value, need.get("schema") if isinstance(need, dict) else None)
         _validate_compiled_inputs(task, inputs)
-        return {"task_id": task_id, "executor": task["executor"], "intent": task["intent"], "instructions": task["instructions"], "inputs": inputs, "dependency_outputs": {dep: snapshot["tasks"][dep]["result"] for dep in task["depends_on"]}, "expected_outputs": task["expected_outputs"], "response_spec": task.get("response_spec") or task.get("contract", {}).get("response_spec", {}), "contract": {key: value for key, value in task.get("contract", {}).items() if key not in {"response_spec", "protocol_version"}}, "freshness_policy": task["freshness_policy"], "scope_context": task.get("scope_context", {}), "memory_context": deepcopy(task.get("memory_context") or []), "continuation_of": task.get("continuation_of"), "continuation_context": _continuation_context(task, snapshot, inputs), **_task_interactions(snapshot, task_id)}
+        dependencies = {dep: deepcopy(snapshot["tasks"][dep]["result"]) for dep in task["depends_on"]}
+        for binding in snapshot.get("bindings", []):
+            if binding["consumer_task_id"] != task_id:
+                continue
+            dependency = dependencies.get(binding["producer_task_id"])
+            if not isinstance(dependency, dict):
+                continue
+            _remove_bound_output(dependency, binding["output_key"])
+        return {"task_id": task_id, "executor": task["executor"], "intent": task["intent"], "instructions": task["instructions"], "inputs": inputs, "dependency_outputs": dependencies, "dependency_bindings": [binding for binding in snapshot.get("bindings", []) if binding["consumer_task_id"] == task_id], "expected_outputs": task["expected_outputs"], "response_spec": task.get("response_spec") or task.get("contract", {}).get("response_spec", {}), "contract": {key: value for key, value in task.get("contract", {}).items() if key not in {"response_spec", "protocol_version"}}, "freshness_policy": task["freshness_policy"], "scope_context": task.get("scope_context", {}), "memory_context": deepcopy(task.get("memory_context") or []), "continuation_of": task.get("continuation_of"), "continuation_context": _continuation_context(task, snapshot, inputs), **_task_interactions(snapshot, task_id)}
 
-    async def pause_interaction(self, plan_id: UUID, interaction: RuntimeInteraction) -> None:
+    async def pause_interaction(self, plan_id: UUID, interaction: RuntimeInteraction, *, expected_attempt_number: Optional[int] = None) -> None:
         plan = await self._plan(plan_id, lock=True)
         if plan.status == PlanStatus.WAITING_INPUT.value:
             raise PlanValidationError("plan already has an active interaction")
@@ -927,13 +1050,8 @@ class SqlPlanStore:
             raise PlanValidationError("interaction belongs to another plan")
         task_id = interaction.requester.task_id
         if task_id:
-            row = (await self._session.execute(select(RuntimePlanTask).where(
-                RuntimePlanTask.plan_id == plan_id, RuntimePlanTask.task_id == task_id).with_for_update())).scalar_one()
-            if row.status != TaskStatus.RUNNING.value:
-                raise PlanValidationError("interaction requires a running task")
+            _, row, attempt = await self._claimed_attempt(plan_id, task_id, expected_attempt_number)
             row.status = TaskStatus.WAITING_INPUT.value
-            attempt = (await self._session.execute(select(RuntimeTaskAttempt).where(
-                RuntimeTaskAttempt.task_row_id == row.id, RuntimeTaskAttempt.attempt_number == row.attempts).with_for_update())).scalar_one()
             attempt.status, attempt.finished_at = "cancelled", _now()
             attempt.error = {"code": "interaction_required", "message": interaction.question}
         self._session.add(RuntimePause(plan_id=plan_id, task_id=task_id or "", kind="interaction",
@@ -975,14 +1093,12 @@ class SqlPlanStore:
         await self._session.flush()
         await self._commit()
 
-    async def pause_confirmation(self, plan_id: UUID, task_id: str, payload: Dict[str, Any]) -> None:
-        plan = await self._plan(plan_id, lock=True)
+    async def pause_confirmation(self, plan_id: UUID, task_id: str, payload: Dict[str, Any], *, expected_attempt_number: Optional[int] = None) -> None:
         fingerprint = str(payload.get("operation_fingerprint") or "").strip()
-        row = (await self._session.execute(select(RuntimePlanTask).where(RuntimePlanTask.plan_id == plan_id, RuntimePlanTask.task_id == task_id).with_for_update())).scalar_one_or_none()
-        if row is None or row.status != TaskStatus.RUNNING.value or not fingerprint:
+        if not fingerprint:
             raise PlanValidationError("confirmation pause requires a running task and operation fingerprint")
+        plan, row, attempt = await self._claimed_attempt(plan_id, task_id, expected_attempt_number)
         row.status, plan.status = TaskStatus.WAITING_CONFIRMATION.value, PlanStatus.WAITING_INPUT.value
-        attempt = (await self._session.execute(select(RuntimeTaskAttempt).where(RuntimeTaskAttempt.task_row_id == row.id, RuntimeTaskAttempt.attempt_number == row.attempts).with_for_update())).scalar_one()
         attempt.status, attempt.error, attempt.finished_at = AttemptStatus.CANCELLED.value, {"code": "confirmation_required", "message": "Operation requires confirmation"}, _now()
         self._session.add(RuntimePause(plan_id=plan_id, task_id=task_id, kind="confirmation", operation_fingerprint=fingerprint, payload=payload))
         await self._session.flush()
@@ -1014,11 +1130,8 @@ class SqlPlanStore:
         await self._session.flush()
         await self._commit()
 
-    async def finish_attempt(self, plan_id: UUID, task_id: str, *, execution: TaskExecutionReceipt, result: TaskResult) -> RuntimePlanTask:
-        await self._plan(plan_id, lock=True)
-        row = (await self._session.execute(select(RuntimePlanTask).where(RuntimePlanTask.plan_id == plan_id, RuntimePlanTask.task_id == task_id).with_for_update())).scalar_one_or_none()
-        if row is None or row.status != TaskStatus.RUNNING.value:
-            raise PlanValidationError("task is not running")
+    async def finish_attempt(self, plan_id: UUID, task_id: str, *, expected_attempt_number: Optional[int] = None, execution: TaskExecutionReceipt, result: TaskResult) -> RuntimePlanTask:
+        _, row, attempt = await self._claimed_attempt(plan_id, task_id, expected_attempt_number)
         if result.outcome == TaskOutcome.COMPLETED:
             row.status = TaskStatus.COMPLETED.value
         elif result.outcome == TaskOutcome.NEEDS_DEPENDENCY:
@@ -1027,18 +1140,17 @@ class SqlPlanStore:
         else:
             row.status = TaskStatus.UNFULFILLABLE.value
         row.result = result.model_dump(mode="json")
-        attempt = (await self._session.execute(select(RuntimeTaskAttempt).where(RuntimeTaskAttempt.task_row_id == row.id, RuntimeTaskAttempt.attempt_number == row.attempts).with_for_update())).scalar_one()
-        attempt.status, attempt.execution_result, attempt.finished_at = AttemptStatus.COMPLETED.value, execution.model_dump(mode="json"), _now()
+        attempt.status, attempt.execution_result, attempt.finished_at = (
+            AttemptStatus.COMPLETED.value,
+            _terminal_execution_result(execution.model_dump(mode="json"), attempt.execution_result),
+            _now(),
+        )
         await self._session.flush()
         await self._commit()
         return row
 
-    async def finish_failure(self, plan_id: UUID, task_id: str, failure: TaskAttemptFailure, *, max_attempts: int, retry_at: Optional[datetime] = None) -> RuntimePlanTask:
-        await self._plan(plan_id, lock=True)
-        row = (await self._session.execute(select(RuntimePlanTask).where(RuntimePlanTask.plan_id == plan_id, RuntimePlanTask.task_id == task_id).with_for_update())).scalar_one_or_none()
-        if row is None or row.status != TaskStatus.RUNNING.value:
-            raise PlanValidationError("task is not running")
-        attempt = (await self._session.execute(select(RuntimeTaskAttempt).where(RuntimeTaskAttempt.task_row_id == row.id, RuntimeTaskAttempt.attempt_number == row.attempts).with_for_update())).scalar_one()
+    async def finish_failure(self, plan_id: UUID, task_id: str, failure: TaskAttemptFailure, *, max_attempts: int, expected_attempt_number: Optional[int] = None, retry_at: Optional[datetime] = None) -> RuntimePlanTask:
+        _, row, attempt = await self._claimed_attempt(plan_id, task_id, expected_attempt_number)
         attempt.status, attempt.error, attempt.finished_at = (AttemptStatus.TIMED_OUT.value if failure.timed_out else AttemptStatus.FAILED.value), failure.model_dump(mode="json"), _now()
         if failure.retryable and row.attempts < max_attempts:
             row.status, row.next_retry_at = TaskStatus.WAITING_RETRY.value, retry_at or _now()
@@ -1050,27 +1162,17 @@ class SqlPlanStore:
                 "reason_code": failure.code,
                 "outputs": {},
                 "limitation": limitation,
+                **({"verified": failure.details["runtime_observed_partial"],
+                    "sources": failure.details["runtime_observed_partial"].get("sources", []),
+                    "attachments": failure.details["runtime_observed_partial"].get("artifacts", [])}
+                   if isinstance(failure.details.get("runtime_observed_partial"), dict) else {}),
             }
         await self._session.flush()
         await self._commit()
         return row
 
-    async def link_attempt_execution(self, plan_id: UUID, task_id: str, agent_execution_id: UUID) -> None:
-        await self._plan(plan_id, lock=True)
-        row = (await self._session.execute(
-            select(RuntimePlanTask).where(
-                RuntimePlanTask.plan_id == plan_id,
-                RuntimePlanTask.task_id == task_id,
-            ).with_for_update()
-        )).scalar_one_or_none()
-        if row is None or row.status != TaskStatus.RUNNING.value:
-            raise PlanValidationError("attempt execution link requires a running task")
-        attempt = (await self._session.execute(
-            select(RuntimeTaskAttempt).where(
-                RuntimeTaskAttempt.task_row_id == row.id,
-                RuntimeTaskAttempt.attempt_number == row.attempts,
-            ).with_for_update()
-        )).scalar_one()
+    async def link_attempt_execution(self, plan_id: UUID, task_id: str, agent_execution_id: UUID, *, expected_attempt_number: Optional[int] = None) -> None:
+        _, _, attempt = await self._claimed_attempt(plan_id, task_id, expected_attempt_number)
         attempt.agent_execution_id = agent_execution_id
         await self._session.flush()
         await self._commit()

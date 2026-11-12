@@ -129,6 +129,16 @@ commit in one transaction; a page-storage failure leaves no partial dataset.
 Execution/task IDs are normalized to strings for their VARCHAR storage columns,
 including native workspace SQL calls whose context contains a UUID execution ID.
 
+Migration `tool_results_0005` makes `source_complete` nullable: `true` and
+`false` are known coverage states and `NULL` means the source contract did not
+establish coverage. A bounded read page does not change source coverage. Source
+continuation metadata is extracted before redaction, so redacting a response
+cannot discard the runtime's continuation arguments. For aggregate/find pages,
+the response carries the pinned input revision and page metadata; callers must
+restart if the input revision changes. `query_complete` reports whether the SQL
+statement executed successfully, while `page_may_have_more` describes output
+pagination independently of upstream source coverage.
+
 A dataset can contain zero or 50,000 records; cardinality does not change the
 storage model. Byte limits remain explicit. All records/pages inherit parent
 TTL through cascading deletion. Current workspace access requires matching run,
@@ -166,7 +176,7 @@ compatible and use the same SQL storage engine.
   column-name search terms, without filtering records. Keys retain spelling and case; SQL quoting is needed
   for punctuation or reserved words. Invalid PostgreSQL identifiers (empty, NUL,
   longer than 63 UTF-8 bytes) fail explicitly rather than being silently renamed.
-* `result.read(result_id, fields?, offset?, limit?, revision?)` reads a bounded
+* `result.read(result_id, fields?, offset?, limit?, revision?, path?, view?, text_offset?, text_limit?, child_offset?, child_limit?)` reads a bounded
   portion of saved records. It returns `next_offset`, `read_complete` and
   `source_complete` separately. A record that cannot fit is explicitly marked
   `record_too_large`; the agent can select fewer fields or request SQL analysis.
@@ -176,6 +186,13 @@ compatible and use the same SQL storage engine.
   its complete object; nested paths use SQL JSON operators instead.
   Unknown field names fail explicitly instead of manufacturing null values;
   null and missing values in a known heterogeneous field remain null.
+  `path` is a bounded JSON Pointer into a saved record. `view=auto` returns the
+  selected subtree when it fits and falls back to a child listing for an
+  oversized object/array; `value` requests the subtree and `children` requests
+  a child listing directly. Text values can be paged by character offset and
+  child listings by their own offset. The response identifies the effective
+  view and reports child/text coverage separately from record and source
+  coverage.
 * `result.load(result_id, mode=next|remaining, max_pages?)` calls the same resolved
   read-only source operation with persisted continuation arguments. It rechecks
   availability, argument validation and credential resolution through the normal
@@ -201,13 +218,55 @@ compatible and use the same SQL storage engine.
   including nested JSONB, for literal case-insensitive text. The search term is a
   bound parameter, so SQL syntax and wildcard characters remain literal text.
   Both wrappers use the SQL engine, persist their output as a new result and
-  report upstream completeness separately. Neither implicitly loads source pages.
+report upstream completeness separately. Their page responses preserve the
+input revision and cursor information. Neither implicitly loads source pages.
 
 SQL has a configured statement timeout, row limit (default 100,000), and byte
 limit. Oversized SQL output fails explicitly; full successful output is stored.
-`query_complete` describes execution, not upstream coverage. Analyzer delegation
+`query_complete` describes SQL statement execution, not upstream coverage or
+whether more output pages exist. Analyzer delegation
 continues through agent needs and planner decisions, not automatic runtime task
 creation.
+
+## Reusing results from an earlier chat run
+
+`result.history(source_run_id, offset?, limit?)` returns a bounded, metadata-only
+catalog for an authorized prior run in the same chat and sandbox branch. The
+source run need not be terminal; paused and failed runs may still have useful
+saved results. The current run cannot be its own history source. The default
+page size is 30 and the maximum is 50. It does not return dataset rows. The
+caller revalidates current chat/branch ownership and the Result Store checks
+current user, tenant and expiry. Each returned entry includes its current
+revision; exact revision validation happens at import. A catalog entry that cannot
+be safely imported is returned with an unavailable reason rather than as an
+importable reference.
+
+`result.import(source_run_id, result_id, revision)` copies that exact immutable
+snapshot into the current run. The import is idempotent for the same source
+identity and revision; its expiry is inherited from the source. The result is
+marked `snapshot_only`, and `result.load` cannot use it to fetch additional
+source pages. It represents historical data and never satisfies a fresh
+retrieval requirement. File-controlled results and results whose source
+lineage cannot be validated are not eligible for import. Import does not
+re-run a provider operation; later reads use `result.read` on the copied
+snapshot. This is cross-run snapshot reuse, not a permission grant: chat
+ownership, branch, user, tenant, expiry and revision checks still apply.
+The source row is locked while the revision is checked and the copy is made.
+The import's file-safety check walks the complete source-result DAG, including
+lineage inherited through earlier imports. It denies forbidden document, file,
+artifact and memory sources and fails closed on missing/corrupt lineage, cycles,
+or traversal-budget exhaustion. The configured defaults are 256 distinct nodes
+and depth 64 (`TOOL_RESULTS_LINEAGE_MAX_NODES` and
+`TOOL_RESULTS_LINEAGE_MAX_DEPTH`). Shared ancestors are visited once.
+
+The exact tool schemas and limits are derived from `HistoryArgs` and
+`ImportArgs` in the runtime workspace tools. `RuntimeResultReuseService` joins
+chat-run ownership with the Result Store checks. Chat context may retain only
+bounded references to verified task datasets; it never stores their payloads
+or uses runtime journal events to reconstruct them. The next run reauthorizes
+those references and projects a bounded prior-result inventory into planner
+inputs. If inventory coverage is partial or unavailable, that state remains
+explicit; an empty list is not used to imply successful historical discovery.
 
 ## MCP failure observations
 
@@ -263,6 +322,21 @@ input-token estimation.
 The full journal transcript remains available for resume and audit, but is not
 reported as the content sent to the model.
 
+When an older recoverable tool reply is compacted from the model projection,
+the receipt keeps the identity of the page already read (`current_result`),
+including bounded reader arguments and its `result_observation`, separately
+from a future `next_action`. Find and aggregate readers also retain their `q`
+or grouping `columns`. The latter remains the continuation to execute;
+it must not be used to reconstruct the page that produced the current reply.
+Oversized argument values are marked as omitted instead of being silently
+truncated into an executable-looking cursor. Distinct MCP text and warning
+messages may retain up to eight distinct redacted excerpts, each bounded to 320
+characters, with explicit omitted, duplicate and warning counts. The normalized
+MCP envelope retains its original item count and upstream truncation state.
+File/resource bodies are excluded, and the complete tool transcript remains
+available for resume. This projection preserves useful text without copying a
+recoverable dataset payload into the prompt a second time.
+
 Before executing a batch of tool calls, runtime estimates the input room for
 the next model request with `inspect_context`, including current history, the
 assistant tool-call message, placeholder tool replies, tool schemas,
@@ -285,9 +359,10 @@ returns the typed context-window error. The final `llm_request` snapshot is
 authoritative for the exact presentation the model received; the linked
 `tool_result_batch_projected` status reports final per-call inline coverage,
 while `tool_result` remains the execution result/event. Direct results are
-delivered whole when they fit; if they do not, the model receives an explicit
-`context_budget_exceeded` limitation. Runtime does not silently clip direct JSON
-or move an oversized direct result into Result Store.
+normally not stored and are delivered whole when they fit. On actual overflow
+or batch downgrade, runtime can store a recovery snapshot and return an explicit
+`result.read` receipt; it does not silently clip the result or rerun its source.
+Raw file-controlled bodies are excluded from this recovery persistence.
 
 The same budget is passed to `result.describe`, `result.read`, and
 `result.analyze` projections. These readers return bounded pages and preserve
