@@ -35,20 +35,6 @@ def canonical_operation_name(operation: str) -> str:
     return value
 
 
-def document_search_evidence_document_ids(result: Any) -> set[str]:
-    """Extract document identities from a bounded document-search result."""
-    if not isinstance(result, dict):
-        return set()
-    hits = result.get("hits")
-    if not isinstance(hits, list):
-        return set()
-    return {
-        str(hit.get("document_id") or hit.get("artifact_id") or "").strip()
-        for hit in hits
-        if isinstance(hit, dict) and str(hit.get("document_id") or hit.get("artifact_id") or "").strip()
-    }
-
-
 class ToolLedgerEntry(BaseModel):
     call_id: str
     result_ref: str
@@ -319,12 +305,6 @@ def _cacheable_result_data(value: Any) -> Any:
     if len(_stable_json(value)) > MAX_RESULT_CACHE_CHARS:
         return None
     return value
-
-
-def _is_read_operation(operation: str) -> bool:
-    """Deprecated name-based helper; never use it for execution safety."""
-    canonical = canonical_operation_name(operation).lower()
-    return canonical in {"memory.search", "collection.doc_search", "collection.list_documents"}
 
 
 def _entry_is_read_only(entry: ToolLedgerEntry) -> bool:

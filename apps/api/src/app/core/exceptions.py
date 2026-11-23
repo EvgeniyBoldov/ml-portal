@@ -14,12 +14,10 @@ core/exceptions.py — единый каталог domain exceptions.
     ├── ConflictError            — 409
     ├── NotEditableError         — 409  (entity in non-editable state)
     ├── ProtectedError           — 409  (entity is protected / pinned)
-    ├── InUseError               — 409  (entity is referenced by another)
     ├── UnavailableError         — 503  (dependency unavailable)
     ├── ExternalServiceError     — 502  (upstream call failed)
     │   └── CircuitBreakerOpen   — 503
-    ├── UploadValidationError    — 422  (file intake policy)
-    └── RuntimeError             — 500  (agent/planner runtime failure)
+    └── UploadValidationError    — 422  (file intake policy)
 
 Usage in services:
     from app.core.exceptions import NotFoundError
@@ -135,13 +133,6 @@ class ProtectedError(AppError):
     code = "PROTECTED"
 
 
-class InUseError(AppError):
-    """Entity is referenced by another entity and cannot be removed — HTTP 409."""
-
-    http_status = 409
-    code = "IN_USE"
-
-
 # ──────────────────────────────────────────────────────────────────────────────
 # 422 — UNPROCESSABLE
 # ──────────────────────────────────────────────────────────────────────────────
@@ -182,18 +173,6 @@ class ChatRuntimeStartError(UnavailableError):
     """A chat continuation could not start and its turn was terminalized."""
 
     code = "CHAT_RUNTIME_START_FAILED"
-
-
-class AgentRuntimeError(AppError):
-    """Agent / planner runtime failure — HTTP 500."""
-
-    http_status = 500
-    code = "RUNTIME_ERROR"
-
-
-class SystemLLMExecutorError(AgentRuntimeError):
-    """System LLM executor failure."""
-    code = "LLM_EXECUTOR_ERROR"
 
 
 class StatusTransitionError(ConflictError):
@@ -295,10 +274,6 @@ class LocalInstanceProtectedError(ProtectedError):
     """Local instances cannot be manually created or deleted."""
 
 
-class InstanceInUseError(InUseError):
-    """Instance is referenced and cannot be deleted."""
-
-
 # — Collections ───────────────────────────────────────────────────────────────
 
 class CollectionNotFoundError(NotFoundError):
@@ -336,50 +311,6 @@ class RbacRuleNotFoundError(NotFoundError):
 class RbacRuleDuplicateError(AlreadyExistsError):
     def __init__(self, identifier: Any = None) -> None:
         super().__init__("RbacRule", identifier)
-
-
-# — Limits ────────────────────────────────────────────────────────────────────
-
-class LimitNotFoundError(NotFoundError):
-    def __init__(self, limit_id: Any = None) -> None:
-        super().__init__("Limit", limit_id)
-
-
-class LimitVersionNotFoundError(NotFoundError):
-    def __init__(self, version: Any = None) -> None:
-        super().__init__("LimitVersion", version)
-
-
-class LimitAlreadyExistsError(AlreadyExistsError):
-    def __init__(self, slug: Any = None) -> None:
-        super().__init__("Limit", slug)
-
-
-class LimitVersionNotEditableError(NotEditableError):
-    def __init__(self, state: str = "") -> None:
-        super().__init__("LimitVersion", state)
-
-
-# — Policies ──────────────────────────────────────────────────────────────────
-
-class PolicyNotFoundError(NotFoundError):
-    def __init__(self, policy_id: Any = None) -> None:
-        super().__init__("Policy", policy_id)
-
-
-class PolicyVersionNotFoundError(NotFoundError):
-    def __init__(self, version: Any = None) -> None:
-        super().__init__("PolicyVersion", version)
-
-
-class PolicyAlreadyExistsError(AlreadyExistsError):
-    def __init__(self, slug: Any = None) -> None:
-        super().__init__("Policy", slug)
-
-
-class PolicyVersionNotEditableError(NotEditableError):
-    def __init__(self, state: str = "") -> None:
-        super().__init__("PolicyVersion", state)
 
 
 # — System LLM Roles ──────────────────────────────────────────────────────────
@@ -429,13 +360,6 @@ class CSVValidationError(AppError):
 
 
 # — Adapters ──────────────────────────────────────────────────────────────────
-
-class ConnectorError(ExternalServiceError):
-    """Generic connector / adapter error."""
-
-
-class UpstreamError(ConnectorError):
-    """Upstream returned an error response."""
 
 
 # ──────────────────────────────────────────────────────────────────────────────

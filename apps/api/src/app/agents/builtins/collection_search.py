@@ -110,70 +110,6 @@ class CollectionSearchTool(VersionedTool):
     name: ClassVar[str] = "Collection Search"
     description: ClassVar[str] = "Search in a data collection with filters and text search"
 
-    @classmethod
-    def build_schema_for_collection(cls, collection: Collection) -> Dict[str, Any]:
-        """
-        Генерирует input_schema для конкретной коллекции.
-        Используется для формирования инструкций LLM.
-        """
-        properties = {
-            "query": {
-                "type": "string",
-                "description": f"Free text search across text fields in '{collection.name}'"
-            },
-            "limit": {
-                "type": "integer",
-                "description": "Maximum results (default: 50)",
-                "default": 50
-            }
-        }
-        
-        for field in collection.get_filterable_fields():
-            field_name = field["name"]
-            field_type = field["data_type"]
-            field_desc = field.get("description", f"Filter by {field_name}")
-            
-            if field_type in {
-                FieldType.INTEGER.value,
-                FieldType.FLOAT.value,
-                FieldType.DATETIME.value,
-                FieldType.DATE.value,
-            }:
-                properties[f"{field_name}_from"] = {
-                    "type": cls._map_field_type(field_type),
-                    "description": f"{field_desc} (from/minimum)"
-                }
-                properties[f"{field_name}_to"] = {
-                    "type": cls._map_field_type(field_type),
-                    "description": f"{field_desc} (to/maximum)"
-                }
-            else:
-                properties[field_name] = {
-                    "type": cls._map_field_type(field_type),
-                    "description": field_desc
-                }
-        
-        return {
-            "type": "object",
-            "properties": properties,
-            "required": []
-        }
-
-    @classmethod
-    def _map_field_type(cls, field_type: str) -> str:
-        """Map collection field type to JSON Schema type"""
-        mapping = {
-            "string": "string",
-            "text": "string",
-            "integer": "integer",
-            "float": "number",
-            "boolean": "boolean",
-            "datetime": "string",
-            "date": "string",
-            "enum": "string",
-            "json": "object",
-        }
-        return mapping.get(field_type, "string")
 
     @tool_version(
         version="1.0.0",
@@ -594,24 +530,3 @@ class CollectionSearchTool(VersionedTool):
         
         return formatted
 
-
-def create_collection_tool(collection: Collection) -> Dict[str, Any]:
-    """
-    Создаёт описание tool для конкретной коллекции.
-    Используется для генерации инструкций агенту.
-    """
-    schema = CollectionSearchTool.build_schema_for_collection(collection)
-    
-    current_version = getattr(collection, "current_version", None)
-    semantic_description = (
-        getattr(current_version, "data_description", None)
-        if current_version is not None
-        else None
-    )
-
-    return {
-        "slug": f"collection.{collection.slug}.search",
-        "name": f"Search {collection.name}",
-        "description": semantic_description or f"Search in {collection.name} collection",
-        "input_schema": schema,
-    }

@@ -1,17 +1,15 @@
 import { useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Badge, Button, ConfirmDialog, DataTable, EntityPageV2, Input, Modal, Select, Tab, LifecycleDeleteDialog, type DataTableColumn } from '@/shared/ui';
-import { adminApi, type AdminGlossaryTerm, type MemoryScopeAdminItem, type MemoryScopeProposalAdminItem, type SemanticMemoryAdminItem, type ShadowMemoryCandidate } from '@/shared/api/admin';
+import { Button, ConfirmDialog, DataTable, EntityPageV2, Input, Modal, Tab, LifecycleDeleteDialog } from '@/shared/ui';
+import { adminApi, type MemoryScopeAdminItem, type MemoryScopeProposalAdminItem, type ShadowMemoryCandidate } from '@/shared/api/admin';
 import { qk } from '@/shared/api/keys';
 import { useErrorToast, useSuccessToast } from '@/shared/ui/Toast';
 import MemoryBulkRejectDialog from '@/domains/admin/components/MemoryBulkRejectDialog';
 import MemoryScopeProposalDialog from '@/domains/admin/components/MemoryScopeProposalDialog';
-import MemoryActionsMenu from '@/domains/admin/components/MemoryActionsMenu';
 import LongMemoryTab from '@/domains/admin/components/LongMemoryTab';
 import LongMemorySearchModal from '@/domains/admin/components/LongMemorySearchModal';
-import { reviewColumns } from '@/domains/admin/components/MemoryReviewTable';
-import { scopeColumns, scopeTypeLabels, type ScopeTableRow } from '@/domains/admin/components/MemoryScopeTable';
+import { scopeColumns, type ScopeTableRow } from '@/domains/admin/components/MemoryScopeTable';
 import styles from './MemoryPage.module.css';
 
 const slugifyScopeName = (value: string) => {
@@ -20,26 +18,8 @@ const slugifyScopeName = (value: string) => {
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 };
 
-const glossaryColumns: DataTableColumn<AdminGlossaryTerm>[] = [
-  { key: 'canonical_term', label: 'ТЕРМИН', sortable: true, filter: { kind: 'text', placeholder: 'Термин' }, render: (row) => <strong>{row.canonical_term}</strong> },
-  { key: 'definition', label: 'ОПРЕДЕЛЕНИЕ', render: (row) => row.definition },
-  { key: 'aliases', label: 'АЛИАСЫ', filter: { kind: 'text', placeholder: 'Алиас', getValue: (row) => row.aliases.join(' ') }, render: (row) => row.aliases.length ? row.aliases.join(', ') : '—' },
-  { key: 'is_active', label: 'СТАТУС', width: 120, render: (row) => <Badge tone={row.is_active ? 'success' : 'warn'}>{row.is_active ? 'активен' : 'выключен'}</Badge> },
-  { key: 'created_at', label: 'СОЗДАН', width: 170, render: (row) => row.created_at ? new Date(row.created_at).toLocaleString('ru-RU') : '—' },
-  { key: 'updated_at', label: 'ОБНОВЛЁН', width: 170, render: (row) => row.updated_at ? new Date(row.updated_at).toLocaleString('ru-RU') : '—' },
-];
-
-const memoryColumns: DataTableColumn<SemanticMemoryAdminItem>[] = [
-  { key: 'subject', label: 'ЗНАНИЕ', sortable: true, filter: { kind: 'text', placeholder: 'Знание', getValue: (row) => `${row.subject} ${row.content_text}` }, render: (row) => <div><strong>{row.subject}</strong><div style={{ color: 'var(--muted)', fontSize: '0.8rem' }}>{row.content_text}</div></div> },
-  { key: 'item_type', label: 'ТИП', width: 150, filter: { kind: 'select', placeholder: 'Все типы', options: ['description', 'relationship', 'rule', 'constraint', 'procedure', 'decision'].map((value) => ({ value, label: value })), getValue: (row) => row.item_type }, render: (row) => <Badge tone="neutral">{row.item_type}</Badge> },
-  { key: 'scope_keys', label: 'СКОУПЫ', width: 260, filter: { kind: 'text', placeholder: 'Ключ скоупа', getValue: (row) => row.scope_keys.join(' ') }, render: (row) => row.scope_keys.length ? row.scope_keys.join(', ') : 'Без скоупа' },
-  { key: 'state', label: 'СОСТОЯНИЕ', width: 150, filter: { kind: 'select', placeholder: 'Все состояния', options: ['active', 'uncertain', 'stale'].map((value) => ({ value, label: value })), getValue: (row) => row.state }, render: (row) => <Badge tone={row.state === 'active' ? 'success' : row.state === 'uncertain' ? 'warn' : 'danger'}>{row.state}</Badge> },
-  { key: 'confidence', label: 'УВЕРЕННОСТЬ', width: 130, align: 'right', filter: { kind: 'select', placeholder: 'Любая', options: [{ value: 'high', label: '≥ 80%' }, { value: 'medium', label: '50–79%' }, { value: 'low', label: '< 50%' }], getValue: (row) => row.confidence >= 0.8 ? 'high' : row.confidence >= 0.5 ? 'medium' : 'low' }, render: (row) => `${Math.round(row.confidence * 100)}%` },
-  { key: 'source_count', label: 'ИСТОЧНИКИ', width: 110, align: 'right', sortable: true, filter: { kind: 'select', placeholder: 'Любое число', options: [{ value: 'one', label: '1' }, { value: 'multiple', label: '2+' }], getValue: (row) => row.source_count > 1 ? 'multiple' : 'one' }, render: (row) => row.source_count },
-];
-
 export default function MemoryPage() {
-  const navigate = useNavigate();
+  useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   // DEPRECATED: glossary, approved semantic memory, and candidate review remain
   // in storage/API for historical inspection, but are no longer admin tabs.
@@ -48,14 +28,14 @@ export default function MemoryPage() {
   const initialTab = deprecatedTabs.includes(requestedTab) ? 'scopes' : ['scopes', 'long-memory'].includes(requestedTab) ? requestedTab : 'scopes';
   const [activeTab, setActiveTab] = useState(initialTab);
   const [query, setQuery] = useState('');
-  const [memoryScopeType, setMemoryScopeType] = useState('');
-  const [memoryScopeId, setMemoryScopeId] = useState('');
-  const [memoryPage, setMemoryPage] = useState(0);
+  const [memoryScopeType] = useState('');
+  const [memoryScopeId] = useState('');
+  const [memoryPage] = useState(0);
   const [selectedGlossaryIds, setSelectedGlossaryIds] = useState<Set<string | number>>(new Set());
   const [confirmGlossaryAction, setConfirmGlossaryAction] = useState<'delete' | 'deactivate' | 'activate' | null>(null);
   const [selectedMemoryIds, setSelectedMemoryIds] = useState<Set<string | number>>(new Set());
   const [confirmMemoryDeactivate, setConfirmMemoryDeactivate] = useState(false);
-  const [selectedReviewIds, setSelectedReviewIds] = useState<Set<string | number>>(new Set());
+  const [, setSelectedReviewIds] = useState<Set<string | number>>(new Set());
   const [bulkReviewRejectIds, setBulkReviewRejectIds] = useState<string[] | null>(null);
   const [scopeProposalEditor, setScopeProposalEditor] = useState<MemoryScopeProposalAdminItem | null>(null);
   const [scopeEditor, setScopeEditor] = useState<MemoryScopeAdminItem | 'new' | null>(null);
@@ -76,12 +56,12 @@ export default function MemoryPage() {
     },
     onSuccess: () => { setScopeEditor(null); queryClient.invalidateQueries({ queryKey: ['admin', 'memory', 'scopes'] }); },
   });
-  const { data: glossary, isLoading: glossaryLoading, isError: glossaryError } = useQuery({
+  const { data: glossary } = useQuery({
     queryKey: qk.admin.glossary.all(),
     queryFn: () => adminApi.getGlossary(),
     enabled: activeTab === 'glossary',
   });
-  const { data: memory, isLoading: memoryLoading, isError: memoryError } = useQuery({
+  useQuery({
     queryKey: ['admin', 'memory', 'approved', query, memoryScopeType, memoryScopeId, memoryPage],
     queryFn: () => adminApi.getSemanticMemory({
       query: query || undefined,
@@ -90,7 +70,7 @@ export default function MemoryPage() {
     }),
     enabled: activeTab === 'memory',
   });
-  const { data: review, isLoading: reviewLoading, isError: reviewError } = useQuery({
+  useQuery({
     queryKey: qk.admin.memory.review(),
     queryFn: async () => {
       const rows: ShadowMemoryCandidate[] = [];
@@ -114,26 +94,12 @@ export default function MemoryPage() {
     },
     enabled: activeTab === 'scopes',
   });
-  const selectedReviewCandidates = (review ?? []).filter((row) => selectedReviewIds.has(row.id));
-  const retryableSnapshots = useQuery({
-    queryKey: ['admin', 'memory', 'retryable-snapshots'],
-    queryFn: () => adminApi.getRetryableShadowSnapshots(),
-    enabled: activeTab === 'review',
-  });
   const scopeDecision = useMutation({
     mutationFn: ({ row, action, reason }: { row: MemoryScopeProposalAdminItem; action: 'approve' | 'reject'; reason?: string }) => action === 'approve'
       ? adminApi.approveMemoryScopeProposal(row.id, reason)
       : adminApi.rejectMemoryScopeProposal(row.id, reason ?? ''),
     onSuccess: () => { setScopeProposalEditor(null); queryClient.invalidateQueries({ queryKey: ['admin', 'memory'] }); },
     onError: (error: Error) => showError(error.message || 'Не удалось обработать предложение скоупа'),
-  });
-  const reextract = useMutation({
-    mutationFn: (snapshotId: string) => adminApi.reextractShadowMemorySnapshot(snapshotId),
-    onSuccess: (result) => {
-      showSuccess(`Повторное извлечение запущено (попытка ${result.attempt_number}).`);
-      queryClient.invalidateQueries({ queryKey: ['admin', 'memory'] });
-    },
-    onError: (error: Error) => showError(error.message || 'Не удалось повторить извлечение'),
   });
   const deactivateMemory = useMutation({
     mutationFn: () => adminApi.deactivateSemanticMemory([...selectedMemoryIds].map(String)),
@@ -146,10 +112,6 @@ export default function MemoryPage() {
     },
     onError: (error: Error) => showError(error.message || 'Не удалось деактивировать записи памяти'),
   });
-  const selectedGlossaryEntries = (glossary ?? []).filter((entry) => selectedGlossaryIds.has(entry.id));
-  const hasActiveGlossarySelection = selectedGlossaryEntries.some((entry) => entry.is_active);
-  const canActivateGlossarySelection = selectedGlossaryEntries.some((entry) => !entry.is_active) &&
-    selectedGlossaryEntries.every((entry) => Boolean(entry.definition.trim()));
   const glossaryAction = useMutation<{ deleted?: number; deactivated?: number; activated?: number }>({
     mutationFn: () => confirmGlossaryAction === 'delete'
       ? adminApi.deleteGlossaryTerms([...selectedGlossaryIds].map(String))
@@ -166,13 +128,11 @@ export default function MemoryPage() {
     },
     onError: (error: Error) => showError(error.message || 'Не удалось изменить выбранные термины'),
   });
-  const filteredGlossary = useMemo(() => {
+  useMemo(() => {
     const needle = query.trim().toLocaleLowerCase();
     if (!needle) return glossary ?? [];
     return (glossary ?? []).filter((row) => [row.canonical_term, ...row.aliases].join(' ').toLocaleLowerCase().includes(needle));
   }, [glossary, query]);
-  const activeMemoryScopes = (memoryScopes ?? []).filter((scope) => scope.lifecycle_status === 'active');
-  const memoryScopeTypes = [...new Set(activeMemoryScopes.map((scope) => scope.scope_type))].sort();
   const openScopeEditor = (row: MemoryScopeAdminItem) => {
     setScopeForm({ scope_type: row.scope_type, key: row.key, name: row.name, aliases: row.aliases.join(', '), is_all: row.is_all, project_type: row.project_type ?? '' });
     setScopeEditor(row);
@@ -243,7 +203,6 @@ export default function MemoryPage() {
           onRowClick={(row) => navigate(`/admin/memory/review/${row.id}`)} />}
       </Tab> */}
       <Tab title="Скоупы" id="scopes" layout="full" actions={[<Button key="create-scope" onClick={() => { setScopeForm({ scope_type: 'project', key: '', name: '', aliases: '', is_all: false, project_type: '' }); setScopeEditor('new'); }}>Создать скоуп</Button>] }>
-        <p role="note">Deprecated: вкладки «Глоссарий», «Память» и «На проверке» выведены из интерфейса. Исторические записи сохранены; актуальные разделы — «Скоупы» и «LongMemory».</p>
         {scopesError || scopeProposalsError ? <p role="alert">Не удалось загрузить скоупы памяти и предложения.</p> : <DataTable columns={scopeColumns({ onReview: setScopeProposalEditor, onEdit: openScopeEditor, onLifecycle: (scope, action) => { setScopeLifecycleAction(action); setScopeToDelete(scope); } })} data={scopeRows} keyField="id" loading={scopesLoading || scopeProposalsLoading} emptyText="Скоупов пока нет" paginated pageSize={20} />}
       </Tab>
       <Tab title="LongMemory" id="long-memory" layout="full" actions={[<Button key="long-memory-search" variant="outline" onClick={() => setIsLongMemorySearchOpen(true)}>Тестовый поиск</Button>]}>
@@ -267,14 +226,6 @@ export default function MemoryPage() {
     <ConfirmDialog open={confirmGlossaryAction === 'deactivate'} title={`Деактивировать термины (${selectedGlossaryIds.size})?`} message="Термины останутся в админском списке, но перестанут попадать в глоссарий для поиска и извлечения новых документов." confirmLabel="Деактивировать" cancelLabel="Отмена" variant="warning" confirmLoading={glossaryAction.isPending} onCancel={() => setConfirmGlossaryAction(null)} onConfirm={() => glossaryAction.mutate()} />
     <ConfirmDialog open={confirmGlossaryAction === 'activate'} title={`Активировать термины (${selectedGlossaryIds.size})?`} message="Термины снова станут доступны в глоссарии для поиска и извлечения документов." confirmLabel="Активировать" cancelLabel="Отмена" variant="info" confirmLoading={glossaryAction.isPending} onCancel={() => setConfirmGlossaryAction(null)} onConfirm={() => glossaryAction.mutate()} />
     <ConfirmDialog open={confirmGlossaryAction === 'delete'} title={`Удалить термины (${selectedGlossaryIds.size})?`} message="Термины и связанные с ними определения будут удалены без возможности восстановления." confirmLabel="Удалить" cancelLabel="Отмена" variant="danger" confirmLoading={glossaryAction.isPending} onCancel={() => setConfirmGlossaryAction(null)} onConfirm={() => glossaryAction.mutate()} />
-    {activeTab === 'review' && retryableSnapshots.isError && <p role="alert">Не удалось загрузить документы для повторного извлечения.</p>}
-    {activeTab === 'review' && (retryableSnapshots.data?.length ?? 0) > 0 && <div style={{ display: 'grid', gap: 10, padding: 12 }}>
-      <span>Повторное извлечение учтёт причины отклонения.</span>
-      {retryableSnapshots.data?.map((row) => <div key={row.snapshot_id} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span>{row.document_title}{row.attempt_number ? ` · попытка ${row.attempt_number}` : ''}</span>
-        <Button disabled={reextract.isPending} onClick={() => reextract.mutate(row.snapshot_id)}>Повторить извлечение</Button>
-      </div>)}
-    </div>}
     {bulkReviewRejectIds && <MemoryBulkRejectDialog ids={bulkReviewRejectIds} onClose={() => setBulkReviewRejectIds(null)}
       onRejected={(ids) => {
         setSelectedReviewIds((current) => new Set([...current].filter((id) => !ids.includes(String(id)))));

@@ -17,7 +17,7 @@ from .events import EventOutbox
 from .memory import MemoryFinalizeOutbox
 from .prompt import Prompt, PromptVersion, PromptStatus
 from .tool import Tool
-from .tool_instance import ToolInstance, InstanceKind, InstancePlacement, InstanceDomain
+from .tool_instance import ToolInstance, InstanceKind, InstancePlacement
 from .tool_release import ToolBackendRelease, ToolRelease, ToolReleaseStatus
 from .agent import Agent
 from .agent_version import AgentVersion, AgentVersionStatus
@@ -34,7 +34,6 @@ from .collection import (
     FieldType,
 )
 from .credential_set import Credential, AuthType
-from .policy import Policy
 from .rbac import RbacRule, RbacLevel, ResourceType, RbacEffect
 from .platform_settings import PlatformSettings
 from .orchestration_settings import OrchestrationSettings
@@ -68,7 +67,7 @@ from .execution_limit import (
     ActorExecutionLimitScope,
     RuntimeExecutionLimits,
 )
-from .periodic_task import PeriodicTask
+from .periodic_task import PeriodicTask, PeriodicTaskRun
 from .runtime_observability import RuntimeExecutionEvent, RuntimeEventSequence
 from .runtime_plan import (
     RuntimeNeedBinding, RuntimePause, RuntimePlan, RuntimePlanIteration,
@@ -124,7 +123,6 @@ __all__ = [
     "FieldType",
     "Credential",
     "AuthType",
-    "Policy",
     "RbacRule",
     "RbacLevel",
     "ResourceType",

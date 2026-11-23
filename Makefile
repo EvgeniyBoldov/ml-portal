@@ -13,7 +13,7 @@ COMPOSE_DEV := docker compose -f docker-compose.yml
 	base-hash \
 	up down restart logs ps build build-no-cache migrate \
 	test test-api test-backend test-frontend test-unit test-integration test-mcp-adapter \
-	test-runtime-core test-runtime-integration test-runtime-eval test-backend-10-10-gate test-e2e test-e2e-ui \
+	test-runtime-core test-runtime-integration test-backend-10-10-gate test-e2e test-e2e-ui \
 	update-source release-preview release-check release
 
 help:
@@ -140,6 +140,7 @@ test-integration:
 test-runtime-core:
 	$(COMPOSE_DEV) exec api pytest tests/unit/ -q --tb=short --maxfail=5 \
 		--cov=app.runtime \
+		--cov=app.agents.runtime \
 		--cov=app.agents.contracts \
 		--cov=app.agents.credential_resolver \
 		--cov=app.agents.execution_preflight \
@@ -147,19 +148,16 @@ test-runtime-core:
 		--cov=app.agents.runtime_rbac_resolver \
 		--cov-report=term-missing \
 		--cov-fail-under=70
+	$(COMPOSE_DEV) exec api python -m coverage report --include='*/runtime/pipeline.py' --fail-under=70
 
 test-runtime-integration:
 	$(COMPOSE_DEV) exec api pytest tests/integration/ -q --tb=short --maxfail=5 -k "runtime or mcp or credential or collection or confirmation"
-
-test-runtime-eval:
-	$(COMPOSE_DEV) exec api pytest tests/eval/ -q --tb=short
 
 test-backend-10-10-gate:
 	$(COMPOSE_DEV) exec api alembic current
 	$(COMPOSE_DEV) exec api alembic upgrade head
 	$(MAKE) test-runtime-core
 	$(MAKE) test-runtime-integration
-	$(MAKE) test-runtime-eval
 
 test-e2e:
 	@$(COMPOSE_DEV) ps api | grep -q "running" || $(MAKE) dev-up

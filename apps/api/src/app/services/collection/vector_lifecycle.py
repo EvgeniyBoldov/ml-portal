@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any, List, Optional
+from typing import Any, List
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
-from app.models.collection import Collection, CollectionType, FieldCategory, FieldType
+from app.models.collection import Collection, CollectionType, FieldType
 
 logger = get_logger(__name__)
 
@@ -187,9 +187,6 @@ class CollectionVectorLifecycleService:
         collection.failed_rows = 0
         collection.total_chunks = 0
 
-    async def resolve_primary_vector_model(self, tenant_id: uuid.UUID) -> Optional[str]:
-        target_models = await self.resolve_target_vector_models(tenant_id)
-        return target_models[0] if target_models else None
 
     async def resolve_target_vector_models(self, tenant_id: uuid.UUID) -> list[str]:
         try:
@@ -208,9 +205,6 @@ class CollectionVectorLifecycleService:
             )
         return []
 
-    async def resolve_embedding_dimensions(self, model_alias: str) -> int:
-        from app.services.vector_index_service import VectorIndexService
-        return (await VectorIndexService(self.session).resolve("capabilities", model_alias)).dimensions
 
     async def provision_qdrant_collection(self, tenant_id: uuid.UUID, qdrant_collection_name: str) -> None:
         if not qdrant_collection_name:
@@ -270,18 +264,3 @@ class CollectionVectorLifecycleService:
             if target_name:
                 await self.cleanup_qdrant_collection(target_name)
 
-    async def cleanup_collection_creation_artifacts(
-        self,
-        *,
-        table_name: Optional[str],
-        qdrant_collection_name: Optional[str],
-    ) -> None:
-        try:
-            if table_name:
-                await self.session.execute(text(f"DROP TABLE IF EXISTS {table_name} CASCADE"))
-        except Exception as cleanup_err:
-            logger.warning(
-                "Failed to drop table during collection cleanup",
-                extra={"table_name": table_name, "error": str(cleanup_err)},
-            )
-        await self.cleanup_model_scoped_qdrant_collections(qdrant_collection_name or "")

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 from app.agents.operation_publication import (
-    build_runtime_operation_slug,
-    canonical_operation_identity,
     canonical_operation_name,
     resolve_publication,
 )
@@ -110,19 +108,3 @@ def test_only_explicit_memory_search_and_scope_lookup_are_published():
         assert decision is not None
         assert decision.canonical_op_slug == operation
 
-
-def test_runtime_operation_slug_builder():
-    assert (
-        build_runtime_operation_slug("collection-contracts", "collection.table.search")
-        == "instance.collection-contracts.collection.table.search"
-    )
-
-
-def test_canonical_identity_returns_name_and_runtime_slug():
-    canonical_name, runtime_slug = canonical_operation_identity(
-        instance_slug="collection-contracts",
-        instance_domain="collection.document",
-        raw_slug="collection.doc_search",
-    )
-    assert canonical_name == "collection.document.search"
-    assert runtime_slug == "instance.collection-contracts.collection.document.search"

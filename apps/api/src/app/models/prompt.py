@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional, Dict, Any, List
-from sqlalchemy import String, Boolean, DateTime, Text, Integer, UniqueConstraint, ForeignKey
+from sqlalchemy import String, DateTime, Text, Integer, UniqueConstraint, ForeignKey
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -171,10 +171,6 @@ class PromptVersion(Base):
         """Only draft versions can be edited"""
         return self.status == PromptStatus.DRAFT.value
     
-    @property
-    def can_activate(self) -> bool:
-        """Only draft versions can be activated"""
-        return self.status == PromptStatus.DRAFT.value
 
     def __repr__(self):
         return f"<PromptVersion {self.prompt_id} v{self.version} ({self.status})>"

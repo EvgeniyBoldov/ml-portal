@@ -1,6 +1,6 @@
 """Pydantic schemas for Collections API."""
 import re
-from typing import Any, Optional, List, Literal
+from typing import Optional, List, Literal
 import uuid
 from pydantic import BaseModel, Field, ConfigDict, model_validator
 
@@ -267,26 +267,6 @@ class DiscoveredApiEntity(BaseModel):
 class DiscoverApiEntitiesResponse(BaseModel):
     items: List[DiscoveredApiEntity] = Field(default_factory=list)
     total: int = 0
-
-
-def _normalize_text(value: Any) -> str:
-    return str(value or "").strip()
-
-
-def _normalize_str_list(value: Any) -> list[str]:
-    if isinstance(value, list):
-        raw_items = value
-    elif isinstance(value, str):
-        raw_items = value.splitlines()
-    else:
-        raw_items = []
-
-    result: list[str] = []
-    for item in raw_items:
-        normalized = _normalize_text(item)
-        if normalized and normalized not in result:
-            result.append(normalized)
-    return result
 
 
 class CollectionVersionCreate(BaseModel):

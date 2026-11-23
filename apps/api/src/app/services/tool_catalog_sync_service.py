@@ -9,7 +9,7 @@ Schemas и backend releases синхронизируются отдельным 
 """
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import List
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -109,6 +109,3 @@ class ToolCatalogSyncService:
         return []
 
 
-async def sync_tools_from_registry(session: AsyncSession) -> dict:
-    service = ToolCatalogSyncService(session)
-    return await service.sync_tools()

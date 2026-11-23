@@ -13,7 +13,6 @@ import uuid
 from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, Header, HTTPException, Response
-import httpx
 import numpy as np
 from pydantic import BaseModel, Field, ValidationError
 from hipporag import HippoRAG
@@ -59,6 +58,7 @@ def update(job_id: str, status: str, **values: Any) -> None:
 
 class LocalLLM(BaseLLM):
     """Count the actual llama.cpp chat template; cache successful bounded responses."""
+
     def _init_llm_config(self) -> None:
         self.llm_config = LLMConfig.from_dict({"model": MODEL})
 

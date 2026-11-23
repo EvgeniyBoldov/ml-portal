@@ -35,14 +35,6 @@ class AgentRepository:
         result = await self.session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_slug_with_versions(self, slug: str) -> Optional[Agent]:
-        stmt = (
-            select(Agent)
-            .where(Agent.slug == slug)
-            .options(selectinload(Agent.versions))
-        )
-        result = await self.session.execute(stmt)
-        return result.scalar_one_or_none()
 
     async def get_by_id_with_versions(self, agent_id: UUID) -> Optional[Agent]:
         stmt = (
@@ -149,17 +141,6 @@ class AgentVersionRepository:
         await self.session.execute(stmt)
         await self.session.flush()
 
-    async def archive_published_version(self, agent_id: UUID) -> None:
-        stmt = (
-            update(AgentVersion)
-            .where(
-                AgentVersion.agent_id == agent_id,
-                AgentVersion.status == AgentVersionStatus.PUBLISHED.value,
-            )
-            .values(status=AgentVersionStatus.ARCHIVED.value)
-        )
-        await self.session.execute(stmt)
-        await self.session.flush()
 
     async def delete(self, version: AgentVersion) -> None:
         await self.session.delete(version)

@@ -63,20 +63,6 @@ class StructuredCallError(RuntimeError):
     def error_type(self) -> Optional[str]:
         return type(self.original_exception).__name__ if self.original_exception is not None else None
 
-    def debug_payload(self) -> Optional[Dict[str, Any]]:
-        if isinstance(self.original_exception, LLMProviderError):
-            from app.runtime.error_payloads import build_debug_payload
-            return build_debug_payload(exc=self.original_exception)
-        if self.original_exception is None and not self.traceback_text:
-            return None
-        payload: Dict[str, Any] = {}
-        if self.original_exception is not None:
-            payload["exception_type"] = type(self.original_exception).__name__
-            payload["exception_message"] = str(self.original_exception)
-        if self.traceback_text:
-            payload["traceback"] = self.traceback_text
-        return payload or None
-
 
 @dataclass
 class StructuredCallResult(Generic[T]):
@@ -864,8 +850,8 @@ class StructuredLLMCall:
 
             # The old template grouped lookup, fallback routing, and context
             # instructions under these consecutive subsections of Rules.
-            rules = TURN_PREFLIGHT_PROMPT_V3["rules"].split("\n\n# OUTPUT", 1)[0]
-            rules = rules.replace("# ROUTING\n", "## ROUTING\n", 1).replace("\n# CONTEXT\n", "\n## CONTEXT\n", 1)
+            rules = TURN_PREFLIGHT_PROMPT_V3["rules"]
+            rules = rules.replace("# ROUTING\n", "## ROUTING\n", 1).replace("\n# HANDOFF\n", "\n## HANDOFF\n", 1)
             prompt = re.sub(
                 r"(?ms)^## RESOLVE \(резолв терминов через память до маршрутизации\)\n.*?(?=^## OUTPUT\s*$|^# \S|\Z)",
                 lambda _: rules + "\n\n",
