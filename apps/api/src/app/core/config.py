@@ -1,9 +1,13 @@
 from __future__ import annotations
 from functools import lru_cache
 from pydantic_settings import BaseSettings
-from pydantic import Field, ConfigDict, field_validator, ValidationInfo
+from pydantic import Field, SecretStr, ConfigDict, field_validator, ValidationInfo
 
 class Settings(BaseSettings):
+    ASSIGNMENT_CONNECTOR_TOKENS: dict[str, SecretStr] = Field(default_factory=dict)
+    ASSIGNMENT_REPLY_ROUTES: dict[str, list[str]] = Field(default_factory=dict)
+    DURABLE_RUNTIME_ENABLED: bool = False
+    DURABLE_RUNTIME_LEASE_SECONDS: int = Field(default=900, ge=60, le=86400)
     # Environment
     # Default to the locked-down mode. Local development must opt in explicitly.
     ENV: str = Field(default="production")
@@ -134,10 +138,6 @@ class Settings(BaseSettings):
     RERANK_SERVICE_URL: str = Field(default="http://rerank:8002", description="Reranker service URL")
     RERANK_MODEL: str = Field(default="cross-encoder/ms-marco-MiniLM-L-6-v2", description="Reranker model name")
     RERANK_ENABLED: bool = Field(default=True, description="Enable reranker service")
-    
-    # OCR (local service, future)
-    OCR_SERVICE_URL: str = Field(default="http://ocr:8003", description="OCR service URL")
-    OCR_ENABLED: bool = Field(default=False, description="Enable OCR service")
     
     # ASR / Speech-to-Text (local service, future)
     ASR_SERVICE_URL: str = Field(default="http://whisper:8004", description="ASR service URL")
