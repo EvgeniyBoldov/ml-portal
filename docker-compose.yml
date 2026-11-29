@@ -272,6 +272,26 @@ services:
        - "host.docker.internal:host-gateway"
      restart: unless-stopped
 
+  clouds-mcp:
+    build:
+      context: .
+      dockerfile: mcp/mcp_server.dockerfile
+      args:
+        - MCP_SERVER_DIR=clouds
+    ports:
+      - "127.0.0.1:${CLOUDS_MCP_PORT:-8020}:8080"
+    volumes:
+      - ./mcp/clouds/server.py:/opt/mcp/clouds/server.py:ro
+    environment:
+      - PORT=8080
+      - CLOUDS_VERIFY_SSL=${CLOUDS_VERIFY_SSL:-true}
+      - CLOUDS_TIMEOUT_SECONDS=${CLOUDS_TIMEOUT_SECONDS:-30}
+      - CLOUDS_CA_BUNDLE=${CLOUDS_CA_BUNDLE:-}
+      - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
   # dbhub-mcp:
   #   build:
   #     context: .

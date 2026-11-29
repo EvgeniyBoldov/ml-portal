@@ -103,6 +103,17 @@ services:
     image: ${IMAGE_REPOSITORY:?IMAGE_REPOSITORY is required}/mcp-netbox:${APP_IMAGE_TAG:?APP_IMAGE_TAG is required}
 
   # ---------------------------------------------------------------------------
+  # MCP — Clouds Gateway
+  # ---------------------------------------------------------------------------
+  clouds-mcp:
+    build:
+      context: .
+      dockerfile: mcp/mcp_server.dockerfile
+      args:
+        MCP_SERVER_DIR: clouds
+    image: ${IMAGE_REPOSITORY:?IMAGE_REPOSITORY is required}/mcp-clouds:${APP_IMAGE_TAG:?APP_IMAGE_TAG is required}
+
+  # ---------------------------------------------------------------------------
   # MCP — SQL / dbhub
   # ---------------------------------------------------------------------------
   dbhub-mcp:

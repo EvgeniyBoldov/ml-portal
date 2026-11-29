@@ -2,7 +2,6 @@ import { apiRequest } from './http';
 
 export interface IntegrationSettings {
   name: string;
-  connector_id: string;
   is_active: boolean;
 }
 

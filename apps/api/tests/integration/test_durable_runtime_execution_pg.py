@@ -158,6 +158,8 @@ async def _fake_preflight_decide(self: TurnPreflight, **kwargs: Any) -> TurnPref
 
 async def _seed(
     sessions: async_sessionmaker,
+    *,
+    delegated: bool = False,
 ) -> tuple[UUID, UUID, UUID, UUID, UUID]:
     """User/tenant/chat/turn rows plus one queued durable run; returns ids."""
     user_id, tenant_id, chat_id, turn_id = uuid4(), uuid4(), uuid4(), uuid4()
@@ -182,6 +184,7 @@ async def _seed(
                 "content": "Watch the application status and tell me when it changes.",
             },
             idempotency_key=f"idem-{uuid4()}",
+            recipient={"a2a": {"task_id": "delegated-timer"}} if delegated else None,
         )
         await session.commit()
         return user_id, tenant_id, chat_id, turn_id, run.id
@@ -219,13 +222,19 @@ def _install_pipeline_stubs(
     monkeypatch.setattr(core_db, "_engine", database)
 
 
+@pytest.mark.parametrize("delegated", [False, True])
 async def test_execute_claimed_segment_pauses_on_timer_and_resumes_after_wake(
-    database, monkeypatch
+    database, monkeypatch, delegated,
 ):
     sessions = async_sessionmaker(database, expire_on_commit=False)
-    user_id, tenant_id, chat_id, turn_id, run_id = await _seed(sessions)
+    user_id, tenant_id, chat_id, turn_id, run_id = await _seed(sessions, delegated=delegated)
     planner = SleepingPlanner([timedelta(minutes=-1), timedelta(hours=2)])
     _install_pipeline_stubs(monkeypatch, database, planner)
+    if delegated:
+        async def unexpected_preflight(*_args, **_kwargs):
+            pytest.fail("Delegated tasks must enter through the planner")
+
+        monkeypatch.setattr(TurnPreflight, "decide", unexpected_preflight)
 
     # --- Initial segment: claim, execute through the real pipeline, pause. ---
     async with sessions() as session:
@@ -253,6 +262,8 @@ async def test_execute_claimed_segment_pauses_on_timer_and_resumes_after_wake(
         )
         assert plan is not None
         assert plan.status == "waiting_timer"
+        if delegated:
+            assert not await DurableRuntimeService(check).claim_outgoing("a2a", a2a=True)
 
         pauses = list(
             await check.scalars(select(GraphPause).where(GraphPause.plan_id == plan.id))

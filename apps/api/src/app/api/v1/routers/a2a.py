@@ -1,0 +1,194 @@
+"""Shared task interface for platform runs and direct agent invocations."""
+import logging
+from typing import Annotated, Literal
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Path, Response
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, ValidationError
+from sqlalchemy import select
+
+from app.api.deps import get_llm_client
+from app.api.v1.routers.external_assignments import Principal, Session, _user, authorize_assignment_route
+from app.core.config import get_settings
+from app.models.durable_runtime import DurableRuntimeEvent
+from app.repositories.api_tokens_repo import ApiTokensRepository
+from app.repositories.shadow_invocation_repository import ShadowInvocationRepository
+from app.schemas.durable_runtime import AdmitRunRequest
+from app.schemas.external_assignment import AssignmentData, Connector, DeliveryConnector, ExternalUser
+from app.schemas.memory_scope_preferences import MemoryScopeKeys
+from app.schemas.shadow_agents import ShadowAgentRequest
+from app.services.a2a_results import result_payload
+from app.services.durable_runtime_integration_service import (
+    DurableRuntimeIntegrationConflict,
+    DurableRuntimeIntegrationService,
+    a2a_task_key,
+)
+from app.services.shadow_agent_service import ShadowAgentService
+from app.services.shadow_invocation_service import ShadowInvocationService
+
+router = APIRouter(prefix="/a2a", tags=["a2a"])
+logger = logging.getLogger(__name__)
+TaskIdentifier = Annotated[str, StringConstraints(min_length=1, max_length=255, pattern=r"\S")]
+
+
+class PortalTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["portal"] = "portal"
+
+
+class AgentTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["agent"]
+    slug: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+
+
+class TaskRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    task_id: TaskIdentifier
+    conversation_id: TaskIdentifier
+    source: Connector
+    reply_to: DeliveryConnector | None = None
+    user: ExternalUser
+    target: Annotated[PortalTarget | AgentTarget, Field(discriminator="type")] = Field(default_factory=PortalTarget)
+    scope_keys: MemoryScopeKeys | None = None
+    data: dict[str, JsonValue]
+
+
+class AcceptedTask(BaseModel):
+    task_id: str
+
+
+class TaskError(BaseModel):
+    code: str
+    message: str
+
+
+class TaskState(AcceptedTask):
+    conversation_id: str
+    status: str
+    event_id: str | None = None
+    result: JsonValue = None
+    error: TaskError | None = None
+
+
+@router.post("/tasks", status_code=202, response_model=AcceptedTask)
+async def admit_task(body: TaskRequest, session: Session, principal: Principal) -> AcceptedTask:
+    if principal != body.source:
+        raise HTTPException(403, detail={"code": "source_not_allowed"})
+    direct = isinstance(body.target, AgentTarget)
+    settings = get_settings()
+    if direct and body.reply_to is not None:
+        raise HTTPException(422, "Direct agent tasks use polling")
+    if not direct:
+        if not settings.DURABLE_RUNTIME_ENABLED:
+            raise HTTPException(503, "Durable runtime admission is disabled")
+        if body.scope_keys is not None:
+            raise HTTPException(422, "scope_keys is supported for direct agent tasks")
+        if body.reply_to is not None:
+            await authorize_assignment_route(session, principal, body.source, body.reply_to)
+            if body.reply_to.key not in settings.A2A_RESULT_ROUTES:
+                raise HTTPException(503, detail={"code": "a2a_result_route_unavailable"})
+
+    user = await _user(session, principal, body.user, allow_link=True)
+    tenant_ids = await ApiTokensRepository(session).active_tenant_ids(user.id)
+    if not tenant_ids:
+        raise HTTPException(403, detail={"code": "tenant_required"})
+    tenant_id = UUID(tenant_ids[0])
+    service = DurableRuntimeIntegrationService(session)
+    key = a2a_task_key(principal.key, body.task_id)
+    await service.runs.lock_admission_key(key)
+    invocation = await ShadowInvocationRepository(session).by_a2a_key(key)
+
+    if direct:
+        payload = ShadowAgentRequest(agent=body.target.slug, data=body.data, scope_keys=body.scope_keys)
+        context = body.model_dump(mode="json", exclude={"data", "scope_keys"})
+        if invocation is not None:
+            if (invocation.a2a_context != context or invocation.user_id != user.id
+                    or invocation.request_fingerprint != ShadowInvocationService.request_fingerprint(payload)):
+                raise HTTPException(409, "Task ID was already used with different content")
+        elif await service.runs.get_run_by_admission_key(key) is not None:
+            raise HTTPException(409, "Task ID was already used with another target")
+        else:
+            await ShadowInvocationService(session, ShadowAgentService(session, get_llm_client())).enqueue(
+                payload, user_id=user.id, tenant_id=tenant_id, scopes=[], request_id=key,
+                a2a_key=key, a2a_context=context,
+            )
+    else:
+        if invocation is not None:
+            raise HTTPException(409, "Task ID was already used with another target")
+        try:
+            data = AssignmentData.model_validate(body.data)
+            admission = AdmitRunRequest(
+                event_id=body.task_id,
+                text=data.text,
+                timezone=data.timezone,
+                referenced_context=data.referenced_context,
+                address={
+                    "integration_id": principal.key,
+                    "workspace_id": principal.id,
+                    "conversation_id": body.conversation_id,
+                    "thread_id": body.task_id,
+                    "source_message_id": body.task_id,
+                },
+            )
+        except ValidationError as exc:
+            raise HTTPException(422, "Invalid platform task data") from exc
+
+        # Keep the envelope compatible with platform tasks admitted before polling was added.
+        context = body.model_dump(mode="json", exclude={"data", "target", "scope_keys"})
+        try:
+            accepted = await service.admit(
+                admission, owner_user_id=user.id, tenant_id=tenant_id, a2a_context=context,
+            )
+        except DurableRuntimeIntegrationConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        logger.info("a2a_task_accepted task_id=%r run_id=%s connector=%s", body.task_id, accepted.run_id, principal.key)
+
+    await session.commit()
+    return AcceptedTask(task_id=body.task_id)
+
+
+async def _authorize_read(session: Session, principal: Principal, context: dict, owner: UUID, tenant: str) -> None:
+    user = await _user(session, principal, ExternalUser.model_validate(context["user"]))
+    if user.id != owner:
+        raise HTTPException(404, "Task not found")
+    if tenant not in await ApiTokensRepository(session).active_tenant_ids(owner):
+        raise HTTPException(403, detail={"code": "tenant_required"})
+
+
+@router.get("/tasks/{task_id:path}", response_model=TaskState, response_model_exclude_unset=True)
+async def get_task(
+    task_id: Annotated[str, Path(min_length=1, max_length=255)],
+    session: Session,
+    principal: Principal,
+    response: Response,
+) -> TaskState:
+    response.headers["Cache-Control"] = "no-store"
+    key = a2a_task_key(principal.key, task_id)
+    invocation = await ShadowInvocationRepository(session).by_a2a_key(key)
+    if invocation is not None:
+        context = invocation.a2a_context
+        await _authorize_read(session, principal, context, invocation.user_id, str(invocation.tenant_id))
+        identity = {"task_id": task_id, "conversation_id": context["conversation_id"]}
+        if invocation.status == "completed":
+            return TaskState(**identity, status="succeeded", event_id=str(invocation.id), result=invocation.result)
+        if invocation.status == "failed":
+            return TaskState(**identity, status="failed", event_id=str(invocation.id), error=TaskError(
+                code="execution_failed", message=invocation.error or "Не удалось выполнить поручение.",
+            ))
+        return TaskState(**identity, status=invocation.status)
+
+    run = await DurableRuntimeIntegrationService(session).runs.get_run_by_admission_key(key)
+    context = (run.recipient or {}).get("a2a") if run is not None else None
+    if not context:
+        raise HTTPException(404, "Task not found")
+    await _authorize_read(session, principal, context, run.owner_user_id, run.request_payload["tenant_id"])
+    if run.status in {"completed", "failed", "cancelled"}:
+        event = await session.scalar(select(DurableRuntimeEvent).where(
+            DurableRuntimeEvent.run_id == run.id, DurableRuntimeEvent.kind == run.status,
+        ).order_by(DurableRuntimeEvent.sequence.desc()).limit(1))
+        if event is not None:
+            return TaskState.model_validate(result_payload(event))
+        raise HTTPException(503, "Terminal task result is unavailable")
+    return TaskState(task_id=task_id, conversation_id=context["conversation_id"], status=run.status)

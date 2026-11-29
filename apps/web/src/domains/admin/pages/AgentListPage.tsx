@@ -2,7 +2,7 @@
  * AgentListPage - Список агентов (контейнеры)
  */
 import { useAgentList } from '@/shared/api/hooks';
-import { type Agent } from '@/shared/api/agents';
+import { agentLaunchModes, type Agent } from '@/shared/api/agents';
 import { EntityPageV2, Tab } from '@/shared/ui/EntityPage';
 import {
   DataTable,
@@ -43,26 +43,24 @@ export function AgentListPage() {
       ),
     },
     {
-      key: 'agent_type',
-      label: 'ТИП',
-      width: 120,
+      key: 'launch_modes',
+      label: 'ЗАПУСК',
+      width: 160,
       filter: {
         kind: 'select',
-        placeholder: 'Все типы',
+        placeholder: 'Все способы',
         options: [
-          { value: 'regular', label: 'Обычный' },
-          { value: 'shadow', label: 'Шедоу' },
+          { value: 'runtime', label: 'Runtime' },
+          { value: 'a2a', label: 'A2A' },
+          { value: 'runtime,a2a', label: 'Runtime + A2A' },
         ],
-        getValue: agent => agent.agent_type ?? 'regular',
+        getValue: agent => agentLaunchModes(agent).join(','),
       },
-      render: agent => (
-        <Badge
-          tone={agent.agent_type === 'shadow' ? 'info' : 'neutral'}
-          size="small"
-        >
-          {agent.agent_type === 'shadow' ? 'Шедоу' : 'Обычный'}
+      render: agent => agentLaunchModes(agent).map((mode) => (
+        <Badge key={mode} tone={mode === 'a2a' ? 'info' : 'neutral'} size="small">
+          {mode === 'a2a' ? 'A2A' : 'Runtime'}
         </Badge>
-      ),
+      )),
     },
     {
       key: 'lifecycle_status',

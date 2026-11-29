@@ -35,6 +35,11 @@ make env
 - `DATABASE_URL` — sync SQLAlchemy DSN для API/воркера.
 - `ASYNC_DB_URL` — async SQLAlchemy DSN.
 
+## Postgres (runtime tool results)
+- `TOOL_RESULTS_POSTGRES_DB`, `TOOL_RESULTS_POSTGRES_USER`, `TOOL_RESULTS_POSTGRES_PASSWORD` — credentials and database name for the isolated tool-result store.
+- `TOOL_RESULTS_DB_URL` — async SQLAlchemy DSN used by runtime result persistence.
+- `TOOL_RESULTS_SQL_TIMEOUT_SECONDS` — query timeout for this store.
+
 ## Postgres Remote (demo external DB)
 - `REMOTE_POSTGRES_HOST` — host удаленной demo-БД для `dbhub-mcp`.
 - `REMOTE_POSTGRES_DB` — имя удаленной demo-БД.
@@ -47,10 +52,20 @@ make env
 - `CELERY_RESULT_BACKEND` — backend результатов Celery.
 - `BEAT` — `1` включает полное расписание Celery Beat; `0` оставляет только восстановление операций LongMemory.
 
+## LDAP (optional)
+- `AUTH_LDAP_ENABLED` — enable LDAP authentication.
+- `AUTH_LDAP_SERVER_URI`, `AUTH_LDAP_BIND_DN`, `AUTH_LDAP_BIND_PASSWORD` — server and service-account connection.
+- `AUTH_LDAP_USER_SEARCH_BASEDN`, `AUTH_LDAP_GROUP_SEARCH_BASEDN`, `AUTH_LDAP_USER_SEARCH_FILTER` — search roots and login filter; keep `{login}` in the filter where the submitted login belongs.
+- `AUTH_LDAP_USER_LOGIN_ATTR`, `AUTH_LDAP_USER_EMAIL_ATTR`, `AUTH_LDAP_USER_DISPLAY_NAME_ATTR`, `AUTH_LDAP_GROUP_MEMBER_ATTR` — directory attribute mapping.
+- `AUTH_LDAP_USE_TLS`, `AUTH_LDAP_TLS_CA_FILE`, `AUTH_LDAP_TLS_VERIFY`, `AUTH_LDAP_REFERRALS`, `AUTH_LDAP_TIMEOUT_SECONDS` — transport and search behavior. Enable certificate verification in production.
+- `AUTH_LDAP_DEFAULT_TENANT_SLUG`, `AUTH_LDAP_DEFAULT_ROLE` — defaults for newly provisioned directory users.
+- `AUTH_LDAP_AUTO_CREATE_USERS`, `AUTH_LDAP_UPDATE_PROFILE_ON_LOGIN`, `AUTH_LDAP_SYNC_ENABLED`, `AUTH_LDAP_SYNC_CRON` — provisioning, profile update and scheduled synchronization controls.
+
 ## Document extraction
 - `DOCLING_URL` — внутренний URL Docling Serve; основной parser backend для поддерживаемых файлов.
 - `DOCLING_TIMEOUT_SECONDS` — максимальное ожидание конвертации до переключения на локальный fallback.
 - `DOCLING_NUM_THREADS` — число CPU threads для Docling Serve.
+- `DOCLING_PORT` — loopback host port published for local API access; production does not publish this port.
 
 ## Auth / JWT / PAT / Confirmation
 - `JWT_SECRET` — основной секрет для JWT (обязательно заменить в prod).
@@ -116,6 +131,9 @@ make env
 - `HIPPO_OPERATION_MAX_ATTEMPTS=4` — maximum durable document-operation attempts.
 - `HIPPO_OPERATION_RETRY_DELAY_SECONDS=60` — minimum delay before recovering a
   failed operation in API/Celery. A longer provider cooldown takes precedence.
+- `HIPPO_SEARCH_WORKERS=8` — maximum parallel scope searches within a worker process.
+- `HIPPO_PROGRESS_POLL_SECONDS=1` — polling interval for a running document operation.
+- `HIPPO_OPERATION_LEASE_SECONDS=60` — operation claim lease before a worker claim can be recovered.
 
 Production keeps `/data` in the named volume `hipporag_data` (SQLite corpus,
 graphs, embeddings and extraction cache). There is one graph worker process;
@@ -181,6 +199,10 @@ variables. The separate experimental `server:app` remains in the source tree.
 
 ## MCP
 - `NETBOX_URL` — URL NetBox для `netbox-mcp-custom`. Credentials с `auth_type=token` передаются через общий broker adapter на каждый вызов; для локальной совместимости raw credentials требуют `MCP_ADAPTER_ALLOW_RAW_CREDENTIALS=true` и `ENV=local|dev|development`.
+- `CLOUDS_MCP_PORT` — loopback host port for the Clouds MCP shim (default `8020`). The Clouds Gateway API URL is configured on the linked data connector, not in this variable.
+- `CLOUDS_TIMEOUT_SECONDS` — timeout for Clouds Gateway API requests (default `30`).
+- `CLOUDS_VERIFY_SSL` — verify the TLS certificate for Clouds Gateway requests (default `true`).
+- `CLOUDS_CA_BUNDLE` — optional CA bundle path available inside the MCP container when Clouds uses a private certificate authority.
 - `JIRA_CA_BUNDLE` — путь к CA bundle для self-hosted Jira, если используется внутренний CA.
 - `JIRA_TIMEOUT_SECONDS` — timeout запросов Atlassian Jira MCP.
 - `JIRA_MCP_MAX_RESULTS` — верхняя граница результатов Jira MCP в одном ответе.
@@ -188,6 +210,13 @@ variables. The separate experimental `server:app` remains in the source tree.
 - `ATLASSIAN_JIRA_MCP_ENABLED_TOOLS` / `ATLASSIAN_CONFLUENCE_MCP_ENABLED_TOOLS` — независимые comma-separated allowlists инструментов соответствующих mcp-atlassian services.
 - `ATLASSIAN_MCP_TIMEOUT_SECONDS` — timeout обращения адаптера к upstream MCP.
 - `ATLASSIAN_JIRA_ADAPTER_PORT` / `ATLASSIAN_CONFLUENCE_ADAPTER_PORT` — локальные host ports adapter services (по умолчанию `8017` и `8018`).
+- `VERIFY_SSL`, `NETBOX_CA_BUNDLE`, `NETBOX_TIMEOUT_SECONDS` — TLS verification, optional private CA and timeout for the NetBox REST shim.
+- `MCP_HTTP_VERIFY_SSL`, `MCP_HTTP_CA_BUNDLE` — TLS verification and optional CA bundle for generic outbound MCP HTTP clients.
+- `MCP_ADAPTER_UPSTREAM_URL`, `MCP_ADAPTER_PORT`, `MCP_ADAPTER_AUTH_PROFILE` — optional shared HTTP MCP gateway target, host port and auth profile.
+- `MCP_ADAPTER_ENABLED_TOOLS` — exact comma-separated tool allowlist; empty publishes no tools and `*` explicitly enables all upstream tools.
+- `MCP_ADAPTER_TOKEN_HEADER`, `MCP_ADAPTER_TOKEN_SCHEME`, `MCP_ADAPTER_API_KEY_HEADER`, `MCP_ADAPTER_TARGET_URL_HEADER` — configured upstream auth and source URL headers.
+- `MCP_ADAPTER_TOOL_DESCRIPTORS` — JSON map of upstream tool descriptors; every enabled operation needs an explicit `x-runtime.risk_level` of `safe` or `risky`.
+- `MCP_ADAPTER_TIMEOUT_SECONDS`, `MCP_ADAPTER_VERIFY_SSL`, `MCP_ADAPTER_CA_BUNDLE` — gateway request timeout and TLS settings.
 
 ## MCP / Runtime Security
 - `MCP_CREDENTIAL_BROKER_ENABLED` — local/dev override. В production, staging и других non-local окружениях broker-flow включён принудительно. Если `MCP_CREDENTIAL_BROKER_REQUIRED=true`, broker включается и в local/dev.
@@ -200,6 +229,23 @@ variables. The separate experimental `server:app` remains in the source tree.
 
 ## Collections Runtime
 - `COLLECTION_SCHEMA_STALE_HOURS` — через сколько часов SQL schema sync считается stale в runtime readiness contract.
+
+## External assignment integrations
+
+The provider-neutral assignment API is documented in the
+[Assignment Integration Contract](../integrations/ASSIGNMENTS_CONTRACT.md).
+Managed connector identities and tokens should be configured in **Platform
+settings → Integrations**. The following API settings are optional environment
+fallbacks and are not present in the sample `.env`:
+
+- `DURABLE_RUNTIME_ENABLED=false` — keep admission disabled until the worker,
+  Beat schedule, connector identity and delivery path are ready.
+- `DURABLE_RUNTIME_LEASE_SECONDS=900` — worker claim lease (allowed range
+  60–86400 seconds).
+- `ASSIGNMENT_CONNECTOR_TOKENS` — JSON object mapping `type:id` connector keys
+  to fallback bearer secrets. Prefer managed, hashed connector tokens.
+- `ASSIGNMENT_REPLY_ROUTES` — JSON object mapping source keys to allowed reply
+  connector keys, for example `{"clouds:express":["clouds:express"]}`.
 
 ## 4. Prod baseline
 

@@ -33,5 +33,5 @@ Sandbox branches use the same provider-first resolution and tool projection as
 normal runtime. Branch overrides may affect registered runtime-safe values, but
 do not create a separate discovery or publication model.
 
-See [Canonical Tool Flow](../../refactor/canonical-tool-flow.md) for the
-collection/provider resolver boundaries.
+See [Flows](../../architecture/FLOWS.md) and [Agent Runtime](../../architecture/AGENT_RUNTIME.md)
+for the collection/provider resolver boundaries.

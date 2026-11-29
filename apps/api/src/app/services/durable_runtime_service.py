@@ -287,10 +287,10 @@ class DurableRuntimeService:
                 payload={"version": DURABLE_CHECKPOINT_VERSION, "action": action, "context": context}, wake_at=wake_at,
             )
             self.session.add(pause)
-            if public_payload:
+            if public_payload and "a2a" not in (run.recipient or {}):
                 await self._append_event(run, event_key or f"pause:{pause.id}", status, public_payload)
-        elif public_payload is not None:
-            await self._append_event(run, event_key or f"terminal:{status}", status, public_payload)
+        elif public_payload is not None or "a2a" in (run.recipient or {}):
+            await self._append_event(run, event_key or f"terminal:{status}", status, public_payload or {})
         await self.session.flush()
         return run
 
@@ -409,9 +409,20 @@ class DurableRuntimeService:
             plan.status = "failed"
             plan.last_failure = {"code": reason, "message": "Durable runtime execution failed."}
 
-    async def claim_outgoing(self, worker_id: str, limit: int = 20, lease_seconds: int = 60) -> list[DurableRuntimeEvent]:
+    async def claim_outgoing(
+        self, worker_id: str, limit: int = 20, lease_seconds: int = 60, *, a2a: bool = False,
+    ) -> list[DurableRuntimeEvent]:
+        a2a_recipient = DurableRuntimeEvent.recipient["a2a"]["task_id"].as_string()
+        routing = a2a_recipient.is_(None)
+        if a2a:
+            callback_connector = DurableRuntimeEvent.recipient["a2a"]["reply_to"]["id"].as_string()
+            routing = (
+                a2a_recipient.is_not(None) & callback_connector.is_not(None)
+                & DurableRuntimeEvent.kind.in_(("completed", "failed", "cancelled"))
+            )
         events = (await self.session.scalars(
             select(DurableRuntimeEvent).where(
+                routing,
                 or_((DurableRuntimeEvent.status == "pending") & (DurableRuntimeEvent.available_at <= func.clock_timestamp()),
                     (DurableRuntimeEvent.status == "sending") & (DurableRuntimeEvent.lease_until <= func.clock_timestamp()))
             ).order_by(DurableRuntimeEvent.created_at).with_for_update(skip_locked=True).limit(limit)
@@ -424,6 +435,23 @@ class DurableRuntimeService:
             event.attempts += 1
         await self.session.flush()
         return list(events)
+
+    async def fail_a2a_delivery(
+        self, event_id: uuid.UUID, claim_id: uuid.UUID, *, retry_after: int | None,
+    ) -> None:
+        event = await self.session.scalar(select(DurableRuntimeEvent).where(
+            DurableRuntimeEvent.id == event_id,
+            DurableRuntimeEvent.claim_id == claim_id,
+            DurableRuntimeEvent.status == "sending",
+        ).with_for_update())
+        if event is None:
+            return
+        event.claim_id = None
+        event.lease_until = None
+        event.status = "failed" if retry_after is None else "pending"
+        if retry_after is not None:
+            event.available_at = await self._db_now() + timedelta(seconds=retry_after)
+        await self.session.flush()
 
     async def ack_outgoing(self, event_id: uuid.UUID, claim_id: uuid.UUID | None = None, external_message_id: str | None = None) -> bool:
         event = await self.session.scalar(select(DurableRuntimeEvent).where(DurableRuntimeEvent.id == event_id).with_for_update())

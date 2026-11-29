@@ -17,7 +17,6 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 
 class IntegrationUpdate(BaseModel):
     name: Name
-    connector_id: UUID
     is_active: bool = True
 
 
@@ -63,7 +62,7 @@ Integration = Annotated[AssignmentIntegration, Depends(_integration)]
 async def _save(session: AsyncSession, row: AssignmentIntegration, data: IntegrationUpdate) -> AssignmentIntegration:
     try:
         return await AssignmentIntegrationsService(session).save(
-            row, name=data.name, connector_id=data.connector_id, is_active=data.is_active,
+            row, name=data.name, is_active=data.is_active,
         )
     except DuplicateIntegrationSource as exc:
         raise HTTPException(409, str(exc)) from exc

@@ -233,6 +233,16 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
+  clouds-mcp:
+    image: ${IMAGE_REPOSITORY:?IMAGE_REPOSITORY is required}/mcp-clouds:${APP_IMAGE_TAG:?APP_IMAGE_TAG is required}
+    <<: *restart
+    environment:
+      - PORT=8080
+      - CLOUDS_VERIFY_SSL=${CLOUDS_VERIFY_SSL:-true}
+      - CLOUDS_CA_BUNDLE=${CLOUDS_CA_BUNDLE:-}
+      - CLOUDS_TIMEOUT_SECONDS=${CLOUDS_TIMEOUT_SECONDS:-30}
+      - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
+
   dbhub-mcp:
     image: ${IMAGE_REPOSITORY:?IMAGE_REPOSITORY is required}/mcp-sql:${APP_IMAGE_TAG:?APP_IMAGE_TAG is required}
     <<: *restart

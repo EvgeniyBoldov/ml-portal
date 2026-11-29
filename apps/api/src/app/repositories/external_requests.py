@@ -20,9 +20,10 @@ from app.schemas.admin_external_requests import (
 )
 
 _run = DurableRuntimeRun
-_source = _run.recipient["assignment"]["source"]
-_source_type = _source["type"].astext
-_source_id = _source["id"].astext
+_a2a_source = _run.recipient["a2a"]["source"]
+_assignment_source = _run.recipient["assignment"]["source"]
+_source_type = func.coalesce(_a2a_source["type"].astext, _assignment_source["type"].astext)
+_source_id = func.coalesce(_a2a_source["id"].astext, _assignment_source["id"].astext)
 _external = (_source_type.is_not(None), _source_id.is_not(None))
 _request_text = func.coalesce(_run.request_payload["content"].astext, "")
 _summary_columns = (

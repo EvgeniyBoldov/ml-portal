@@ -220,7 +220,7 @@ async def acknowledge_event(
     service = DurableRuntimeService(session)
     await _owned_run(service, run_id, owner_id)
     event = await service.get_event(run_id, event_id)
-    if event is None:
+    if event is None or "a2a" in (event.recipient or {}):
         raise HTTPException(404, "Event not found")
     await service.ack_outgoing(event_id, external_message_id=body.external_message_id if body else None)
     return Response(status_code=204)

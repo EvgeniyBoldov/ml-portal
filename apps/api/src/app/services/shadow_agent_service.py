@@ -13,7 +13,7 @@ from app.agents.context import RuntimeDependencies, ToolContext
 from app.core.db import get_session_factory
 from app.core.exceptions import ConflictError, ExternalServiceError, ForbiddenError, ValidationError
 from app.core.http.clients import LLMClientProtocol
-from app.models.agent import Agent, AgentType
+from app.models.agent import Agent, AgentLaunchMode, AgentType, agent_launch_modes
 from app.models.agent_version import AgentVersion, AgentVersionStatus
 from app.runtime.agent_executor import AgentExecutor
 from app.runtime.events import OrchestrationPhase, RuntimeEvent
@@ -44,7 +44,9 @@ class ShadowAgentService:
         self.session = session
         self.executor = AgentExecutor(session=session, llm_client=llm_client)
 
-    async def validate(self, request: ShadowAgentRequest, *, user_id: UUID, tenant_id: UUID) -> tuple[Agent, AgentVersion]:
+    async def validate(
+        self, request: ShadowAgentRequest, *, user_id: UUID, tenant_id: UUID, a2a: bool = False,
+    ) -> tuple[Agent, AgentVersion]:
         agents = AgentService(self.session)
         agent = await agents.get_agent_by_slug(request.agent)
         permissions = await PermissionService(self.session).resolve_permissions(
@@ -52,8 +54,10 @@ class ShadowAgentService:
         )
         if not permissions.is_agent_allowed(agent.slug):
             raise ForbiddenError("Access denied for agent invocation")
-        if agent.agent_type != AgentType.SHADOW.value:
+        if not a2a and agent.agent_type != AgentType.SHADOW.value:
             raise ConflictError("This endpoint accepts only shadow agents")
+        if AgentLaunchMode.A2A not in agent_launch_modes(agent) or getattr(agent, "lifecycle_status", None) == "deprecated":
+            raise ForbiddenError("This agent does not allow direct invocation")
         version = await agents.resolve_published_version(agent.slug, tenant_id=tenant_id)
         if version.status != AgentVersionStatus.PUBLISHED.value:
             raise ConflictError("Shadow invocation requires a published agent version")
@@ -63,8 +67,10 @@ class ShadowAgentService:
         self, request: ShadowAgentRequest, *, user_id: UUID, tenant_id: UUID,
         scopes: list[str], request_id: str,
         invocation_id: UUID | None = None, claim_id: UUID | None = None,
+        a2a: bool = False,
     ) -> ShadowAgentResponse:
-        agent, version = await self.validate(request, user_id=user_id, tenant_id=tenant_id)
+        launch = {"a2a": True} if a2a else {}
+        agent, version = await self.validate(request, user_id=user_id, tenant_id=tenant_id, **launch)
         scope_context = await self.resolve_scope_context(request, user_id=user_id, tenant_id=tenant_id)
         platform_config = await RuntimeConfigService(self.session).get_pipeline_config()
         run_id, execution_id = uuid4(), uuid4()

@@ -13,7 +13,6 @@ class AssignmentIntegration(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     name: Mapped[str] = mapped_column(String(255))
     source: Mapped[str] = mapped_column(String(97), unique=True)
-    connector_id: Mapped[UUID] = mapped_column(ForeignKey("tool_instances.id", ondelete="RESTRICT"), index=True)
     is_active: Mapped[bool] = mapped_column(server_default="true")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

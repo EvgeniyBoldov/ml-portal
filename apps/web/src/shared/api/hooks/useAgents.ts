@@ -7,7 +7,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useEntityList } from '@/shared/hooks/useEntityList';
 import { useEntityEditor } from '@/shared/hooks/useEntityEditor';
 import { useVersionEditor } from '@/shared/hooks/useVersionEditor';
-import { agentsApi, type Agent, type AgentDetail, type AgentCreate, type AgentUpdate, type AgentVersion, type AgentVersionCreate } from '@/shared/api/agents';
+import { agentLaunchModes, agentsApi, type Agent, type AgentDetail, type AgentCreate, type AgentUpdate, type AgentVersion, type AgentVersionCreate } from '@/shared/api/agents';
 import { qk } from '@/shared/api/keys';
 import type { QueryKey } from '@tanstack/react-query';
 import { buildAgentVersionPayload, type AgentVersionFormData } from '@/shared/api/agentVersionForm';
@@ -45,7 +45,7 @@ export function useAgentDetail(_id: string) {
       detail: (id) => qk.agents.detail(id) as QueryKey,
     },
     getInitialFormData: (entity) => ({
-      agent_type: entity?.agent_type ?? 'regular',
+      launch_modes: agentLaunchModes(entity),
       slug: entity?.slug ?? '',
       name: entity?.name ?? '',
       status: entity?.lifecycle_status === 'deprecated' ? 'Deprecated' : 'Active',
@@ -62,8 +62,10 @@ export function useAgentDetail(_id: string) {
     validateCreate: (data) => {
       const slug = typeof data?.slug === 'string' ? data.slug.trim() : '';
       if (!slug) return 'Поле slug обязательно';
+      if (!data.launch_modes?.length) return 'Выберите способ запуска агента';
       return null;
     },
+    validateUpdate: (data) => data.launch_modes?.length ? null : 'Выберите способ запуска агента',
     messages: {
       create: 'Агент создан',
       update: 'Агент обновлен',

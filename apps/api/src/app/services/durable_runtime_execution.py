@@ -37,6 +37,7 @@ class DurableExecutionSegment:
         self.service = DurableRuntimeService(session)
         self.claim = claim
         self.finished = False
+        self.delegated = False
 
     async def fence(self) -> None:
         if await self.service.fence_claim(self.claim.segment_id, self.claim.claim_id) is None:
@@ -161,6 +162,7 @@ async def execute_claimed_segment(
     turn = await session.get(ChatTurn, claim.chat_turn_id)
     if run is None or turn is None:
         raise DurableClaimLost("Durable runtime run no longer exists")
+    segment.delegated = "a2a" in (run.recipient or {})
 
     tenant_id = UUID(str(run.request_payload["tenant_id"]))
     user = await session.get(Users, turn.user_id)

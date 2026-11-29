@@ -10,9 +10,10 @@ owns the shared HTTP boundary. The Atlassian adapter uses this boundary around
 its embedded upstream ASGI app. The legacy Jira and ML facade shims reuse the
 shared credential resolver and authentication profiles for their REST calls.
 The NetBox REST shim uses that same per-call credential resolver and token
-authentication profile (`Authorization: Token …`); the shared MCP-over-MCP
-gateway is not placed in front of NetBox because NetBox exposes a REST API, not
-an upstream MCP server.
+authentication profile (`Authorization: Token …`). The Clouds Gateway shim
+uses the resolver with its fixed `X-API-Key` integration scheme. These service-
+specific shims call REST APIs directly; the shared MCP-over-MCP gateway is not
+placed in front of them.
 
 ## Credential flow
 

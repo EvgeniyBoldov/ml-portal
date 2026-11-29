@@ -12,7 +12,7 @@ from app.api.v1.routers.durable_runtime import _event_payload
 from app.core.config import get_settings
 from app.repositories.api_tokens_repo import ApiTokensRepository
 from app.schemas.durable_runtime import AcceptedRun, AckRequest
-from app.schemas.external_assignment import AssignmentAnswer, AssignmentCancel, AssignmentRequest, Connector, ExternalUser
+from app.schemas.external_assignment import AssignmentAnswer, AssignmentCancel, AssignmentRequest, Connector, DeliveryConnector, ExternalUser
 from app.services.assignment_integrations import AssignmentIntegrationsService
 from app.services.durable_runtime_integration_service import (
     DurableRuntimeIntegrationConflict,
@@ -76,20 +76,26 @@ async def _run(service: DurableRuntimeService, run_id: UUID, principal: Connecto
     return run, envelope
 
 
-@router.post("", status_code=202, response_model=AcceptedRun)
-async def admit(body: AssignmentRequest, session: Session, principal: Principal) -> AcceptedRun:
+async def authorize_assignment_route(
+    session: AsyncSession, principal: Connector, source: Connector, reply_to: DeliveryConnector,
+) -> None:
     settings = get_settings()
     if not settings.DURABLE_RUNTIME_ENABLED:
         raise HTTPException(503, "Durable runtime admission is disabled")
-    if principal != body.source:
+    if principal != source:
         raise HTTPException(403, detail={"code": "source_not_allowed"})
     allowed = settings.ASSIGNMENT_REPLY_ROUTES.get(principal.key, [principal.key])
-    if body.reply_to.key not in allowed:
+    if reply_to.key not in allowed:
         raise HTTPException(403, detail={"code": "reply_channel_not_allowed"})
-    if body.reply_to.key != principal.key:
-        target = await AssignmentIntegrationsService(session).repo.by_source(body.reply_to.key)
-        if not (target.is_active if target is not None else body.reply_to.key in settings.ASSIGNMENT_CONNECTOR_TOKENS):
+    if reply_to.key != principal.key:
+        target = await AssignmentIntegrationsService(session).repo.by_source(reply_to.key)
+        if not (target.is_active if target is not None else reply_to.key in settings.ASSIGNMENT_CONNECTOR_TOKENS):
             raise HTTPException(403, detail={"code": "reply_channel_not_allowed"})
+
+
+@router.post("", status_code=202, response_model=AcceptedRun)
+async def admit(body: AssignmentRequest, session: Session, principal: Principal) -> AcceptedRun:
+    await authorize_assignment_route(session, principal, body.source, body.reply_to)
     try:
         admission = body.to_admission()
     except ValidationError as exc:

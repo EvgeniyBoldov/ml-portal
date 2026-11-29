@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.bearer_tokens import issue_token, token_matches
 from app.models.assignment_integration import AssignmentIntegration, AssignmentIntegrationToken
-from app.models.tool_instance import ConnectorType, ToolInstance
 from app.repositories.assignment_integrations import AssignmentIntegrationsRepository
 
 TOKEN_PREFIX = "mlp_int_"
@@ -24,13 +23,9 @@ class AssignmentIntegrationsService:
         self.repo = AssignmentIntegrationsRepository(session)
 
     async def save(
-        self, integration: AssignmentIntegration, *, name: str, connector_id: UUID, is_active: bool,
+        self, integration: AssignmentIntegration, *, name: str, is_active: bool,
     ) -> AssignmentIntegration:
-        connector = await self.session.get(ToolInstance, connector_id)
-        if connector is None or connector.connector_type != ConnectorType.INTEGRATION:
-            raise ValueError("Выберите коннектор типа Integration")
         integration.name = name
-        integration.connector_id = connector_id
         integration.is_active = is_active
         self.session.add(integration)
         try:

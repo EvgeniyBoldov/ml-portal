@@ -15,7 +15,6 @@ import { EntityPageV2, Tab } from '@/shared/ui';
 import { buildEntityCrudActions } from '@/shared/ui/EntityPage/entityCrudActions';
 import { ADMIN_ACTION_LABELS, ADMIN_ENTITY_LABELS } from '@/shared/constants/adminLabels';
 import { assignmentIntegrationsApi, type AssignmentIntegration } from '@/shared/api/assignmentIntegrations';
-import { useIntegrationConnectors } from './IntegrationPage';
 import { CredentialsPanel } from '@/shared/ui/CredentialsPanel';
 import { Block, type FieldConfig } from '@/shared/ui/GridLayout';
 import { usePlatformSettings, useUpdatePlatformSettings, useFillPlatformSettingsDefaults, usePlatformExecutionLimits, useUpdatePlatformExecutionLimits, useAgentDefaultExecutionLimits, useUpdateAgentDefaultExecutionLimits, useOrchestratorDefaultExecutionLimits, useUpdateOrchestratorDefaultExecutionLimits } from '@/shared/api/hooks/usePlatformSettings';
@@ -147,15 +146,9 @@ export function PlatformSettingsPage() {
     queryKey: qk.assignmentIntegrations.list,
     queryFn: assignmentIntegrationsApi.list,
   });
-  const { data: integrationConnectors = [] } = useIntegrationConnectors();
   const integrationColumns: DataTableColumn<AssignmentIntegration>[] = [
     { key: 'name', label: 'Название' },
     { key: 'source', label: 'Идентификатор', render: (row) => <code>{row.source}</code> },
-    {
-      key: 'connector_id',
-      label: 'Коннектор для ответа',
-      render: (row) => integrationConnectors.find((connector) => connector.id === row.connector_id)?.name ?? '—',
-    },
     {
       key: 'is_active', label: 'Статус',
       render: (row) => row.is_active

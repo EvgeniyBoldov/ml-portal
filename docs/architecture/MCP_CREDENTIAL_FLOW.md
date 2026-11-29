@@ -14,6 +14,8 @@ is documented in [Atlassian MCP Adapter](ATLASSIAN_MCP_ADAPTER.md).
 The [shared HTTP MCP adapter](MCP_ADAPTER.md) owns broker resolution,
 authentication profiles, tool filtering, and descriptor enrichment. Raw
 credential delivery is an explicit local-only compatibility mode.
+The [Clouds Gateway shim](CLOUDS_MCP.md) also resolves per-call credentials
+through the broker and uses the integration API's `X-API-Key` scheme.
 
 ## Flow
 

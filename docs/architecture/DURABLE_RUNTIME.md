@@ -1,5 +1,9 @@
 # Durable runtime for messenger integrations
 
+External clients now submit durable tasks and poll their results through the
+[A2A task interface](../integrations/clouds-agent/CONTRACT.md). The original
+integration routes described below are historical.
+
 An authenticated adapter admits one original request per logical run. The
 portal creates a dedicated chat and preserves the original user message and
 root run ID. The adapter resolves the messenger author's identity and verifies
@@ -84,8 +88,8 @@ attempted operations may be repeated. The worker rechecks user membership and
 execution permissions when it resumes. Calendar sleep does not consume the
 active execution budget.
 
-See the [implementation plan](../../DURABLE_RUNTIME_PLAN.md) for migration,
-rollout and the detailed verification matrix.
+See the [Assignment Integration Contract](../integrations/ASSIGNMENTS_CONTRACT.md)
+for the external connector API and delivery protocol.
 
 ## Trusted assignment connectors
 
@@ -126,14 +130,15 @@ admission remains attached to the run. Other identifier kinds are defined
 in the envelope and require their own verified resolver before use.
 
 The [assignment router](../../apps/api/src/app/api/v1/routers/external_assignments.py)
-defines the request and response surface. The human-readable connector
-contract is `ASSIGNMENTS_CONTRACT.md` in the root of the Clouds repository.
+and its Pydantic schemas define the request and response surface. The
+developer-facing contract is [Assignment Integration Contract](../integrations/ASSIGNMENTS_CONTRACT.md).
 
-The admin **Integrations** tab manages the source identity, enabled status,
-reply connector and inbound Bearer tokens. Managed records take precedence
+The admin **Integrations** tab manages the source identity, enabled status
+and inbound Bearer tokens. Managed records take precedence
 over the environment configuration for the same identity, including when
 disabled. Issued tokens are hashed, bound to one integration, and scoped
-to the assignment API. Migration `0220` adds their storage.
+to the A2A API. Migration `0221` detaches the inbound registry from
+the integration connector catalog.
 
 Administrators can open **Agent runs → External requests** to review admitted
 assignments. The list shows the source, a preview of the request, the portal

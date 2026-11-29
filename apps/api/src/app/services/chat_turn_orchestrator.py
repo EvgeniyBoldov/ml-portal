@@ -147,6 +147,7 @@ _CHAT_ERROR_MESSAGES: dict[str, str] = {
     "task_execution_limit_exceeded": "Запрос превысил лимит выполнения. Попробуйте сузить запрос.",
     "sandbox_persist_skipped": "Не удалось сохранить результат выполнения.",
     "shadow_agent_not_routable": "Не удалось выбрать исполнителя запроса. Попробуйте позже.",
+    "agent_launch_mode_disabled": "Не удалось выбрать исполнителя запроса. Попробуйте позже.",
     "unknown_runtime_error": "Произошла внутренняя ошибка выполнения. Попробуйте позже.",
 }
 _KNOWN_CHAT_ERROR_CODES = (
@@ -579,6 +580,16 @@ class ChatTurnOrchestrator:
             await self.turn_service.session.commit()
             yield {"type": "state", "run_id": runtime_run_id, "status": "failed"}
             yield {"type": "error", "error": "Empty response from agent"}
+            terminal_event_emitted = True
+        elif run_paused and paused_reason != "waiting_timer" and getattr(durable_segment, "delegated", False) is True:
+            from app.runtime.interaction import interaction_from_context
+            interaction = interaction_from_context(paused_context)
+            message = interaction.question if interaction else "Для выполнения поручения требуется уточнение."
+            await durable_segment.finish("failed", public_payload={
+                "content": message, "code": "interaction_required",
+            })
+            await self.turn_service.session.commit()
+            yield {"type": "state", "run_id": runtime_run_id, "status": "failed"}
             terminal_event_emitted = True
         elif run_paused:
             from app.runtime.interaction import interaction_from_context

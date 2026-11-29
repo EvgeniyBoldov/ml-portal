@@ -5,11 +5,13 @@ Pattern:
 - AgentListItem       — short schema for lists (no nested objects)
 - AgentDetailResponse  — detail schema with nested version list
 """
-from typing import Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Optional
 from datetime import datetime
 from uuid import UUID
 from pydantic import BaseModel, Field, ConfigDict
-from app.models.agent import AgentType
+from app.models.agent import AgentLaunchMode, AgentType
+
+LaunchModes = Annotated[set[AgentLaunchMode], Field(min_length=1, max_length=2)]
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -19,6 +21,7 @@ from app.models.agent import AgentType
 class AgentCreate(BaseModel):
     slug: str = Field(..., description="Unique identifier")
     agent_type: AgentType = AgentType.REGULAR
+    launch_modes: LaunchModes | None = None
     name: str = Field(..., description="Display name")
     description: Optional[str] = None
     tags: Optional[List[str]] = Field(default=None, description="Agent tags for catalog filtering")
@@ -34,6 +37,7 @@ class AgentCreate(BaseModel):
 
 class AgentUpdate(BaseModel):
     agent_type: Optional[AgentType] = None
+    launch_modes: LaunchModes | None = None
     name: Optional[str] = None
     description: Optional[str] = None
     tags: Optional[List[str]] = None
@@ -51,6 +55,7 @@ class AgentResponse(BaseModel):
     id: UUID
     slug: str
     agent_type: AgentType = AgentType.REGULAR
+    launch_modes: list[AgentLaunchMode] = Field(default_factory=lambda: [AgentLaunchMode.RUNTIME])
     name: str
     description: Optional[str] = None
     tags: Optional[List[str]] = None
@@ -77,6 +82,7 @@ class AgentListItem(BaseModel):
     id: UUID
     slug: str
     agent_type: AgentType = AgentType.REGULAR
+    launch_modes: list[AgentLaunchMode] = Field(default_factory=lambda: [AgentLaunchMode.RUNTIME])
     name: str
     description: Optional[str] = None
     tags: Optional[List[str]] = None

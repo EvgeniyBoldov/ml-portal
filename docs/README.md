@@ -3,8 +3,11 @@
 Open work and unresolved architectural questions are tracked in the [root TODO](../TODO.md).
 Documents below describe current behavior and contracts. For a cross-domain technical orientation, start with the [Architecture Map](architecture/ARCHITECTURE_MAP.md); read the linked owning contract for details.
 
-
 ## Start Here
+- [A2A task contract](integrations/clouds-agent/CONTRACT.md) — submitting and polling external tasks for the platform and individual agents
+- [Backend Architecture](BACKEND_ARCHITECTURE.md) — backend contracts and implementation boundaries
+- [Embedding Model Management](EMBEDDING_MODEL_MANAGEMENT.md) — model registry and document-memory encoder lifecycle
+- [Prompt References](prompts/README.md) — optional prompt text and runtime source-of-truth locations
 - [Platform Overview](PLATFORM_OVERVIEW.md) — обзор платформы и бизнес-контуров
 - [Корпоративный глоссарий](GLOSSARY.md) — определения из документов
 - [Термины разработки](DEVELOPER_TERMS.md) — понятия реализации портала
@@ -14,6 +17,9 @@ Documents below describe current behavior and contracts. For a cross-domain tech
 - [Environment Setup](admin/ENV.md) — как подготовить `.env`
 - [Build Guide](admin/BUILD.md) — как собрать сервисы
 - [Run Guide](admin/RUN.md) — как запускать и останавливать стенд
+- [Release Workflow](admin/RELEASE_WORKFLOW.md) — сборка, публикация и выкладка production-релиза
+- [Deployment Checklist](admin/DEPLOY_CHECKLIST.md) — production preflight, smoke checks and rollback
+- [Production Host Setup](admin/PRODUCTION_HOST_SETUP.md) — настройка production host and deployment controller
 
 ## Role-based Guides
 - [User Guide](guides/USER_GUIDE.md) — работа пользователя в системе
@@ -27,7 +33,7 @@ Documents below describe current behavior and contracts. For a cross-domain tech
 - [Data Model](architecture/DATA_MODEL.md) — canonical entities and relationships
 - [Flows](architecture/FLOWS.md) — lifecycle, routing and integration flows
 - [ADR: TurnPreflight Routing](architecture/ADR_TURN_PREFLIGHT_ROUTING.md) — accepted routing decision
-- [ADR: RootRoutePolicy Recommendation](architecture/ADR_ROOT_ROUTE_RECOMMENDATION.md) — proposed advisory policy contract; TurnPreflight remains final router
+- [ADR: RootRoutePolicy Recommendation](architecture/ADR_ROOT_ROUTE_RECOMMENDATION.md) — accepted advisory policy contract; TurnPreflight remains final router
 - [ADR: Runtime Trace Entity Tree](architecture/ADR_RUNTIME_TRACE_ENTITY_TREE.md) — accepted trace hierarchy decision
 
 ### Runtime and chat
@@ -37,7 +43,6 @@ Documents below describe current behavior and contracts. For a cross-domain tech
 - [Durable Runtime](architecture/DURABLE_RUNTIME.md) — messenger admission, scoped continuation and event delivery
 - [Runtime Tool Results and Data Workspace](architecture/RUNTIME_TOOL_RESULTS.md)
 - [Runtime Trace Specification](architecture/RUNTIME_TRACE_SPEC.md)
-- [Sandbox Trace Architecture Review](architecture/SANDBOX_TRACE_ARCHITECTURE_REVIEW.md) — findings, contract gaps and acceptance criteria for the sandbox trace/inspectors
 - [Chat Context Memory](architecture/CHAT_CONTEXT_MEMORY.md)
 - [Chat File Attachments](architecture/CHAT_FILE_ATTACHMENTS.md)
 - [Chat Runtime Error Contract](architecture/CHAT_RUNTIME_ERROR_CONTRACT.md)
@@ -51,15 +56,17 @@ Documents below describe current behavior and contracts. For a cross-domain tech
 - [Memory Risks and Accepted Decisions](architecture/MEMORY_RISKS.md)
 - [File Data: Document-local Search](architecture/FILE_DATA.md)
 - [MCP Credential Flow](architecture/MCP_CREDENTIAL_FLOW.md)
+- [MCP Runtime Flags](MCP_RUNTIME_FLAGS.md) — operation risk and credential scope contract
 - [Shared HTTP MCP Adapter](architecture/MCP_ADAPTER.md)
 - [Atlassian MCP Adapter](architecture/ATLASSIAN_MCP_ADAPTER.md)
 - [DCBox MCP](architecture/DCBOX_MCP.md)
+- [Clouds Gateway MCP](architecture/CLOUDS_MCP.md)
 - [ML Inference MCP](architecture/ML_INFERENCE_MCP.md)
 - [Health Monitoring](architecture/HEALTH_MONITORING.md)
-- [Collection Asset Refactor](architecture/COLLECTION_ASSET_REFACTOR.md)
+- [Collection Access and Runtime Binding](architecture/COLLECTION_ACCESS.md) — access rules and provider resolution
 
 ## Development Rules
-- [Repository Guidelines](../AGENTS.md) — руководство для участников и coding agents; команды, границы архитектуры и ссылки на правила
+- [Repository Guidelines](REPOSITORY_GUIDELINES.md) — руководство для участников и coding agents; команды, границы архитектуры и ссылки на правила
 - [Testing](TESTING.md) — уровни тестов, размещение и обычный цикл проверки
 - [Backend Rules](backend/RULES.md)
 - [Backend Patterns](backend/PATTERNS.md)
@@ -68,5 +75,6 @@ Documents below describe current behavior and contracts. For a cross-domain tech
 - [Frontend Rules](frontend/RULES.md)
 - [Frontend Patterns](frontend/PATTERNS.md)
 
-## Implementation Notes
+## Entity Reference
 - [Base Functionality](implementation/base-functionality/)
+- [Collection Template](collections/TEMPLATE_COLLECTION.md) — collection metadata and publishing template

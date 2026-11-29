@@ -62,6 +62,11 @@ def build_default_beat_schedule() -> dict:
             "schedule": 5.0,
             "options": {"queue": "maintenance.default"},
         },
+        "a2a-result-delivery": {
+            "task": "app.workers.tasks_durable_runtime.deliver_a2a_results",
+            "schedule": 5.0,
+            "options": {"queue": "maintenance.default"},
+        },
         "long-memory-document-operations": {
             "task": "app.workers.tasks_long_memory_documents.reconcile_long_memory_documents",
             "schedule": 15.0,
@@ -223,6 +228,7 @@ app.conf.task_queues = (
 app.conf.task_routes = {
     "app.workers.tasks_durable_runtime.execute_durable_runtime_segment": {"queue": "chat_critical", "priority": 10},
     "app.workers.tasks_durable_runtime.dispatch_durable_runtime": {"queue": "maintenance.default", "priority": 2},
+    "app.workers.tasks_durable_runtime.deliver_a2a_results": {"queue": "maintenance.default", "priority": 2},
     "app.workers.tasks_shadow_invocations.execute_shadow_invocation": {"queue": "maintenance.default", "priority": 1},
     "app.workers.tasks_shadow_invocations.dispatch_shadow_invocations": {"queue": "maintenance.default", "priority": 1},
     # RAG ingest pipeline tasks
@@ -319,6 +325,7 @@ else:
     app.conf.beat_schedule = {
         "shadow-invocation-dispatch": build_default_beat_schedule()["shadow-invocation-dispatch"],
         "durable-runtime-dispatch": build_default_beat_schedule()["durable-runtime-dispatch"],
+        "a2a-result-delivery": build_default_beat_schedule()["a2a-result-delivery"],
         "long-memory-embedding-reindex": build_default_beat_schedule()["long-memory-embedding-reindex"],
         "long-memory-document-operations": build_default_beat_schedule()["long-memory-document-operations"],
         "memory-finalize-outbox-reconcile": build_default_beat_schedule()["memory-finalize-outbox-reconcile"],

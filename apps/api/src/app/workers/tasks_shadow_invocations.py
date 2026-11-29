@@ -95,6 +95,7 @@ async def _execute(invocation_id: str) -> None:
         claim = uuid4()
         row.status, row.claim_id = "running", claim
         payload = ShadowAgentRequest(agent=row.agent, data=row.data, scope_keys=row.scope_keys)
+        launch = {"a2a": True} if row.a2a_key is not None else {}
         user_id, tenant_id, scopes, request_id = row.user_id, row.tenant_id, row.scopes, row.request_id
         await session.commit()
         try:
@@ -105,7 +106,9 @@ async def _execute(invocation_id: str) -> None:
             reset_llm_client()
             async def invoke():
                 return await ShadowAgentService(session, get_llm_client()).invoke(
-                    payload, user_id=user_id, tenant_id=tenant_id, scopes=scopes, request_id=request_id, invocation_id=UUID(invocation_id), claim_id=claim)
+                    payload, user_id=user_id, tenant_id=tenant_id, scopes=scopes, request_id=request_id,
+                    invocation_id=UUID(invocation_id), claim_id=claim, **launch,
+                )
             result = await _invoke_under_lease(UUID(invocation_id), claim, invoke)
             status, output, error = "completed", result.result, None
         except Exception:

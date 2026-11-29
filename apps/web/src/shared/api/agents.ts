@@ -8,9 +8,11 @@ import { apiRequest } from './http';
 // ─────────────────────────────────────────────────────────────────────────────
 
 type AgentType = 'regular' | 'shadow';
+export type AgentLaunchMode = 'runtime' | 'a2a';
 
 export interface Agent {
   agent_type?: AgentType;
+  launch_modes?: AgentLaunchMode[];
   id: string;
   slug: string;
   name: string;
@@ -32,6 +34,10 @@ export interface Agent {
   current_version_number?: number | null;
   created_at: string;
   updated_at: string;
+}
+
+export function agentLaunchModes(agent?: Agent): AgentLaunchMode[] {
+  return agent?.launch_modes ?? (agent?.agent_type === 'shadow' ? ['a2a'] : ['runtime']);
 }
 
 interface AgentVersionInfo {
@@ -94,6 +100,7 @@ export interface AgentVersion {
 
 export interface AgentCreate {
   agent_type?: AgentType;
+  launch_modes?: AgentLaunchMode[];
   slug: string;
   name: string;
   description?: string;
@@ -110,6 +117,7 @@ export interface AgentCreate {
 
 export interface AgentUpdate {
   agent_type?: AgentType;
+  launch_modes?: AgentLaunchMode[];
   name?: string;
   description?: string;
   model?: string | null;

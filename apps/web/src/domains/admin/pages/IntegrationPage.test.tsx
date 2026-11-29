@@ -16,7 +16,7 @@ const { api, issue } = vi.hoisted(() => {
     issue,
     api: {
       get: vi.fn().mockResolvedValue({
-        id: 'clouds', name: 'Clouds', source: 'clouds:express', connector_id: 'clouds-connector', is_active: true,
+        id: 'clouds', name: 'Clouds', source: 'clouds:express', is_active: true,
       }),
       tokens: vi.fn().mockResolvedValue([token]),
       issue,
@@ -25,9 +25,6 @@ const { api, issue } = vi.hoisted(() => {
 });
 
 vi.mock('@/shared/api/assignmentIntegrations', () => ({ assignmentIntegrationsApi: api }));
-vi.mock('@/shared/api/toolInstances', () => ({
-  toolInstancesApi: { list: vi.fn().mockResolvedValue([{ id: 'clouds-connector', name: 'Clouds endpoint' }]) },
-}));
 vi.mock('@/shared/ui/Toast', () => ({ useErrorToast: () => vi.fn(), useSuccessToast: () => vi.fn() }));
 
 it('shows the create and cancel buttons in the header of a new integration', async () => {
@@ -48,7 +45,7 @@ it('shows the create and cancel buttons in the header of a new integration', asy
   expect(screen.getByRole('heading', { name: 'Настройки платформы' })).toBeInTheDocument();
 });
 
-it('shows the bound connector and reveals the full issued token only in its dialog', async () => {
+it('manages tokens without a connector and reveals the issued secret only in its dialog', async () => {
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -60,7 +57,8 @@ it('shows the bound connector and reveals the full issued token only in its dial
     </QueryClientProvider>
   );
 
-  expect(await screen.findByText('Clouds endpoint')).toBeInTheDocument();
+  expect(await screen.findByText('clouds:express')).toBeInTheDocument();
+  expect(screen.queryByText('Коннектор для ответа')).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Токены авторизации' }));
   expect(await screen.findByText('mlp_int_visible…')).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Выпустить токен' }));

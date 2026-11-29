@@ -1,11 +1,32 @@
 from __future__ import annotations
 from functools import lru_cache
 from pydantic_settings import BaseSettings
-from pydantic import Field, SecretStr, ConfigDict, field_validator, ValidationInfo
+from pydantic import BaseModel, Field, SecretStr, HttpUrl, ConfigDict, field_validator, ValidationInfo
+
+
+class A2AResultRoute(BaseModel):
+    url: HttpUrl
+    token: SecretStr
+
+    @field_validator("url")
+    @classmethod
+    def validate_url(cls, url: HttpUrl) -> HttpUrl:
+        if url.scheme != "https" or url.username is not None or url.password is not None or url.fragment:
+            raise ValueError("A2A result URL must use HTTPS without credentials or a fragment")
+        return url
+
+    @field_validator("token")
+    @classmethod
+    def validate_token(cls, token: SecretStr) -> SecretStr:
+        if not token.get_secret_value() or any(char.isspace() for char in token.get_secret_value()):
+            raise ValueError("A2A result token must be nonempty and contain no whitespace")
+        return token
+
 
 class Settings(BaseSettings):
     ASSIGNMENT_CONNECTOR_TOKENS: dict[str, SecretStr] = Field(default_factory=dict)
     ASSIGNMENT_REPLY_ROUTES: dict[str, list[str]] = Field(default_factory=dict)
+    A2A_RESULT_ROUTES: dict[str, A2AResultRoute] = Field(default_factory=dict)
     DURABLE_RUNTIME_ENABLED: bool = False
     DURABLE_RUNTIME_LEASE_SECONDS: int = Field(default=900, ge=60, le=86400)
     # Environment

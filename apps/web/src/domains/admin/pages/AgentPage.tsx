@@ -17,9 +17,10 @@ import {
   type Model,
 } from '@/shared/api';
 import { qk } from '@/shared/api/keys';
+import { agentLaunchModes, type AgentLaunchMode } from '@/shared/api/agents';
 import { useAgentDetail } from '@/shared/api/hooks/useAgents';
 import { useAgentExecutionLimits, useUpdateAgentExecutionLimits } from '@/shared/api/hooks/usePlatformSettings';
-import { EntityPageV2, Tab } from '@/shared/ui';
+import { Checkbox, EntityPageV2, Tab } from '@/shared/ui';
 import { buildEntityCrudActions } from '@/shared/ui/EntityPage/entityCrudActions';
 import { Block, type FieldConfig } from '@/shared/ui/GridLayout';
 import { VersionsBlock } from '@/shared/ui/VersionsBlock';
@@ -162,13 +163,23 @@ const AGENT_LIMIT_FIELDS: FieldConfig[] = [
 
 const INFO_FIELDS: FieldConfig[] = [
   {
-    key: 'agent_type',
-    type: 'select',
-    label: 'Тип агента',
-    options: [
-      { value: 'regular', label: 'Обычный' },
-      { value: 'shadow', label: 'Shadow' },
-    ],
+    key: 'launch_modes',
+    type: 'custom',
+    label: 'Способы запуска',
+    required: true,
+    render: (value: AgentLaunchMode[] = [], editable, onChange) => (
+      <div role="group" aria-label="Способы запуска" style={{ display: 'flex', flexWrap: 'wrap', gap: 16 }}>
+        {(['runtime', 'a2a'] as const).map((mode) => (
+          <Checkbox
+            key={mode}
+            label={mode === 'runtime' ? 'Runtime' : 'A2A'}
+            checked={value.includes(mode)}
+            disabled={!editable}
+            onChange={(checked) => onChange(checked ? [...value, mode] : value.filter((item) => item !== mode))}
+          />
+        ))}
+      </div>
+    ),
   },
   {
     key: 'name',
@@ -305,7 +316,7 @@ export function AgentPage() {
             agent?.lifecycle_status === 'deprecated' ? 'Deprecated' : 'Active',
         }
       : {
-          agent_type: agent?.agent_type ?? 'regular',
+          launch_modes: agentLaunchModes(agent),
           slug: agent?.slug || '',
           name: agent?.name || '',
           status:
