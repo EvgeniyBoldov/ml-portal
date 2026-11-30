@@ -31,6 +31,7 @@ x-extra-hosts: &extra-hosts
   ml-inference-service.rt-dc.ru: "10.148.14.13"
   wiki.rt-dc.ru: "10.100.200.21"
   tasks.rt-dc.ru: "10.100.200.20"
+  dcplanner.rt-dc.ru: "10.100.62.58"
 
 # Host CA bundle (/etc/ssl/certs store already contains internal roots) is mounted
 # directly over the containers' default trust paths (OpenSSL + certifi),
