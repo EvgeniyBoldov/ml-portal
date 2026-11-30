@@ -60,8 +60,11 @@ export { CredentialsPanel } from './CredentialsPanel';
 export { FactsPanel } from './FactsPanel/FactsPanel';
 
 // GridLayout + Block
-export { Block } from './GridLayout';
-export type { FieldConfig as GridFieldConfig } from './GridLayout';
+export { Block, FieldLabel as GridFieldLabel } from './GridLayout';
+export type {
+  FieldConfig as GridFieldConfig,
+  FieldLabelProps as GridFieldLabelProps,
+} from './GridLayout';
 
 // EntityField
 

@@ -15,6 +15,7 @@ from app.services.durable_runtime_execution import execute_claimed_segment
 from app.services.durable_runtime_service import DurableRuntimeService
 from app.services.tool_result_store import dispose_tool_results_engine
 from app.workers.session_factory import get_worker_session
+from app.workers.a2a_delivery import deliver_pending_results
 
 logger = logging.getLogger(__name__)
 
@@ -133,3 +134,8 @@ def dispatch_durable_runtime() -> int:
             await dispose_tool_results_engine()
             await dispose_db_engine()
     return asyncio.run(run_and_dispose())
+
+
+@celery_app.task(name="app.workers.tasks_durable_runtime.deliver_a2a_results")
+def deliver_a2a_results() -> None:
+    asyncio.run(deliver_pending_results())

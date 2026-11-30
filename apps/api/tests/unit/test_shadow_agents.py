@@ -38,6 +38,9 @@ def test_agent_type_defaults_and_validation():
     assert AgentUpdate(agent_type="regular").agent_type == AgentType.REGULAR
     with pytest.raises(ValidationError):
         AgentCreate(slug="a", name="A", agent_type="other")
+    assert AgentUpdate(launch_modes=["runtime", "a2a"]).launch_modes == {"runtime", "a2a"}
+    with pytest.raises(ValidationError):
+        AgentUpdate(launch_modes=[])
 
 
 @pytest.fixture
@@ -102,6 +105,28 @@ async def test_rbac_denial_prevents_execution(invocation):
     with pytest.raises(ForbiddenError):
         await invoke(invocation)
     invocation.service.executor.execute_attempt.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a2a_checks_launch_mode_and_permissions_for_regular_agent(invocation):
+    invocation.agent.agent_type = "regular"
+    payload = ShadowAgentRequest(agent="shadow-a", data={"key": 42})
+    with pytest.raises(ForbiddenError):
+        await invocation.service.invoke(payload, a2a=True, **invocation.kwargs)
+
+    invocation.agent.execution_modes = ["runtime", "a2a"]
+    invocation.permissions.resolve_permissions.return_value = EffectivePermissions()
+    with pytest.raises(ForbiddenError):
+        await invocation.service.invoke(payload, a2a=True, **invocation.kwargs)
+    invocation.service.executor.execute_attempt.assert_not_awaited()
+
+    invocation.permissions.resolve_permissions.return_value = EffectivePermissions(
+        agent_permissions={invocation.agent.slug: True},
+    )
+    result = await invocation.service.invoke(payload, a2a=True, **invocation.kwargs)
+    assert result.result == {"value": 42}
+    with pytest.raises(ConflictError):
+        await invocation.service.invoke(payload, **invocation.kwargs)
 
 
 @pytest.mark.asyncio
@@ -253,7 +278,7 @@ async def test_explicit_shadow_selection_cannot_bypass_planner_catalog(monkeypat
     service = SimpleNamespace(get_agent_by_slug=AsyncMock(return_value=SimpleNamespace(agent_type="shadow")))
     monkeypatch.setattr(module, "AgentService", lambda _: service)
     pipeline = module.RuntimePipeline(session=AsyncMock(), llm_client=AsyncMock())
-    with pytest.raises(AgentUnavailableError, match="Shadow agents"):
+    with pytest.raises(AgentUnavailableError, match="does not allow runtime invocation"):
         await pipeline._resolve_available_agents_for_planner(
             platform=PlatformSnapshot(), explicit_slug="shadow-a", user_id=uuid4(), tenant_id=uuid4())
 
@@ -390,7 +415,7 @@ async def test_unknown_scope_prevents_shadow_execution(invocation):
 
 def test_async_idempotency_distinguishes_memory_selection():
     from app.services.shadow_invocation_service import ShadowInvocationService
-    fingerprint = ShadowInvocationService._request_fingerprint
+    fingerprint = ShadowInvocationService.request_fingerprint
     base = dict(agent="shadow-a", data={})
     assert fingerprint(ShadowAgentRequest(**base)) == fingerprint(ShadowAgentRequest(**base, scope_keys=None))
     assert fingerprint(ShadowAgentRequest(**base)) != fingerprint(ShadowAgentRequest(**base, scope_keys=[]))

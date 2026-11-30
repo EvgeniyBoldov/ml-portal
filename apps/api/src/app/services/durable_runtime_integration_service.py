@@ -41,6 +41,10 @@ def integration_event_key(user_id: UUID, integration_id: str, event_id: str, wor
     return hashlib.sha256(raw).hexdigest()
 
 
+def a2a_task_key(source: str, task_id: str) -> str:
+    return hashlib.sha256(f"a2a:{source}:{task_id}".encode()).hexdigest()
+
+
 class DurableRuntimeIntegrationService:
     """Use one caller-owned AsyncSession transaction for each adapter command."""
 
@@ -55,15 +59,21 @@ class DurableRuntimeIntegrationService:
         owner_user_id: UUID,
         tenant_id: UUID,
         connector_context: dict[str, Any] | None = None,
+        a2a_context: dict[str, Any] | None = None,
     ) -> AcceptedRun:
         admission_key = integration_event_key(
             owner_user_id, body.address.integration_id, body.event_id, body.address.workspace_id,
         )
-        await self.runs.lock_admission_key(admission_key)
-        existing = await self.runs.get_run_by_admission_key(admission_key)
         expected_recipient = body.address.model_dump()
         if connector_context is not None:
             expected_recipient["assignment"] = connector_context
+        if a2a_context is not None:
+            # A task ID belongs to the authenticated connector, even if its
+            # caller tries to reuse the ID with a different initiator.
+            admission_key = a2a_task_key(body.address.integration_id, body.event_id)
+            expected_recipient["a2a"] = a2a_context
+        await self.runs.lock_admission_key(admission_key)
+        existing = await self.runs.get_run_by_admission_key(admission_key)
         if existing is not None:
             if (existing.request_payload.get("content") != body.text
                     or existing.request_payload.get("timezone") != body.timezone

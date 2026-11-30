@@ -25,6 +25,18 @@ class AgentType(str, enum.Enum):
     SHADOW = "shadow"
 
 
+class AgentLaunchMode(str, enum.Enum):
+    RUNTIME = "runtime"
+    A2A = "a2a"
+
+
+def agent_launch_modes(agent: "Agent") -> list[AgentLaunchMode]:
+    modes = getattr(agent, "execution_modes", None)
+    if modes is not None:
+        return [AgentLaunchMode(mode) for mode in modes]
+    return [AgentLaunchMode.A2A if agent.agent_type == AgentType.SHADOW else AgentLaunchMode.RUNTIME]
+
+
 class LoggingLevel(str, enum.Enum):
     """Agent logging verbosity level"""
     NONE = "none"
@@ -44,6 +56,10 @@ class Agent(Base, LifecycleMixin):
     __tablename__ = "agents"
     __table_args__ = (
         CheckConstraint("agent_type IN ('regular', 'shadow')", name="ck_agents_agent_type"),
+        CheckConstraint(
+            "execution_modes IN (ARRAY['runtime'], ARRAY['a2a'], ARRAY['runtime','a2a'])",
+            name="ck_agents_execution_modes",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -58,6 +74,11 @@ class Agent(Base, LifecycleMixin):
     agent_type: Mapped[str] = mapped_column(
         String(20), nullable=False, default=AgentType.REGULAR.value, server_default="regular",
     )
+    execution_modes: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
+
+    @property
+    def launch_modes(self) -> list[AgentLaunchMode]:
+        return agent_launch_modes(self)
 
     # ── Catalog metadata ───────────────────────────────────────────────────
     tags: Mapped[Optional[List[str]]] = mapped_column(ARRAY(String), nullable=True)

@@ -63,9 +63,12 @@ export default function MemoryTermDetail({ candidate, term }: Props) {
         <Block title="Термин" icon="tag" width="full" headerLabels={<Badge tone={canReview ? 'warn' : term?.is_active ? 'success' : 'neutral'}>
           {candidate ? canReview ? 'На проверке' : candidate.resolution_status === 'resolved' ? 'Утверждён' : 'Отклонён' : term?.is_active ? 'Утверждён' : 'Выключен'}
         </Badge>} fields={[
-          { key: 'subject', label: 'Название', type: 'text', editable: false },
-          { key: 'aliases', label: 'Алиасы', type: 'tags', editable: false },
-          { key: 'definition', label: 'Расшифровка / определение', type: 'textarea', editable: false },
+          { key: 'subject', label: 'Термин', type: 'text', editable: false,
+            tooltip: 'Каноническая форма понятия (`canonical_term`) — именно так агент называет его в ответах и глоссарии. По нормализованной форме выполняется поиск и проверка на дубли. Рекомендуется общепринятое в компании написание в единственном числе.' },
+          { key: 'aliases', label: 'Алиасы', type: 'tags', editable: false,
+            tooltip: 'Синонимы и варианты написания термина (`aliases`), включая сокращения. По ним термин распознаётся в текстах документов. Рекомендуется добавлять все устойчивые варианты, по одному на тег.' },
+          { key: 'definition', label: 'Определение', type: 'textarea', editable: false,
+            tooltip: 'Однозначное толкование термина (`definition`), которым руководствуется агент при работе с документами и ответами. При изменении определения действующего термина нужно подтвердить замену и указать причину. Рекомендуется 1–3 предложения без примеров.' },
         ]} data={{ subject, aliases, definition }} />
         {changedDefinition && <Block title="Изменение определения" icon="edit" width="full">
           <div className={styles.panel}>

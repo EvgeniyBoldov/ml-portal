@@ -39,7 +39,7 @@ from app.agents.runtime_rbac_resolver import RuntimeRbacResolver
 from app.agents.runtime_graph import RuntimeExecutionGraph
 from app.core.exceptions import AgentUnavailableError, AppError as PreflightError
 from app.core.logging import get_logger
-from app.models.agent import Agent
+from app.models.agent import Agent, AgentLaunchMode, agent_launch_modes
 from app.services.permission_service import EffectivePermissions, PermissionService
 from app.services.sandbox_override_resolver import SandboxToolOverrides
 from app.runtime.events import OrchestrationPhase, RuntimeEvent, RuntimeEventType
@@ -174,6 +174,7 @@ class ExecutionPreflight:
         event_sink: Optional[Any] = None,
         trace_parent_id: Optional[str] = None,
         enable_operations: bool = True,
+        launch_mode: AgentLaunchMode | None = None,
     ) -> ExecutionRequest:
         """Prepare ExecutionRequest for an already selected agent.
 
@@ -238,6 +239,11 @@ class ExecutionPreflight:
                 agent_version_id=agent_version_id,
                 include_routable_agents=include_routable_agents,
             )
+            if launch_mode is not None and launch_mode not in agent_launch_modes(agent_result.agent):
+                raise AgentUnavailableError(
+                    f"This agent does not allow {launch_mode.value} invocation",
+                    reason_code="agent_launch_mode_disabled",
+                )
             logger.debug(
                 "preflight_stage_completed",
                 extra={"agent_slug": agent_slug, "stage": "agent_resolution", "duration_ms": int((time.time() - start_time) * 1000)},

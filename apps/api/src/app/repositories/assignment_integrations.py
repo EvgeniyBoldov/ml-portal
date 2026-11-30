@@ -13,10 +13,6 @@ class AssignmentIntegrationsRepository:
     async def by_source(self, source: str) -> AssignmentIntegration | None:
         return await self.session.scalar(select(AssignmentIntegration).where(AssignmentIntegration.source == source))
 
-    async def has_connector(self, connector_id: UUID) -> bool:
-        query = select(AssignmentIntegration.id).where(AssignmentIntegration.connector_id == connector_id).limit(1)
-        return await self.session.scalar(query) is not None
-
     async def list_integrations(self) -> list[AssignmentIntegration]:
         return list(await self.session.scalars(select(AssignmentIntegration).order_by(AssignmentIntegration.name)))
 

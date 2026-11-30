@@ -15,7 +15,6 @@ import { EntityPageV2, Tab } from '@/shared/ui';
 import { buildEntityCrudActions } from '@/shared/ui/EntityPage/entityCrudActions';
 import { ADMIN_ACTION_LABELS, ADMIN_ENTITY_LABELS } from '@/shared/constants/adminLabels';
 import { assignmentIntegrationsApi, type AssignmentIntegration } from '@/shared/api/assignmentIntegrations';
-import { useIntegrationConnectors } from './IntegrationPage';
 import { CredentialsPanel } from '@/shared/ui/CredentialsPanel';
 import { Block, type FieldConfig } from '@/shared/ui/GridLayout';
 import { usePlatformSettings, useUpdatePlatformSettings, useFillPlatformSettingsDefaults, usePlatformExecutionLimits, useUpdatePlatformExecutionLimits, useAgentDefaultExecutionLimits, useUpdateAgentDefaultExecutionLimits, useOrchestratorDefaultExecutionLimits, useUpdateOrchestratorDefaultExecutionLimits } from '@/shared/api/hooks/usePlatformSettings';
@@ -30,7 +29,8 @@ const POLICY_TEXT_FIELDS: FieldConfig[] = [
     key: 'policies_text',
     type: 'textarea',
     label: 'Политики (markdown)',
-    description: 'Текст правил для planner и executor. Подмешивается в системные промпты.',
+    tooltip:
+      'Markdown-текст правил платформы для planner и executor. Подмешивается в системные промпты агентов и влияет на их поведение. Рекомендуется краткий и однозначный список: безопасность, правила write-операций, запрещённые действия.',
     rows: 8,
     placeholder: '# Правила платформы\n\n## Безопасность\n- Все write операции требуют подтверждения\n- Destructive операции запрещены...\n',
   },
@@ -41,32 +41,37 @@ const POLICY_GATES_FIELDS: FieldConfig[] = [
   {
     key: 'require_confirmation_for_write',
     type: 'boolean',
-    label: 'Требовать подтверждения для write',
-    description: 'Все операции записи требуют подтверждения',
+    label: 'Подтверждение операций записи (write)',
+    tooltip:
+      'Требует подтверждения всех операций записи (создание, изменение) перед исполнением. Влияет на скорость и безопасность работы агентов. Рекомендуется включать в production.',
   },
   {
     key: 'require_confirmation_for_destructive',
     type: 'boolean',
-    label: 'Требовать подтверждения для destructive',
-    description: 'Разрушительные операции требуют подтверждения',
+    label: 'Подтверждение разрушительных операций (destructive)',
+    tooltip:
+      'Требует подтверждения разрушительных операций: необратимое удаление, очистка таблиц и т.п. Влияет на риск потери данных. Рекомендуется включать всегда.',
   },
   {
     key: 'forbid_destructive',
     type: 'boolean',
-    label: 'Запретить destructive операции',
-    description: 'Полностью запретить разрушительные операции',
+    label: 'Запрет разрушительных операций (destructive)',
+    tooltip:
+      'Полностью запрещает исполнение разрушительных операций — агенты не смогут выполнять необратимое удаление. Рекомендуется включать в production, отключать только в dev/test-окружениях.',
   },
   {
     key: 'forbid_write_in_prod',
     type: 'boolean',
-    label: 'Запретить write в production',
-    description: 'Запретить операции записи в production окружении',
+    label: 'Запрет операций записи (write) в production',
+    tooltip:
+      'Запрещает операции записи в production-окружении: все записи становятся недоступны для агентов. Рекомендуется включать для production-инстансов и отключать в тестовых.',
   },
   {
     key: 'require_backup_before_write',
     type: 'boolean',
-    label: 'Требовать бэкап перед write',
-    description: 'Требовать создание бэкапа перед операциями записи',
+    label: 'Обязательный бэкап перед записью (write)',
+    tooltip:
+      'Требует создать резервную копию перед исполнением операций записи. Защищает данные, но увеличивает время выполнения. Рекомендуется включать при работе с критичными данными.',
   },
 ];
 
@@ -75,7 +80,8 @@ const FALLBACK_RUNTIME_RULES_FIELDS: FieldConfig[] = [
     key: 'required_operation_retry_instruction',
     type: 'textarea',
     label: 'Инструкция повтора операции',
-    description: 'Текст, который подмешивается в протокол, если агент ответил без обязательного operation_call.',
+    tooltip:
+      'Текст, который подмешивается в протокол, если агент ответил без обязательного operation_call. Влияет на поведение агента, не вызвавшего операцию. Рекомендуется явно указывать, что нужно сделать: «вызови хотя бы одну операцию перед ответом».',
     rows: 4,
     placeholder: 'Необходимо вызвать хотя бы одну операцию перед ответом...',
   },
@@ -83,7 +89,8 @@ const FALLBACK_RUNTIME_RULES_FIELDS: FieldConfig[] = [
     key: 'operations_rules_text',
     type: 'textarea',
     label: 'Правила операций',
-    description: 'Полная замена блока обязательных правил для prompt с operations.',
+    tooltip:
+      'Полная замена блока обязательных правил в промпте агентов с операциями. Влияет на формат и содержание протокола операций для всех агентов. Рекомендуется менять только при необходимости кастомизации протокола.',
     rows: 8,
     placeholder: 'ОБЯЗАТЕЛЬНЫЕ ПРАВИЛА — соблюдай без исключений...',
   },
@@ -91,7 +98,8 @@ const FALLBACK_RUNTIME_RULES_FIELDS: FieldConfig[] = [
     key: 'intent_messages',
     type: 'json',
     label: 'Сообщения намерений',
-    description: 'JSON-словарь для runtime intent messages: agent_start, final_answer, operation_call.',
+    tooltip:
+      'JSON-словарь системных сообщений рантайма: agent_start, final_answer, operation_call. Определяет текст сообщений, которые видит пользователь. Рекомендуется сохранять ключи и формат без изменений.',
     rows: 6,
   },
 ];
@@ -100,42 +108,99 @@ const FALLBACK_NUMERIC_FIELDS: FieldConfig[] = [
   {
     key: 'default_max_iters',
     type: 'number',
-    label: 'Max iters по умолчанию',
-    description: 'Используется, если execution limits не задали лимит шагов агента.',
+    label: 'Лимит итераций по умолчанию',
+    tooltip:
+      'Значение по умолчанию для лимита итераций (шагов) агента. Используется, если в лимитах выполнения агента лимит не задан. Влияет на максимальную длительность работы агента. Рекомендуется 10–50.',
   },
 ];
 
 const RUN_LIMIT_FIELDS: FieldConfig[] = [
-  { key: 'wall_time_ms_max', type: 'number', label: 'Wall time (ms)', description: 'Максимальное время выполнения run.' },
-  { key: 'max_parallel_tasks', type: 'number', label: 'Параллельные задачи', description: 'Максимум одновременно исполняемых задач.' },
-  { key: 'max_iterations', type: 'number', label: 'Итерации выполнения', description: 'Максимум итераций runtime, включая первоначальную.' },
-  { key: 'max_task_executions', type: 'number', label: 'Запуски задач', description: 'Максимум фактических запусков задач, включая повторы.' },
+  {
+    key: 'wall_time_ms_max',
+    type: 'number',
+    label: 'Таймаут выполнения (мс)',
+    tooltip:
+      'Максимальное время выполнения run в миллисекундах. При превышении run останавливается. Рекомендуется 300000 (5 минут) или больше в зависимости от длительности задач.',
+  },
+  {
+    key: 'max_parallel_tasks',
+    type: 'number',
+    label: 'Параллельные задачи',
+    tooltip:
+      'Максимальное количество задач, исполняемых одновременно в одном run. Влияет на скорость параллельного выполнения и расход ресурсов. Рекомендуется 1–10.',
+  },
+  {
+    key: 'max_iterations',
+    type: 'number',
+    label: 'Итерации выполнения',
+    tooltip:
+      'Максимальное количество итераций (шагов) рантайма за run, включая первоначальную. Влияет на продолжительность работы агента. Рекомендуется 10–50.',
+  },
+  {
+    key: 'max_task_executions',
+    type: 'number',
+    label: 'Запуски задач',
+    tooltip:
+      'Максимальное количество фактических запусков задач за run, включая повторы после неудачи. Влияет на устойчивость выполнения к временным сбоям. Рекомендуется 2–5.',
+  },
 ];
 
 const AGENT_LIMIT_FIELDS: FieldConfig[] = [
-  { key: 'llm_calls_max', type: 'number', label: 'LLM-вызовы', description: 'Default на один запуск агента.' },
-  { key: 'tool_calls_max', type: 'number', label: 'Tool-вызовы', description: 'Default на один запуск агента.' },
-  { key: 'wall_time_ms_max', type: 'number', label: 'Wall time (ms)', description: 'Default на один запуск агента.' },
+  {
+    key: 'llm_calls_max',
+    type: 'number',
+    label: 'Лимит LLM-вызовов',
+    tooltip:
+      'Значение по умолчанию для максимального числа запросов к LLM за один запуск агента. Может переопределяться собственными лимитами агента. Рекомендуется 20–100.',
+  },
+  {
+    key: 'tool_calls_max',
+    type: 'number',
+    label: 'Лимит вызовов инструментов',
+    tooltip:
+      'Значение по умолчанию для максимального числа вызовов инструментов за один запуск агента. Может переопределяться собственными лимитами агента. Рекомендуется 20–100.',
+  },
+  {
+    key: 'wall_time_ms_max',
+    type: 'number',
+    label: 'Таймаут выполнения (мс)',
+    tooltip:
+      'Значение по умолчанию для максимального времени одного запуска агента в миллисекундах. Может переопределяться собственными лимитами агента. Рекомендуется 300000 (5 минут).',
+  },
 ];
 
 const ORCHESTRATOR_LIMIT_FIELDS: FieldConfig[] = [
-  { key: 'llm_calls_max', type: 'number', label: 'LLM-вызовы', description: 'Default на один запуск роли.' },
-  { key: 'wall_time_ms_max', type: 'number', label: 'Wall time (ms)', description: 'Default на один запуск роли.' },
+  {
+    key: 'llm_calls_max',
+    type: 'number',
+    label: 'Лимит LLM-вызовов',
+    tooltip:
+      'Значение по умолчанию для максимального числа запросов к LLM за один запуск роли оркестрации (planner, preflight, synthesizer и др.). Может переопределяться собственными лимитами роли.',
+  },
+  {
+    key: 'wall_time_ms_max',
+    type: 'number',
+    label: 'Таймаут выполнения (мс)',
+    tooltip:
+      'Значение по умолчанию для максимального времени одного запуска роли оркестрации в миллисекундах. Может переопределяться собственными лимитами роли. Рекомендуется 300000 (5 минут).',
+  },
 ];
 
 const CHAT_UPLOAD_FIELDS: FieldConfig[] = [
   {
     key: 'chat_upload_max_bytes',
     type: 'number',
-    label: 'Макс. размер файла (байт)',
-    description: 'Ограничение размера файлов для загрузки в чат',
+    label: 'Максимальный размер файла (байт)',
+    tooltip:
+      'Максимальный размер файла, который можно загрузить в чат, в байтах. Ограничивает вложения пользователей. Рекомендуется 52428800 (50 МБ).',
     placeholder: '52428800',
   },
   {
     key: 'chat_upload_allowed_extensions',
     type: 'text',
-    label: 'Разрешенные расширения',
-    description: 'Список через запятую, например: txt,md,pdf,doc,docx,xls,xlsx,csv',
+    label: 'Разрешённые расширения',
+    tooltip:
+      'Список разрешённых расширений файлов для загрузки в чат, через запятую. Файлы с другими расширениями отклоняются. Рекомендуется: txt,md,pdf,doc,docx,xls,xlsx,csv.',
     placeholder: 'txt,md,pdf,doc,docx,xls,xlsx,csv',
   },
 ];
@@ -147,15 +212,9 @@ export function PlatformSettingsPage() {
     queryKey: qk.assignmentIntegrations.list,
     queryFn: assignmentIntegrationsApi.list,
   });
-  const { data: integrationConnectors = [] } = useIntegrationConnectors();
   const integrationColumns: DataTableColumn<AssignmentIntegration>[] = [
     { key: 'name', label: 'Название' },
     { key: 'source', label: 'Идентификатор', render: (row) => <code>{row.source}</code> },
-    {
-      key: 'connector_id',
-      label: 'Коннектор для ответа',
-      render: (row) => integrationConnectors.find((connector) => connector.id === row.connector_id)?.name ?? '—',
-    },
     {
       key: 'is_active', label: 'Статус',
       render: (row) => row.is_active

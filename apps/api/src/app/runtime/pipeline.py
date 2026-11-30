@@ -765,6 +765,7 @@ class RuntimePipeline:
             continuation_state.get("durable_runtime") is True
             and continuation_state.get("resume_action") in {"timer_elapsed", "segment_recovered"})
         root_route_recommendation = None
+        delegated = getattr(ctx.extra.get("durable_segment"), "delegated", False) is True
         preflight_started = False
         recent_dialogue = _recent_dialogue(list(request.messages or []))
         if not resume_graph:
@@ -777,7 +778,7 @@ class RuntimePipeline:
                   if item.get("message_id") in selected_messages and item.get("message_id") not in recent_ids],
                 *recent_dialogue,
             ]
-        if not resume_graph and not explicit_slug:
+        if not resume_graph and not delegated and not explicit_slug:
             policy_id = _root_route_policy_id(run_id_str)
             root_route_recommendation = RootRoutePolicy.evaluate(
                 effective_user_query,
@@ -814,6 +815,15 @@ class RuntimePipeline:
                 interaction_id=resuming_interaction.id if resuming_interaction else None,
                 requester=resuming_interaction.requester.model_dump(mode="json") if resuming_interaction else None,
                 parent_entity_type="run", parent_entity_id=run_id_str), phase=OrchestrationPhase.PIPELINE)
+        elif delegated:
+            lookup = await MechanicalLookupService(self._session).lookup(
+                request_text=effective_user_query, tenant_id=tenant_id,
+            )
+            decision = TurnPreflightDecision(route="planner", task_brief=TaskBrief(
+                goal=effective_goal,
+                direction="Carry out the delegated task using the available tools.",
+                expected_result="Return the outcome of the delegated task.",
+            ))
         else:
             preflight_started = True
             yield await emitter.emit(
@@ -2183,13 +2193,13 @@ class RuntimePipeline:
         # Validate explicit slug: keep pinning behavior, but only if there is
         # a published version for this tenant context.
         if explicit_slug:
-            from app.models.agent import AgentType
+            from app.models.agent import AgentLaunchMode, agent_launch_modes
             from app.core.exceptions import AgentUnavailableError
             selected_agent = await AgentService(self._session).get_agent_by_slug(explicit_slug)
-            if selected_agent.agent_type == AgentType.SHADOW.value:
+            if AgentLaunchMode.RUNTIME not in agent_launch_modes(selected_agent):
                 raise AgentUnavailableError(
-                    "Shadow agents can only be invoked through the shadow API",
-                    reason_code="shadow_agent_not_routable",
+                    "This agent does not allow runtime invocation",
+                    reason_code="agent_launch_mode_disabled",
                 )
             try:
                 await AgentService(self._session).resolve_published_version(

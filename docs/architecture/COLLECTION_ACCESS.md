@@ -1,4 +1,4 @@
-# Collection and Runtime Binding
+# Collection Access and Runtime Binding
 
 ## Current model
 
@@ -128,5 +128,5 @@ that provider, subject to collection compatibility, permissions, and readiness.
 - Resolved operations are internal execution contracts; the LLM protocol uses
   tool calls.
 
-See [Canonical Tool Flow](../../refactor/canonical-tool-flow.md) for the
-provider discovery and tool-resolution contract.
+See [Flows](FLOWS.md) and [Agent Runtime](AGENT_RUNTIME.md) for the provider
+discovery and tool-resolution contract.

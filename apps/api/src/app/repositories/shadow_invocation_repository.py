@@ -13,10 +13,14 @@ class ShadowInvocationRepository:
         self.session.add(invocation)
         await self.session.flush()
 
+    async def by_a2a_key(self, key: str) -> ShadowInvocation | None:
+        return await self.session.scalar(select(ShadowInvocation).where(ShadowInvocation.a2a_key == key))
+
     async def ready(self, user_id: UUID, *, tenant_id: UUID | None = None,
                     tenant_ids: list[UUID] | None = None) -> list[ShadowInvocation]:
         query = select(ShadowInvocation).where(
                 ShadowInvocation.user_id == user_id,
+                ShadowInvocation.a2a_key.is_(None),
                 ShadowInvocation.status.in_(["completed", "failed"]),
                 ShadowInvocation.delivered_at.is_(None),
             )
@@ -38,7 +42,8 @@ class ShadowInvocationRepository:
     async def get_owned(self, invocation_id: UUID, user_id: UUID, *, tenant_id: UUID | None = None,
                         tenant_ids: list[UUID] | None = None, lock: bool = False) -> ShadowInvocation | None:
         query = select(ShadowInvocation).where(
-            ShadowInvocation.id == invocation_id, ShadowInvocation.user_id == user_id)
+            ShadowInvocation.id == invocation_id, ShadowInvocation.user_id == user_id,
+            ShadowInvocation.a2a_key.is_(None))
         if tenant_ids is not None:
             query = query.where(ShadowInvocation.tenant_id.in_(tenant_ids))
         elif tenant_id is not None:

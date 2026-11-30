@@ -63,18 +63,49 @@ const DEFAULT_DOCUMENT_MEMORY_ROLE_FORM: DocumentMemoryRoleForm = {
 };
 
 const DOCUMENT_MEMORY_PROMPT_FIELDS: FieldConfig[] = [
-  { key: 'screening_prompt', label: 'Первичная оценка', type: 'textarea', rows: 8, description: 'Промпт, который решает: изучать документ, пропустить или передать на проверку.' },
-  { key: 'study_prompt', label: 'Извлечение из секций', type: 'textarea', rows: 12, description: 'Промпт для извлечения кандидатов памяти из очередного batch секций.' },
-  { key: 'conflict_prompt', label: 'Проверка конфликта', type: 'textarea', rows: 8, description: 'Промпт для сравнения нового кандидата с существующим знанием.' },
+  {
+    key: 'screening_prompt',
+    label: 'Первичная оценка',
+    type: 'textarea',
+    rows: 8,
+    tooltip:
+      'Промпт, который решает: изучать документ, пропустить или передать на проверку (screening). Влияет на то, какие документы попадут в дальнейшую обработку. Рекомендуется явно описать критерии каждого решения и формат вывода.',
+  },
+  {
+    key: 'study_prompt',
+    label: 'Извлечение из секций',
+    type: 'textarea',
+    rows: 12,
+    tooltip:
+      'Промпт для извлечения кандидатов памяти из очередного batch секций документа. Влияет на полноту и качество извлекаемых фактов. Рекомендуется указать, что извлекать, требуемый формат вывода и правила пропусков.',
+  },
+  {
+    key: 'conflict_prompt',
+    label: 'Проверка конфликта',
+    type: 'textarea',
+    rows: 8,
+    tooltip:
+      'Промпт для сравнения нового кандидата с существующим знанием: подтверждение, обновление или конфликт. Влияет на корректность обновления долговременной памяти. Рекомендуется описать, как разрешать конфликты (какое значение побеждает).',
+  },
 ];
 
 const ORCHESTRATOR_LIMIT_FIELDS: FieldConfig[] = [
-  { key: 'llm_calls_max', label: 'LLM-вызовы', description: 'Максимум запросов к модели в фазе. Настройка сохраняется сейчас; runtime начнёт её применять отдельным этапом.' },
-  { key: 'wall_time_ms_max', label: 'Таймаут фазы (мс)', description: 'Максимальная длительность фазы. Таймаут одного запроса и размер контекста настраиваются у модели. Настройка пока только сохраняется.' },
+  {
+    key: 'llm_calls_max',
+    label: 'Лимит LLM-вызовов',
+    tooltip:
+      'Максимум запросов к модели в фазе оркестрации. При превышении фаза останавливается. Настройка сохраняется сейчас; runtime начнёт применять её отдельным этапом. Рекомендуется 10–50 в зависимости от объёма входных данных.',
+  },
+  {
+    key: 'wall_time_ms_max',
+    label: 'Таймаут фазы (мс)',
+    tooltip:
+      'Максимальная длительность фазы в миллисекундах. Таймаут одного запроса и размер контекста настраиваются у модели. Пустое значение — лимит платформы по умолчанию. Рекомендуется 300000 (5 мин) для тяжёлых фаз. Настройка пока только сохраняется.',
+  },
 ].map((field) => ({
   ...field,
   type: 'custom',
-  description: field.description,
+  tooltip: field.tooltip,
   render: (value, editable, onChange) => editable ? (
     <Input type="number" min={1} step={1} value={value == null ? '' : String(value)}
       onChange={(event) => onChange(event.target.value === '' ? null : Number(event.target.value))} />
@@ -83,22 +114,23 @@ const ORCHESTRATOR_LIMIT_FIELDS: FieldConfig[] = [
 
 const FACT_POLICY_FIELD: FieldConfig = {
   key: 'extras', label: 'Политика отбора фактов', type: 'json', rows: 6,
-  description: 'Необязательные настройки: max_facts_per_turn, max_subject_len, max_value_len, max_value_words, confidence_min. Отсутствующие значения используют defaults экстрактора.',
+  tooltip:
+    'Необязательные JSON-настройки экстрактора: max_facts_per_turn, max_subject_len, max_value_len, max_value_words, confidence_min. Определяют, сколько и какие факты пройдёт отбор. Отсутствующие значения используют defaults экстрактора. Рекомендуется задавать только при необходимости ограничить объём и длину фактов.',
 };
 
 const roleFields = (
   modelOptions: Array<{ value: string; label: string }>,
-  labels: { identity: string; mission: string; rules: string; safety: string; outputRequirements: string; model: string },
+  tooltips: { identity: string; mission: string; rules: string; safety: string; outputRequirements: string; model: string },
   outputContract: ResponseContract | null,
   inputContract: Record<string, unknown> | null,
 ): FieldConfig[] => [
-  { key: 'identity', label: 'Идентичность', type: 'textarea', rows: 4, description: labels.identity },
-  { key: 'mission', label: 'Миссия', type: 'textarea', rows: 6, description: labels.mission },
+  { key: 'identity', label: 'Идентичность', type: 'textarea', rows: 4, tooltip: tooltips.identity },
+  { key: 'mission', label: 'Миссия', type: 'textarea', rows: 6, tooltip: tooltips.mission },
   {
     key: 'rules',
     label: 'Правила',
     type: 'custom',
-    description: labels.rules,
+    tooltip: tooltips.rules,
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -116,7 +148,7 @@ const roleFields = (
     key: 'safety',
     label: 'Безопасность',
     type: 'custom',
-    description: labels.safety,
+    tooltip: tooltips.safety,
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -134,7 +166,7 @@ const roleFields = (
     key: 'output_requirements',
     label: 'Критерии ответа',
     type: 'custom',
-    description: labels.outputRequirements,
+    tooltip: tooltips.outputRequirements,
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -148,17 +180,22 @@ const roleFields = (
       />
     ),
   },
-  { key: 'model', label: 'Модель', type: 'select', options: modelOptions, description: labels.model },
+  { key: 'model', label: 'Модель', type: 'select', options: modelOptions, tooltip: tooltips.model },
   {
-    key: 'temperature', label: 'Temperature', type: 'custom',
-    description: 'От 0 до 2. Пустое значение оставляет температуру на усмотрение модели.',
+    key: 'temperature', label: 'Температура', type: 'custom',
+    tooltip:
+      'Температура генерации (от 0 до 2): степень случайности ответов модели. Пустое значение оставляет температуру на усмотрение модели. Рекомендуется 0–0.3 для ролей с детерминированным выводом (маршрутизация, контракты), 0.5–0.7 — для текстовых ролей.',
     render: (value, editable, onChange) => editable ? (
-      <Input aria-label="Temperature" type="number" min={0} max={2} step="any"
+      <Input aria-label="Температура" type="number" min={0} max={2} step="any"
         value={value == null ? '' : String(value)}
         onChange={(event) => onChange(event.target.value === '' ? null : Number(event.target.value))} />
     ) : <span>{value == null ? 'По умолчанию модели' : String(value)}</span>,
   },
-  { key: 'examples', label: 'Примеры', type: 'json', rows: 8, description: 'Примеры добавляются в промпт. Массив объектов с input, output и необязательным description. Пустой массив допустим.' },
+  {
+    key: 'examples', label: 'Примеры', type: 'json', rows: 8,
+    tooltip:
+      'Few-shot примеры добавляются в промпт роли. Массив объектов с input, output и необязательным description; пустой массив допустим. Сильно влияют на формат и качество вывода. Рекомендуется 1–5 репрезентативных примеров в формате контракта.',
+  },
 ];
 
 function mapRoleToFields(role?: SystemLLMRole): RoleFormData {
@@ -273,44 +310,74 @@ export function OrchestrationPage() {
   );
 
   const resolvedPlannerFields = useMemo(() => roleFields(modelOptions, {
-    identity: 'Роль planner-агента в процессе выполнения.',
-    mission: 'Главная цель планировщика на каждом шаге.',
-    rules: 'Логика переходов между фазами и выбора действий. Описывает семантику полей контракта.',
-    safety: 'Ограничения и контроль риска для планирования.',
-    outputRequirements: 'Что именно должен вернуть planner по итогам шага и в каком виде.',
-    model: 'LLM-модель planner.',
+    identity:
+      'Роль planner-агента в процессе выполнения: кем является планировщик и в каком качестве работает. Входит в системный промпт роли planner. Рекомендуется 1–2 предложения, например «Ты — планировщик задач многоагентной системы».',
+    mission:
+      'Главная цель планировщика на каждом шаге: что он должен достичь на каждом шаге выполнения. Входит в системный промпт роли planner. Рекомендуется формулировать через глагол: «Разбивай запрос на шаги и выбирай следующий инструмент».',
+    rules:
+      'Логика переходов между фазами и выбора действий; описывает семантику полей контракта. Напрямую влияет на качество и предсказуемость плана. Рекомендуется: нумерованный список правил переходов и критериев выбора действий.',
+    safety:
+      'Ограничения и контроль риска для планирования. Влияет на то, какие шаги планировщик вправе предлагать. Рекомендуется запрещать разрушительные шаги без явного подтверждения.',
+    outputRequirements:
+      'Что именно должен вернуть planner по итогам шага и в каком виде. Контракт определяет структуру результата. Рекомендуется явно указывать обязательные поля и допустимые значения.',
+    model:
+      'LLM-модель planner. Определяет качество и стоимость планирования. Рекомендуется сильная модель, проверенная на сценариях оркестрации.',
   }, plannerRole?.response_contract ?? null, PLANNER_INPUT_CONTRACT), [modelOptions, plannerRole?.response_contract]);
   const resolvedPreflightFields = useMemo(() => roleFields(modelOptions, {
-    identity: 'Корневой маршрутизатор turn до planner/synthesizer.',
-    mission: 'Определяет единственный следующий маршрут и нормализует задачу.',
-    rules: 'Не выполняет инструменты и не создаёт план; может запросить recall или clarification.',
-    safety: 'Не считать кандидатов записанными в память и не утверждать недоказанные факты.',
-    outputRequirements: 'Строгий TurnPreflightDecision с ровно одним route payload.',
-    model: 'LLM-модель preflight.',
+    identity:
+      'Корневой маршрутизатор turn до planner/synthesizer: первый, к кому попадает каждый запрос. Входит в системный промпт роли preflight. Рекомендуется: «Ты — маршрутизатор входящих запросов».',
+    mission:
+      'Определяет единственный следующий маршрут и нормализует задачу. Влияет на то, куда направляется turn. Рекомендуется описать критерии выбора каждого маршрута.',
+    rules:
+      'Роль не выполняет инструменты и не создаёт план; может запросить recall или clarification. Влияет на поведение маршрутизации. Рекомендуется описать правила принятия решения для каждого route.',
+    safety:
+      'Запрет считать кандидатов записанными в память и утверждать недоказанные факты. Влияет на надёжность preflight-решений. Рекомендуется явно перечислять запреты.',
+    outputRequirements:
+      'Строгий TurnPreflightDecision с ровно одним route payload. Контракт определяет структуру. Рекомендуется не ослаблять контракт: одно решение — один маршрут.',
+    model:
+      'LLM-модель preflight. Влияет на скорость и стоимость маршрутизации каждого turn. Рекомендуется быстрая и надёжная модель.',
   }, preflightRole?.response_contract ?? null, TURN_PREFLIGHT_INPUT_CONTRACT), [modelOptions, preflightRole?.response_contract]);
   const resolvedSynthesizerFields = useMemo(() => roleFields(modelOptions, {
-    identity: 'Роль синтезатора итогового ответа.',
-    mission: 'Сборка финального ответа пользователя из фактов рантайма.',
-    rules: 'Правила формирования ответа и опоры на факты. Контракт определяет формат (plain_text).',
-    safety: 'Ограничения на чувствительные данные в финальном ответе.',
-    outputRequirements: 'Требования к финальному тексту и критериям качества ответа.',
-    model: 'LLM-модель synthesizer.',
+    identity:
+      'Роль синтезатора в процессе оркестрации: кем является роль финального ответа. Входит в системный промпт роли synthesizer. Рекомендуется 1–2 предложения, например «Ты — синтезатор финального ответа».',
+    mission:
+      'Сборка финального ответа пользователя на основе фактов рантайма. Влияет на качество и полноту итогового ответа. Рекомендуется формулировать через глагол: «Собирай ответ только из подтверждённых фактов».',
+    rules:
+      'Правила формирования ответа и опоры на факты. Контракт определяет формат (plain_text). Влияет на предсказуемость вывода. Рекомендуется нумерованный список правил.',
+    safety:
+      'Ограничения на чувствительные данные в финальном ответе. Влияет на безопасность вывода пользователю. Рекомендуется явно запрещать выводить секреты и персональные данные.',
+    outputRequirements:
+      'Что именно должен вернуть synthesizer по итогам шага и в каком виде. Контракт определяет структуру результата. Рекомендуется явно указывать обязательные поля и критерии качества.',
+    model:
+      'LLM-модель synthesizer. Определяет качество и стоимость генерации финального ответа. Рекомендуется модель с достаточным контекстом и стабильным стилем.',
   }, synthesizerRole?.response_contract ?? null, SYNTHESIZER_INPUT_CONTRACT), [modelOptions, synthesizerRole?.response_contract]);
   const resolvedFactExtractorFields = useMemo(() => roleFields(modelOptions, {
-    identity: 'Роль экстрактора фактов.',
-    mission: 'Извлечение атомарных фактов из диалога.',
-    rules: 'Правила отбора и нормализации фактов. Описывает структуру facts[].',
-    safety: 'Что запрещено сохранять в фактах.',
-    outputRequirements: 'Требования к структуре и качеству извлекаемых фактов.',
-    model: 'LLM-модель fact extractor.',
+    identity:
+      'Роль экстрактора фактов в процессе записи фактов в долговременную память. Входит в системный промпт роли. Рекомендуется 1–2 предложения, например «Ты — экстрактор атомарных фактов из диалога».',
+    mission:
+      'Извлечение атомарных фактов из диалога. Влияет на качество того, что попадёт в память. Рекомендуется указывать гранулярность: один факт — одно утверждение.',
+    rules:
+      'Правила отбора и нормализации фактов. Контракт описывает структуру facts[]. Влияет на то, какие факты и в каком виде сохраняются. Рекомендуется нумерованный список критериев отбора.',
+    safety:
+      'Что запрещено сохранять в фактах (секреты, неподтверждённые предположения). Влияет на безопасность долговременной памяти. Рекомендуется явно перечислять запреты.',
+    outputRequirements:
+      'Что именно должен вернуть fact extractor по итогам шага и в каком виде. Контракт определяет структуру результата. Рекомендуется явно указывать обязательные поля.',
+    model:
+      'LLM-модель fact extractor. Определяет качество извлечения фактов и стоимость обработки диалога. Рекомендуется модель с точным следованием формату JSON.',
   }, factExtractorRole?.response_contract ?? null, FACT_EXTRACTOR_INPUT_CONTRACT), [modelOptions, factExtractorRole?.response_contract]);
   const resolvedFactCompactorFields = useMemo(() => roleFields(modelOptions, {
-    identity: 'Роль компактора подтверждённых фактов.',
-    mission: 'Нормализация и объединение кандидатов фактов перед сохранением.',
-    rules: 'Правила слияния candidates и обязательной привязки source_candidate_indexes.',
-    safety: 'Ограничения на создание новых или неподтверждённых сведений.',
-    outputRequirements: 'Требования к JSON-результату нормализации фактов.',
-    model: 'LLM-модель fact compactor.',
+    identity:
+      'Роль компактора подтверждённых фактов: объединяет кандидатов перед сохранением в память. Входит в системный промпт роли. Рекомендуется 1–2 предложения, например «Ты — компактор подтверждённых фактов».',
+    mission:
+      'Нормализация и объединение кандидатов фактов перед сохранением. Влияет на согласованность долговременной памяти. Рекомендуется описать критерии слияния дубликатов.',
+    rules:
+      'Правила слияния candidates и обязательной привязки source_candidate_indexes. Контракт определяет структуру результата. Влияет на прослеживаемость фактов. Рекомендуется запрещать потерю источников.',
+    safety:
+      'Ограничения на создание новых или неподтверждённых сведений: компактор только объединяет, не выдумывает. Влияет на надёжность памяти. Рекомендуется явно запрещать генерацию новых фактов.',
+    outputRequirements:
+      'Требования к JSON-результату нормализации фактов. Контракт определяет структуру. Рекомендуется явно указывать обязательные поля и допустимые значения.',
+    model:
+      'LLM-модель fact compactor. Определяет качество объединения и стоимость обработки. Рекомендуется надёжная модель с точным следованием формату JSON.',
   }, factCompactorRole?.response_contract ?? null, FACT_COMPACTOR_INPUT_CONTRACT), [modelOptions, factCompactorRole?.response_contract]);
 
   const toLimitsUpdate = (form: Record<string, unknown>): ActorLimits => ({
@@ -466,7 +533,7 @@ export function OrchestrationPage() {
           })}
         >
           <Block title="Промпты этапов" icon="shield" iconVariant="primary" width="2/3" fields={DOCUMENT_MEMORY_PROMPT_FIELDS} data={documentStudyMode === 'edit' ? documentStudyForm : mapDocumentMemoryRoleToFields(documentStudyRole)} editable={documentStudyMode === 'edit'} onChange={documentStudyMode === 'edit' ? (key, value) => setDocumentStudyForm((form) => ({ ...form, [key]: value })) : undefined} />
-          <Block title="Параметры" icon="settings" iconVariant="info" width="1/3" fields={roleFields(modelOptions, { identity: '', mission: '', rules: '', safety: '', outputRequirements: '', model: 'LLM-модель изучателя документов.' }, documentStudyRole?.response_contract ?? null, null).filter((field) => ROLE_PARAM_KEYS.includes(field.key))} data={documentStudyMode === 'edit' ? documentStudyForm : mapDocumentMemoryRoleToFields(documentStudyRole)} editable={documentStudyMode === 'edit'} onChange={documentStudyMode === 'edit' ? (key, value) => setDocumentStudyForm((form) => ({ ...form, [key]: value })) : undefined} />
+          <Block title="Параметры" icon="settings" iconVariant="info" width="1/3" fields={roleFields(modelOptions, { identity: '', mission: '', rules: '', safety: '', outputRequirements: '', model: 'LLM-модель изучателя документов (study-роли): по ней выполняются извлечение фактов и проверка конфликтов. Влияет на качество и стоимость обработки документов. Рекомендуется модель, проверенная на сценариях document memory.' }, documentStudyRole?.response_contract ?? null, null).filter((field) => ROLE_PARAM_KEYS.includes(field.key))} data={documentStudyMode === 'edit' ? documentStudyForm : mapDocumentMemoryRoleToFields(documentStudyRole)} editable={documentStudyMode === 'edit'} onChange={documentStudyMode === 'edit' ? (key, value) => setDocumentStudyForm((form) => ({ ...form, [key]: value })) : undefined} />
         </Tab>
       </EntityPageV2>
 

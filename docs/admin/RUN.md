@@ -43,6 +43,7 @@ refreshes that address automatically. After editing nginx configuration, run
 - HippoRAG worker (локальный HTTP): `http://localhost:8015/docs`
 - Docling Serve API (локальный HTTP): `http://localhost:8016/docs`
 - Docling playground: `http://localhost:8016/ui`
+- Clouds MCP shim health: `http://localhost:${CLOUDS_MCP_PORT}/healthz` (loopback only; default `8020`)
 
 ### Visual review in Chromium
 

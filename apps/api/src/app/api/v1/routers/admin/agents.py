@@ -72,6 +72,7 @@ async def list_agents(
             id=a.id,
             slug=a.slug,
             agent_type=a.agent_type,
+            launch_modes=a.launch_modes,
             name=a.name,
             description=a.description,
             tags=a.tags,
@@ -120,6 +121,7 @@ async def create_agent(
         allowed_collection_ids=data.allowed_collection_ids,
         provides_keys=data.provides_keys,
         agent_type=data.agent_type,
+        launch_modes=data.launch_modes,
     )
     await db.commit()
     return result
@@ -157,6 +159,7 @@ async def update_agent(
         allowed_collection_ids=data.allowed_collection_ids,
         provides_keys=data.provides_keys,
         agent_type=data.agent_type,
+        launch_modes=data.launch_modes,
     )
     await db.commit()
     return result

@@ -35,6 +35,7 @@ from app.agents.runtime.agent import AgentToolRuntime
 from app.agents.operation_publication import PUBLIC_RETRIEVAL_OPERATIONS
 from app.core.http.clients import LLMClientProtocol
 from app.core.logging import get_logger
+from app.models.agent import AgentLaunchMode
 from app.runtime.orchestrator_contracts import (
     TaskCompletionDeclaration,
     TaskExecutionReceipt,
@@ -314,6 +315,7 @@ class AgentExecutor:
             "agent_version_id": agent_version_id,
             "event_sink": ctx.extra.get("runtime_event_logger"),
             "trace_parent_id": lifecycle_agent_execution_id,
+            "launch_mode": AgentLaunchMode.A2A if ctx.extra.get("shadow_execution") else AgentLaunchMode.RUNTIME,
         }
         runtime_overrides = getattr(ctx.get_runtime_deps(), "sandbox_overrides", None) or {}
         if isinstance(runtime_overrides, dict) and runtime_overrides.get("sandbox_run_id"):

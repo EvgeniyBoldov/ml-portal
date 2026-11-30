@@ -15,6 +15,7 @@ import logging
 from typing import List, Optional, Tuple, Dict, Any
 from uuid import UUID
 
+from sqlalchemy import and_, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -25,13 +26,18 @@ from app.core.exceptions import (
     AgentVersionNotEditableError,
     AppError as AgentError,
 )
-from app.models.agent import Agent, AgentType
+from app.models.agent import Agent, AgentLaunchMode, AgentType
 from app.models.agent_version import AgentVersion, AgentVersionStatus
 from app.services.rbac_service import RbacService
 from app.services.rbac_cleanup_service import RbacCleanupService
 from app.repositories.agent_repository import AgentRepository, AgentVersionRepository
 
 logger = logging.getLogger(__name__)
+
+RUNTIME_LAUNCH_ENABLED = or_(
+    Agent.execution_modes.any(AgentLaunchMode.RUNTIME.value),
+    and_(Agent.execution_modes.is_(None), Agent.agent_type == AgentType.REGULAR.value),
+)
 
 
 LEGACY_AGENT_SLUG_ALIASES = {
@@ -72,6 +78,7 @@ class AgentService:
         allowed_collection_ids: Optional[List[UUID]] = None,
         provides_keys: Optional[List[str]] = None,
         agent_type: AgentType = AgentType.REGULAR,
+        launch_modes: set[AgentLaunchMode] | None = None,
     ) -> Agent:
         existing = await self.agent_repo.get_by_slug(slug)
         if existing:
@@ -80,6 +87,7 @@ class AgentService:
         agent = Agent(
             slug=slug,
             agent_type=agent_type or AgentType.REGULAR,
+            execution_modes=[mode.value for mode in AgentLaunchMode if mode in launch_modes] if launch_modes else None,
             name=name,
             description=description,
             tags=tags,
@@ -167,6 +175,7 @@ class AgentService:
             "temperature": agent.temperature,
             "requires_confirmation_for_write": agent.requires_confirmation_for_write,
             "agent_type": agent.agent_type,
+            "launch_modes": agent.launch_modes,
             "risk_level": agent.risk_level,
             "allow_all_collections": agent.allow_all_collections,
             "allowed_collection_ids": agent.allowed_collection_ids,
@@ -194,11 +203,14 @@ class AgentService:
         allowed_collection_ids: Optional[List[UUID]] = None,
         provides_keys: Optional[List[str]] = None,
         agent_type: Optional[AgentType] = None,
+        launch_modes: set[AgentLaunchMode] | None = None,
     ) -> Agent:
         agent = await self.get_agent(agent_id)
         update_data = {}
         if agent_type is not None:
             update_data["agent_type"] = agent_type
+        if launch_modes is not None:
+            update_data["execution_modes"] = [mode.value for mode in AgentLaunchMode if mode in launch_modes]
         if name is not None:
             update_data['name'] = name
         if description is not None:
@@ -427,7 +439,7 @@ class AgentService:
             .join(AgentVersion, Agent.id == AgentVersion.agent_id)
             .where(AgentVersion.status == AgentVersionStatus.PUBLISHED.value)
             .where(Agent.lifecycle_status != "deprecated")
-            .where(Agent.agent_type == AgentType.REGULAR.value)
+            .where(RUNTIME_LAUNCH_ENABLED)
         )
         result = await self.session.execute(stmt)
         return list(result.scalars().unique().all())
@@ -443,7 +455,7 @@ class AgentService:
             .join(AgentVersion, Agent.id == AgentVersion.agent_id)
             .where(AgentVersion.status == AgentVersionStatus.PUBLISHED.value)
             .where(Agent.lifecycle_status != "deprecated")
-            .where(Agent.agent_type == AgentType.REGULAR.value)
+            .where(RUNTIME_LAUNCH_ENABLED)
         )
         result = await self.session.execute(stmt)
         rows = result.all()

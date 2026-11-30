@@ -66,5 +66,5 @@ collection operations address the asset through `collection_slug`.
 - Runtime action and target: resolved internal operation binding, projected to
   the model as a tool contract.
 
-See [Canonical Tool Flow](../../refactor/canonical-tool-flow.md) for provider
-resolution and prompt publication details.
+See [Flows](../../architecture/FLOWS.md) and [Agent Runtime](../../architecture/AGENT_RUNTIME.md)
+for provider resolution and prompt publication details.

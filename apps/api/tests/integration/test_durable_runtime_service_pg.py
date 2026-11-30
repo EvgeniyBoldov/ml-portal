@@ -468,13 +468,6 @@ async def test_admin_integration_tokens_control_assignment_access(database, monk
     from app.api.v1.routers.admin import assignment_integrations
 
     sessions = async_sessionmaker(database, expire_on_commit=False)
-    connector_id = uuid4()
-    async with sessions.begin() as session:
-        session.add(ToolInstance(
-            id=connector_id, name="Clouds", slug="clouds", connector_type="integration",
-            instance_kind="service", domain="integration", placement="remote", url="https://example.test/events",
-        ))
-
     async def transaction():
         async with sessions.begin() as session:
             yield session
@@ -493,11 +486,12 @@ async def test_admin_integration_tokens_control_assignment_access(database, monk
 
     headers = {"X-Assignment-Connector": "clouds:express", "Authorization": "Bearer old-secret"}
     base = "/admin/integrations"
-    data = {"name": "Clouds", "source": "clouds:express", "connector_id": str(connector_id)}
+    data = {"name": "Clouds", "source": "clouds:express"}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         assert (await client.get("/check", headers=headers)).status_code == 200
         created = await client.post(base, json=data)
         assert created.status_code == 201, created.text
+        assert "connector_id" not in created.json()
         assert (await client.post(base, json=data)).status_code == 409
         assert (await client.get("/check", headers=headers)).status_code == 401
 

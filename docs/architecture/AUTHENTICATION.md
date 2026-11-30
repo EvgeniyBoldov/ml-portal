@@ -19,7 +19,7 @@ Collection content writes use the active tenant's `is_tenant_admin` or
 `is_data_editor` membership flag. `Users.is_admin` alone does not grant this
 permission, including for platform administrators. Collection reads continue to
 apply the effective collection access policy. See
-[Collection asset access](COLLECTION_ASSET_REFACTOR.md) for the write scope,
+[Collection asset access](COLLECTION_ACCESS.md) for the write scope,
 legacy linked-document routes, and capability response contract.
 
 ## Refresh-token lifecycle
