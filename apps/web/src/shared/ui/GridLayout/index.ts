@@ -1,2 +1,2 @@
-export { GridLayout, Block } from './GridLayout';
-export type { FieldConfig } from './GridLayout';
+export { GridLayout, Block, FieldLabel } from './GridLayout';
+export type { FieldConfig, FieldLabelProps } from './GridLayout';

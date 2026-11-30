@@ -40,27 +40,81 @@ const AUTH_TYPE_OPTIONS = [
 const getPayloadFields = (authType: string): FieldConfig[] => {
   const fields: Record<string, FieldConfig[]> = {
     token: [
-      { key: 'payload.token', type: 'password', label: 'Token', required: true },
+      {
+        key: 'payload.token',
+        type: 'password',
+        label: 'Token',
+        tooltip:
+          'Токен доступа (API-токен) для аутентификации в коннекторе. Передаётся в запросах к удалённому сервису. Рекомендуется актуальный токен с нужными правами доступа.',
+        required: true,
+      },
     ],
     bearer: [
-      { key: 'payload.token', type: 'password', label: 'Bearer Token', required: true },
+      {
+        key: 'payload.token',
+        type: 'password',
+        label: 'Bearer Token',
+        tooltip:
+          'Bearer-токен для аутентификации: передаётся в HTTP-заголовке Authorization: Bearer … при запросах к коннектору. Рекомендуется актуальный токен с нужными правами доступа.',
+        required: true,
+      },
     ],
     basic: [
-      { key: 'payload.username', type: 'text', label: 'Имя пользователя', required: true },
-      { key: 'payload.password', type: 'password', label: 'Пароль', required: true },
+      {
+        key: 'payload.username',
+        type: 'text',
+        label: 'Имя пользователя',
+        tooltip: 'Имя пользователя для аутентификации Basic Auth по коннектору.',
+        required: true,
+      },
+      {
+        key: 'payload.password',
+        type: 'password',
+        label: 'Пароль',
+        tooltip:
+          'Пароль для аутентификации Basic Auth. Хранится в зашифрованном виде, повторно не показывается. Рекомендуется использовать отдельную учётную запись с минимальными правами.',
+        required: true,
+      },
     ],
     api_key: [
-      { key: 'payload.api_key', type: 'password', label: 'API Key', required: true },
+      {
+        key: 'payload.api_key',
+        type: 'password',
+        label: 'API Key',
+        tooltip:
+          'API-ключ, передаваемый в выделенном HTTP-заголовке при обращении к коннектору. Рекомендуется отдельный ключ с минимально необходимыми правами.',
+        required: true,
+      },
     ],
     litellm_api_key: [
-      { key: 'payload.api_key', type: 'password', label: 'LiteLLM API Key', required: true },
+      {
+        key: 'payload.api_key',
+        type: 'password',
+        label: 'LiteLLM API Key',
+        tooltip:
+          'API-ключ прокси LiteLLM (LLM-гейтвея). Используется для запросов к моделям через LiteLLM. Рекомендуется ключ с лимитами, соответствующими нагрузке.',
+        required: true,
+      },
     ],
     oauth: [
-      { key: 'payload.client_id', type: 'text', label: 'Client ID', required: true },
-      { key: 'payload.client_secret', type: 'password', label: 'Client Secret', required: true },
+      {
+        key: 'payload.client_id',
+        type: 'text',
+        label: 'Client ID',
+        tooltip: 'Идентификатор клиента (client_id) для аутентификации OAuth 2.0.',
+        required: true,
+      },
+      {
+        key: 'payload.client_secret',
+        type: 'password',
+        label: 'Client Secret',
+        tooltip:
+          'Секрет клиента (client_secret) для аутентификации OAuth 2.0. Хранится в зашифрованном виде, повторно не показывается.',
+        required: true,
+      },
     ],
   };
-  
+
   return fields[authType] || [];
 };
 
@@ -79,16 +133,18 @@ const BASE_FIELDS: FieldConfig[] = [
   {
     key: 'instance_id',
     type: 'select',
-    label: 'Коннектор',
+    label: 'Источник подключения',
+    tooltip:
+      'Удалённый коннектор (инстанс), для которого создаётся этот доступ. Определяет, к какому сервису будет применяться учётная запись. Рекомендуется выбирать именно тот коннектор, к которому нужен доступ.',
     required: true,
-    description: 'Удалённый коннектор для этого доступа',
   },
   {
     key: 'auth_type',
     type: 'select',
-    label: 'Тип авторизации',
+    label: 'Способ аутентификации',
+    tooltip:
+      'Способ аутентификации с коннектором: API Token, Bearer Token, Basic Auth, API Key, LiteLLM API Key или OAuth 2.0. Определяет, какие поля доступа нужно заполнить. Рекомендуется выбирать способ, который поддерживает целевой сервис.',
     required: true,
-    description: 'Способ аутентификации с коннектором',
   },
 ];
 

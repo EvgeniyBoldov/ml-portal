@@ -91,8 +91,10 @@ export default function MemoryDetail({ candidate, published, initialTab = 'overv
   const termNames = termIds.map((id) => terms.data?.find((term) => term.id === id)?.canonical_term
     ?? String(entities.find((entity) => entity.id === id)?.name ?? id));
   const applicabilityFields: FieldConfig[] = [
-    { key: 'projects', label: 'Проекты — где действует', type: 'tags', editable: false },
-    { key: 'teams', label: 'Команды — кому действует', type: 'tags', editable: false },
+    { key: 'projects', label: 'Проекты', type: 'tags', editable: false,
+      tooltip: 'Проекты, в рамках которых действует атом памяти (`scope_keys` с типом `project`). Сужает применимость знания: для запросов из других проектов атом не используется. «Вне проектов» — знание общее для всей рабочей группы. Рекомендуется связывать атом с проектами, к которым он действительно относится.' },
+    { key: 'teams', label: 'Команды', type: 'tags', editable: false,
+      tooltip: 'Команды, которым адресован атом (`scope_keys` с типом `team`). Определяет, кто из агентов получает это знание при ответе. «Без адресата» — знание доступно всем командам. Рекомендуется при утверждении кандидата указывать хотя бы одну команду.' },
   ];
   const applicability = {
     projects: scopeNames('project').length ? scopeNames('project') : ['Вне проектов'],
@@ -104,6 +106,7 @@ export default function MemoryDetail({ candidate, published, initialTab = 'overv
   const extraApplicabilityFields: FieldConfig[] = Object.entries(additionalApplicability)
     .filter(([, value]) => value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && !value.length))
     .map(([key]) => ({ key, label: applicabilityLabel(key), type: 'custom', editable: false,
+      tooltip: `Условие применимости из содержания атома (\`${key}\`): среда, системы, роли и т. п., для которых знание действительно. Сужает круг ситуаций, в которых агент может использовать атом; без условий знание считается общим. Рекомендуется формулировать условия явно и проверяемо.`,
       render: (value: unknown) => <MemoryApplicabilityValue value={value} /> }));
   const information = { subject, type: candidateTypeLabels[type] ?? type, ...applicability, ...additionalApplicability, terms: termNames,
     relationships: [...entities.filter((entity) => entity.type !== 'glossary_term').map((entity) => String(entity.name ?? entity.type ?? entity.id)),
@@ -145,20 +148,31 @@ export default function MemoryDetail({ candidate, published, initialTab = 'overv
   </>}>
     <Tab title="Обзор" id="overview" layout="grid">
       <Block title="Основная информация" icon="database" iconVariant="info" width="1/2" fields={[
-        { key: 'subject', label: 'Тема', type: 'text', editable: false },
-        { key: 'type', label: 'Тип знания', type: 'badge', editable: false },
+        { key: 'subject', label: 'Тема', type: 'text', editable: false,
+          tooltip: 'Краткая формулировка того, о чём этот атом памяти (`subject`). По теме атом ищут в базе и находят агенты, поэтому она должна однозначно называть объект или правило. Рекомендуется 3–7 слов без подробностей: детали относятся к содержанию.' },
+        { key: 'type', label: 'Тип знания', type: 'badge', editable: false,
+          tooltip: 'Категория атома (`item_type` / `candidate_type`): термин, описание, связь, правило, ограничение, процедура или решение. Определяет схему содержания и то, как агент применяет знание при ответе. Задаётся извлекателем и в карточке не редактируется.' },
         ...applicabilityFields,
         ...extraApplicabilityFields,
-        { key: 'terms', label: 'Термины', type: 'tags', editable: false },
-        { key: 'relationships', label: 'Связи', type: 'tags', editable: false },
+        { key: 'terms', label: 'Термины', type: 'tags', editable: false,
+          tooltip: 'Термины глоссария, которыми определяется это знание (`glossary_term_ids`). Связь помогает агенту разрешать понятия единообразно и находить связанные атомы. Рекомендуется связывать атом со всеми терминами, которые он уточняет или от которых зависит.' },
+        { key: 'relationships', label: 'Связи', type: 'tags', editable: false,
+          tooltip: 'Другие атомы памяти и сущности, связанные с этим знанием (`related_entities`, `relations`). Используются для поиска связанного контекста при ответе. Редактируются на вкладке «Связи и применимость».' },
       ]} data={information} />
       <Block title="Состояние и уверенность" icon="activity" iconVariant="success" width="1/2" fields={[
-        { key: 'state', label: 'Статус', type: 'badge', badgeTone: canReview ? 'warn' : state === 'active' || state === 'resolved' ? 'success' : 'neutral', editable: false },
-        { key: 'confidence', label: candidate ? 'Оценка извлекателя' : 'Уверенность', type: 'text', editable: false },
-        { key: 'source_count', label: 'Источники', type: 'number', editable: false },
-        { key: 'claim_count', label: 'Утверждения', type: 'number', editable: false },
+        { key: 'state', label: 'Статус', type: 'badge', badgeTone: canReview ? 'warn' : state === 'active' || state === 'resolved' ? 'success' : 'neutral', editable: false,
+          tooltip: 'Стадия жизненного цикла атома (`state`): `active` — используется агентом, `uncertain` — есть противоречия, `stale` — устарела; для кандидата — стадия проверки. Определяет, попадает ли знание в ответы. Рекомендуется разбирать атомы со статусами «Есть противоречия» и «Устарела» в первую очередь.' },
+        { key: 'confidence', label: candidate ? 'Уверенность извлечения' : 'Уверенность', type: 'text', editable: false,
+          tooltip: candidate
+            ? 'Насколько уверенно модель-извлекатель распознала атом (`extraction_confidence`), 0–100 %. Влияет на приоритет проверки: чем ниже значение, тем внимательнее нужно сверить содержание с фрагментами документа. Рекомендуется начинать разбор с кандидатов с низкой уверенностью.'
+            : 'Итоговая уверенность атома (`confidence`), 0–100 %: учитывает извлечение и последующие проверки. Чем ниже значение, тем осторожнее агент опирается на знание. Рекомендуется пересматривать атомы с низкой уверенностью и уточнять их по источникам.' },
+        { key: 'source_count', label: 'Источники', type: 'number', editable: false,
+          tooltip: 'Сколько документов и фрагментов подтверждают атом (`sources`). Чем больше независимых источников, тем надёжнее знание. Рекомендуется проверять атомы с единственным источником.' },
+        { key: 'claim_count', label: 'Утверждения', type: 'number', editable: false,
+          tooltip: 'Количество утверждений (`claims`), извлечённых из источников в поддержку атома. Показывает, насколько знание подкреплено. Рекомендуется сверять с числом источников: расхождения могут указывать на противоречия.' },
         ...(!candidate ? [
-          { key: 'last_verified_at', label: 'Последняя проверка', type: 'date' as const, editable: false },
+          { key: 'last_verified_at', label: 'Последняя проверка', type: 'date' as const, editable: false,
+            tooltip: 'Когда атом последний раз сверялся с источниками (`last_verified_at`). Чем старше дата, тем выше риск, что знание устарело. Рекомендуется перепроверять атомы при изменении регламентов.' },
           { key: 'updated_at', label: 'Обновлено', type: 'date' as const, editable: false },
         ] : []),
       ]} data={information} />

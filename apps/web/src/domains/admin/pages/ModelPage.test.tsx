@@ -88,7 +88,7 @@ describe('LongMemory encoder selection', () => {
   it('shows vector dimensions and token limits for an encoder', () => {
     render(<ModelPage />);
     expect(screen.getByText('Размерность вектора')).toBeInTheDocument();
-    expect(screen.getByText('Лимит текста (токены)')).toBeInTheDocument();
+    expect(screen.getByText('Максимальный вход (токены)')).toBeInTheDocument();
     expect(screen.queryByText('Векторы нормализованы')).not.toBeInTheDocument();
   });
 
@@ -98,7 +98,7 @@ describe('LongMemory encoder selection', () => {
     expect(screen.queryByText('Векторы нормализованы')).not.toBeInTheDocument();
     expect(screen.queryByText('Размерность вектора')).not.toBeInTheDocument();
     expect(
-      screen.getByText('Лимит пары запрос/документ (токены)')
+      screen.getByText('Лимит пары запрос–документ (токены)')
     ).toBeInTheDocument();
   });
 

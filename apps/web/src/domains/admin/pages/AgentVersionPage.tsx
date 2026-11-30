@@ -28,8 +28,9 @@ const IDENTITY_FIELDS: FieldConfig[] = [
   {
     key: 'identity',
     type: 'custom',
-    label: 'Identity',
-    description: 'Кто по жизни',
+    label: 'Идентичность',
+    tooltip:
+      'Роль и персона агента (Identity): кем является агент и в каком качестве отвечает. Входит в системный промпт версии и влияет на стиль и экспертизу ответов. Рекомендуется: 1–3 предложения, например «Ты — опытный сетевой инженер».',
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -44,8 +45,9 @@ const IDENTITY_FIELDS: FieldConfig[] = [
   {
     key: 'mission',
     type: 'custom',
-    label: 'Mission',
-    description: 'Предназначение агента',
+    label: 'Миссия',
+    tooltip:
+      'Предназначение агента (Mission): какую задачу выполняет и для кого. Входит в системный промпт версии, определяет приоритеты при принятии решений. Рекомендуется формулировать через глагол: «Помогаешь диагностировать и решать сетевые проблемы».',
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -60,8 +62,9 @@ const IDENTITY_FIELDS: FieldConfig[] = [
   {
     key: 'scope',
     type: 'custom',
-    label: 'Scope',
-    description: 'Границы (что делает / что НЕ делает)',
+    label: 'Границы применения',
+    tooltip:
+      'Границы применимости (Scope): что агент делает и что явно НЕ делает. Входит в системный промпт версии, снижает риск выхода за пределы компетенции. Рекомендуется явно указывать и позитивные, и негативные границы.',
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -76,8 +79,9 @@ const IDENTITY_FIELDS: FieldConfig[] = [
   {
     key: 'planner_short_info',
     type: 'custom',
-    label: 'Short Info (Planner)',
-    description: 'Используется только планером для выбора агента; в системный промпт агента не входит',
+    label: 'Краткая информация (для планера)',
+    tooltip:
+      'Короткое описание агента, используемое только планером (planner) при выборе агента под запрос. В системный промпт агента не входит. Рекомендуется 1–2 предложения: какие запросы должен закрывать этот агент и когда его вызывать.',
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -95,8 +99,9 @@ const RULES_FIELDS: FieldConfig[] = [
   {
     key: 'rules',
     type: 'custom',
-    label: 'Rules',
-    description: 'Алгоритм/гайдлайны',
+    label: 'Правила',
+    tooltip:
+      'Алгоритм работы и гайдлайны агента (Rules): пошаговые правила поведения при выполнении задач. Входят в системный промпт версии и напрямую влияют на качество и предсказуемость ответов. Рекомендуется: нумерованный список конкретных действий.',
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -111,8 +116,9 @@ const RULES_FIELDS: FieldConfig[] = [
   {
     key: 'tool_use_rules',
     type: 'custom',
-    label: 'Tool Use Rules',
-    description: 'Когда/как вызывать инструменты',
+    label: 'Правила вызова инструментов',
+    tooltip:
+      'Когда и как агенту вызывать инструменты (Tool Use Rules): порядок вызовов, обязательные проверки, запреты. Входит в системный промпт версии; неправильные правила ведут к лишним или опасным вызовам инструментов. Рекомендуется указывать обязательные проверки перед операциями изменения данных.',
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -130,8 +136,9 @@ const OUTPUT_FIELDS: FieldConfig[] = [
   {
     key: 'output_format',
     type: 'custom',
-    label: 'Output Format',
-    description: 'Структура ответа',
+    label: 'Формат вывода',
+    tooltip:
+      'Структура ответа агента (Output Format): заголовки, разделы, обязательные блоки. Входит в системный промпт версии и определяет, как ответ будет выглядеть в интерфейсе и как его обработает рантайм. Рекомендуется задавать явные разделы, например «Диагноз / Шаги / Результат».',
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -146,8 +153,9 @@ const OUTPUT_FIELDS: FieldConfig[] = [
   {
     key: 'examples',
     type: 'custom',
-    label: 'Examples',
-    description: 'Few-shot примеры ответов',
+    label: 'Примеры',
+    tooltip:
+      'Few-shot примеры диалога (Examples): образцы «вопрос — ответ» для подстройки стиля и формата. Добавляются в системный промпт версии, сильно влияют на качество генерации. Рекомендуется 1–5 репрезентативных примеров реальных сценариев.',
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -166,8 +174,9 @@ const SAFETY_FIELDS: FieldConfig[] = [
   {
     key: 'never_do',
     type: 'custom',
-    label: 'Never Do',
-    description: 'Что запрещено делать агенту',
+    label: 'Запрещённые действия',
+    tooltip:
+      'Список действий, которые агенту категорически запрещено выполнять (Never Do). Встраивается в системный промпт версии как жёсткое ограничение и проверяется рантаймом. Рекомендуется перечислять конкретные операции: «удаление данных без подтверждения», «изменение VLAN без согласования».',
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -182,8 +191,9 @@ const SAFETY_FIELDS: FieldConfig[] = [
   {
     key: 'allowed_ops',
     type: 'custom',
-    label: 'Allowed Ops',
-    description: 'Что можно делать',
+    label: 'Допустимые операции',
+    tooltip:
+      'Перечень операций, которые агенту разрешено выполнять (Allowed Ops): read, search, create_ticket и т.д. Определяет границы разрешённых действий при работе с данными. Рекомендуется перечислять операции явно; всё, что не указано, — запрещено.',
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -199,19 +209,22 @@ const SAFETY_FIELDS: FieldConfig[] = [
     key: 'supports_dynamic_contracts',
     type: 'boolean',
     label: 'Разрешить динамические контракты',
-    description: 'Разрешает компилятору принимать проверенные динамические контракты задач.',
+    tooltip:
+      'Разрешает компилятору задач принимать проверенные динамические контракты, сгенерированные во время выполнения. Расширяет гибкость агента, но повышает требования к проверкам безопасности. Рекомендуется: включено для агентов с разнообразными задачами, выключено — для строго регламентированных сценариев.',
   },
   {
     key: 'requires_fresh_retrieval',
     type: 'boolean',
     label: 'Требовать свежий поиск',
-    description: 'Каждая задача должна получать свежие данные через инструменты.',
+    tooltip:
+      'Каждая задача должна получать свежие данные через инструменты поиска, а не полагаться на заученные знания. Снижает риск устаревших данных в ответах. Рекомендуется: включено для агентов, работающих с изменяющимися данными инфраструктуры.',
   },
   {
     key: 'task_contracts_json',
     type: 'custom',
-    label: 'Task contracts (JSON)',
-    description: 'Массив опубликованных именованных контрактов задач.',
+    label: 'Контракты задач (JSON)',
+    tooltip:
+      'Массив опубликованных именованных контрактов задач (task contracts) в формате JSON. Контракт описывает входные данные, шаги и ожидаемый результат задачи. Валидная JSON-структура обязательна — ошибки синтаксиса блокируют загрузку версии. Рекомендуется поддерживать контракты только для устойчивых типовых задач.',
     render: (value, editable, onChange) => (
       <Textarea
         id="agent-task-contracts-json"
@@ -231,6 +244,8 @@ const NOTES_FIELDS: FieldConfig[] = [
     key: 'notes',
     type: 'custom',
     label: 'Заметки к версии',
+    tooltip:
+      'Служебные заметки к конкретной версии агента: что изменено относительно предыдущей версии, причины изменений. Не входят в системный промпт, видны только в админ-панели. Рекомендуется фиксировать суть изменений для аудита.',
     render: (value, editable, onChange) => (
       <ContractAwareEditor
         value={String(value ?? '')}
@@ -278,14 +293,14 @@ export function AgentVersionPage() {
 
   // ─── AI Generation ───
   const availableFields = [
-    { key: 'identity', label: 'Identity', description: 'Кем является агент' },
-    { key: 'mission', label: 'Mission', description: 'Основная задача агента' },
-    { key: 'scope', label: 'Scope', description: 'Границы возможностей' },
-    { key: 'rules', label: 'Rules', description: 'Правила поведения' },
-    { key: 'tool_use_rules', label: 'Tool Use Rules', description: 'Правила использования инструментов' },
-    { key: 'output_format', label: 'Output Format', description: 'Формат вывода' },
-    { key: 'examples', label: 'Examples', description: 'Примеры использования' },
-    { key: 'tags', label: 'Tags', description: 'Теги для категоризации' },
+    { key: 'identity', label: 'Идентичность', description: 'Кем является агент' },
+    { key: 'mission', label: 'Миссия', description: 'Основная задача агента' },
+    { key: 'scope', label: 'Границы применения', description: 'Границы возможностей' },
+    { key: 'rules', label: 'Правила', description: 'Правила поведения' },
+    { key: 'tool_use_rules', label: 'Правила вызова инструментов', description: 'Правила использования инструментов' },
+    { key: 'output_format', label: 'Формат вывода', description: 'Формат вывода' },
+    { key: 'examples', label: 'Примеры', description: 'Примеры использования' },
+    { key: 'tags', label: 'Теги', description: 'Теги для категоризации' },
   ];
 
   const handleAIGenerate = (filledFields: Record<string, unknown>) => {

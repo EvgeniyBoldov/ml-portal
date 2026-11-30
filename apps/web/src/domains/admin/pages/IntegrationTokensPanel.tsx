@@ -8,15 +8,24 @@ import { Block, type FieldConfig } from '@/shared/ui/GridLayout';
 import { useErrorToast, useSuccessToast } from '@/shared/ui/Toast';
 
 const fields: FieldConfig[] = [
-  { key: 'name', type: 'text', label: 'Название', required: true },
+  {
+    key: 'name',
+    type: 'text',
+    label: 'Название токена',
+    required: true,
+    tooltip:
+      'Произвольное имя, под которым токен показывается в списке и по которому его выбирают для отзыва. На проверку запросов не влияет. Рекомендуется указывать систему или команду, которая использует токен, например `crm-integration`.',
+  },
   {
     key: 'days',
     type: 'custom',
-    label: 'Срок действия в днях',
+    label: 'Срок действия (дней)',
+    tooltip:
+      'Через сколько дней после выпуска токен перестанет приниматься (`expires_at`). Пустое значение — бессрочный токен. Короткий срок ограничивает ущерб при утечке, но требует регулярной ротации. Рекомендуется 90–365 дней.',
     render: (value: string, _editable, onChange) => (
       <Input
         type="number"
-        aria-label="Срок действия в днях"
+        aria-label="Срок действия (дней)"
         placeholder="Без срока"
         min={1}
         max={3650}

@@ -110,7 +110,7 @@ describe('UserPage', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Имя' }), { target: { value: 'Alice Smith' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Логин' }), { target: { value: 'alice.smith' } });
     fireEvent.change(screen.getByRole('textbox', { name: 'Email' }), { target: { value: 'alice.smith@example.test' } });
-    fireEvent.change(screen.getByLabelText('Пароль локальной учётной записи'), { target: { value: 'password123' } });
+    fireEvent.change(screen.getByLabelText('Пароль'), { target: { value: 'password123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
 
     await waitFor(() => expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({

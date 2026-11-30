@@ -3,6 +3,8 @@
   display: inline-flex;
 }
 
+/* Fixed to the viewport; top/left are set inline after the rendered box is measured
+   (its height depends on text wrapping). The size is defined by the content + maxWidth. */
 .tooltip {
   position: fixed;
   z-index: 9999;
@@ -23,27 +25,17 @@
   position: absolute;
   width: 8px;
   height: 8px;
-  background-color: var(--bg-tooltip, #1a1a2e);
+  background-color: var(--bg-tooltip, #1e1e2e);
   transform: rotate(45deg);
 }
 
-/* Positions */
-.top {
-  bottom: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%);
-}
-
+/* Positions — only the arrow is placed here (on the edge facing the trigger).
+   Do not add top/left/bottom/right to the .top/.bottom/.left/.right box itself:
+   they would conflict with the inline fixed coordinates and collapse the box. */
 .top .arrow {
   bottom: -4px;
   left: 50%;
   transform: translateX(-50%) rotate(45deg);
-}
-
-.bottom {
-  top: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%);
 }
 
 .bottom .arrow {
@@ -52,22 +44,10 @@
   transform: translateX(-50%) rotate(45deg);
 }
 
-.left {
-  right: calc(100% + 8px);
-  top: 50%;
-  transform: translateY(-50%);
-}
-
 .left .arrow {
   right: -4px;
   top: 50%;
   transform: translateY(-50%) rotate(45deg);
-}
-
-.right {
-  left: calc(100% + 8px);
-  top: 50%;
-  transform: translateY(-50%);
 }
 
 .right .arrow {

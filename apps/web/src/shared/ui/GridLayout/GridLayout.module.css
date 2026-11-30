@@ -167,6 +167,17 @@
   line-height: 1.5;
 }
 
+/* Header with a tooltip: same look as a plain header, only the cursor hints at it */
+.field-label-tooltip {
+  cursor: help;
+  outline: none;
+}
+
+.field-required {
+  color: var(--danger, #ef4444);
+  margin-left: 4px;
+}
+
 .field-description {
   font-size: 0.8125rem;
   color: var(--text-secondary, #6b7280);

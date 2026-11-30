@@ -44,13 +44,25 @@ export default function IntegrationPage() {
     messages: { create: 'Интеграция создана', update: 'Интеграция обновлена' },
   });
   const fields: FieldConfig[] = [
-    { key: 'name', type: 'text', label: 'Название', required: true },
+    {
+      key: 'name',
+      type: 'text',
+      label: 'Название',
+      tooltip: 'Человекочитаемое название интеграции для отображения в интерфейсе. Не влияет на работу системы.',
+      required: true,
+    },
     {
       key: 'source', type: 'text', label: 'Идентификатор источника', required: true,
       placeholder: 'clouds:express', editable: editor.isNew,
-      description: 'Значение заголовка X-Assignment-Connector во входящих запросах.',
+      tooltip:
+        'Идентификатор источника в формате `тип:id` (например, `clouds:express`). Используется как значение заголовка `X-Assignment-Connector` во входящих запросах. Рекомендуется задавать уникальный идентификатор для каждого источника.',
     },
-    { key: 'is_active', type: 'boolean', label: 'Активна', description: 'Разрешает запросы с токенами этой интеграции.' },
+    {
+      key: 'is_active',
+      type: 'boolean',
+      label: 'Активна',
+      tooltip: 'Разрешает запросы с токенами этой интеграции. Отключённая интеграция отклоняет все входящие запросы.',
+    },
   ];
 
   return (

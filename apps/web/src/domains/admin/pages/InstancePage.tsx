@@ -33,7 +33,8 @@ const INFO_FIELDS: FieldConfig[] = [
     key: 'slug',
     type: 'text',
     label: 'Slug (ID)',
-    description: 'Уникальный идентификатор (нельзя изменить после создания)',
+    tooltip:
+      'Уникальный идентификатор коннектора (slug). Используется в URL и API. После создания изменить нельзя. Рекомендуется: короткие имена из латиницы, цифр и дефисов, например `my-instance`.',
     placeholder: 'my-instance',
     editable: false,
   },
@@ -41,6 +42,8 @@ const INFO_FIELDS: FieldConfig[] = [
     key: 'name',
     type: 'text',
     label: 'Название',
+    tooltip:
+      'Отображаемое название коннектора в интерфейсе платформы. Не влияет на работу коннектора. Рекомендуется описательное название с окружением, например `Postgres NetBox (prod)`.',
     required: true,
     placeholder: 'My Tool Instance',
   },
@@ -48,6 +51,8 @@ const INFO_FIELDS: FieldConfig[] = [
     key: 'description',
     type: 'textarea',
     label: 'Описание',
+    tooltip:
+      'Свободное текстовое описание коннектора: для чего используется, окружение, особенности. Отображается только в интерфейсе платформы. Рекомендуется указывать окружение (dev/prod) и владельца.',
     placeholder: 'Описание коннектора...',
     rows: 3,
   },
@@ -55,7 +60,8 @@ const INFO_FIELDS: FieldConfig[] = [
     key: 'is_active',
     type: 'boolean',
     label: 'Активен',
-    description: 'Коннектор доступен для использования',
+    tooltip:
+      'Разрешает использовать коннектор платформой. Неактивный коннектор не предлагается в агентах и инструментах, но сам внешний сервис останавливается. Рекомендуется отключать, а не удалять, временно неиспользуемые коннекторы.',
   },
 ];
 
@@ -63,8 +69,9 @@ const CLASSIFICATION_FIELDS: FieldConfig[] = [
   {
     key: 'connector_type',
     type: 'select',
-    label: 'Тип',
-    description: 'Тип коннектора',
+    label: 'Тип коннектора',
+    tooltip:
+      'Категория коннектора: Data (источник данных), MCP (провайдер инструментов), Model (провайдер моделей), Integration (внешняя интеграция). Определяет, каким сущностям доступен коннектор, и какие настройки конфигурации отображаются. Рекомендуется не менять тип у рабочих коннекторов — сохранённый config может стать несовместимым.',
     options: [
       { value: 'data', label: 'Data — источник данных' },
       { value: 'mcp', label: 'MCP — провайдер инструментов' },
@@ -75,8 +82,9 @@ const CLASSIFICATION_FIELDS: FieldConfig[] = [
   {
     key: 'connector_subtype',
     type: 'select',
-    label: 'Подтип data-коннектора',
-    description: 'Способ подключения к источнику данных',
+    label: 'Подтип',
+    tooltip:
+      'Способ подключения data-коннектора к источнику данных: SQL (база данных) или API (HTTP-сервис). Отображается и обязателен только для типа Data. Определяет, какие поля конфигурации показываются. Рекомендуется: SQL — для прямых подключений к БД, API — для HTTP-сервисов.',
     options: [
       { value: 'sql', label: 'SQL' },
       { value: 'api', label: 'API' },
@@ -86,13 +94,15 @@ const CLASSIFICATION_FIELDS: FieldConfig[] = [
     key: 'access_via_instance_id',
     type: 'select',
     label: 'MCP-коннектор',
-    description: 'Коннектор, через который доступен data-коннектор',
+    tooltip:
+      'Коннектор (MCP-провайдер), через который доступен data-коннектор. Запросы к данным выполняются инструментами выбранного MCP-коннектора. Рекомендуется выбирать проверенный MCP-коннектор с нужным набором инструментов.',
   },
   {
     key: 'placement',
     type: 'select',
     label: 'Размещение',
-    description: 'Локальный или удаленный',
+    tooltip:
+      'Локальный (auto-managed — создаётся платформой автоматически) или удалённый (user-managed — создан вручную). Определяет доступные действия над коннектором. Рекомендуется: локальные коннекторы не редактировать, новые создавать как удалённые.',
     editable: false,
     options: [
       { value: 'local', label: 'Локальный (auto-managed)' },
@@ -105,9 +115,10 @@ const CONNECTION_FIELDS: FieldConfig[] = [
   {
     key: 'url',
     type: 'text',
-    label: 'URL',
+    label: 'URL сервиса',
+    tooltip:
+      'Базовый URL (endpoint) сервиса коннектора, например `https://api.example.com/v1`. Платформа шлёт запросы к этому адресу. Рекомендуется указывать полный URL с протоколом и базовым путём версии API.',
     placeholder: 'https://api.example.com/v1',
-    description: 'Endpoint для подключения',
   },
 ];
 
@@ -115,17 +126,19 @@ const SQL_CONFIG_FIELDS: FieldConfig[] = [
   {
     key: 'database_name',
     type: 'text',
-    label: 'Database name',
+    label: 'Имя базы данных',
+    tooltip:
+      'Имя базы данных для SQL-подключения. Определяет, к какой БД выполняется подключение. Рекомендуется указывать имя БД, соответствующее окружению (dev/staging/prod).',
     required: true,
     placeholder: 'netbox',
-    description: 'Имя базы данных для SQL подключения',
   },
   {
     key: 'schema_name',
     type: 'text',
-    label: 'Schema name',
+    label: 'Схема БД',
+    tooltip:
+      'Схема (namespace) внутри базы данных, например `public`. Определяет, объекты какой схемы доступны коннектору. Пустое значение — схема по умолчанию сервера.',
     placeholder: 'public',
-    description: 'Опционально: схема БД',
   },
 ];
 
@@ -133,16 +146,18 @@ const API_CONFIG_FIELDS: FieldConfig[] = [
   {
     key: 'base_path',
     type: 'text',
-    label: 'Base path',
+    label: 'Базовый путь API',
+    tooltip:
+      'Базовый путь HTTP API, например `/v1`. Добавляется к URL сервиса. Рекомендуется указывать версию API, если сервис поддерживает несколько.',
     placeholder: '/v1',
-    description: 'Опционально: базовый путь API',
   },
   {
     key: 'timeout_seconds',
     type: 'number',
-    label: 'Timeout (sec)',
+    label: 'Таймаут запроса (сек)',
+    tooltip:
+      'Максимальное время ожидания ответа сервиса коннектора в секундах. При превышении запрос считается упавшим. Рекомендуется 10–30 с для HTTP API и до 60 с для тяжёлых SQL-запросов.',
     placeholder: '30',
-    description: 'Таймаут запроса',
   },
 ];
 

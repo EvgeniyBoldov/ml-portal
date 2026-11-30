@@ -104,12 +104,19 @@ function SetPasswordModal({
 /* ─── Field configs ─── */
 
 const BASE_INFO_FIELDS: Omit<FieldConfig, 'options'>[] = [
-  { key: 'full_name', type: 'text', label: 'Имя', editable: false },
+  {
+    key: 'full_name',
+    type: 'text',
+    label: 'Имя',
+    tooltip: 'ФИО или отображаемое имя пользователя в интерфейсе платформы. Рекомендуется указывать в формате «Фамилия Имя».',
+    editable: false,
+  },
   {
     key: 'login',
     type: 'text',
     label: 'Логин',
-    description: 'Уникальный идентификатор пользователя',
+    tooltip:
+      'Уникальный идентификатор пользователя (username), используемый для входа и в API. Рекомендуется: латиница, цифры и символы «.» и «-», без пробелов.',
     editable: false,
     placeholder: 'Введите логин',
   },
@@ -117,6 +124,8 @@ const BASE_INFO_FIELDS: Omit<FieldConfig, 'options'>[] = [
     key: 'email',
     type: 'text',
     label: 'Email',
+    tooltip:
+      'Электронная почта пользователя: используется для уведомлений и восстановления доступа. Рекомендуется актуальный рабочий адрес.',
     editable: false,
     placeholder: 'user@example.com',
   },
@@ -124,7 +133,8 @@ const BASE_INFO_FIELDS: Omit<FieldConfig, 'options'>[] = [
     key: 'tenant_id',
     type: 'select',
     label: 'Рабочая группа',
-    description: 'Основная рабочая группа пользователя',
+    tooltip:
+      'Основная рабочая группа (tenant) пользователя. Определяет, к каким ресурсам группы у пользователя есть доступ по умолчанию. Рекомендуется назначать фактическую команду пользователя.',
   },
 ];
 
@@ -133,13 +143,15 @@ const BASE_INFO_FIELDS_CREATE: Omit<FieldConfig, 'options'>[] = [
     key: 'full_name',
     type: 'text',
     label: 'Имя',
+    tooltip: 'ФИО или отображаемое имя пользователя в интерфейсе платформы. Рекомендуется указывать в формате «Фамилия Имя».',
     placeholder: 'Введите имя пользователя',
   },
   {
     key: 'login',
     type: 'text',
     label: 'Логин',
-    description: 'Уникальный идентификатор пользователя',
+    tooltip:
+      'Уникальный идентификатор пользователя (username), используемый для входа и в API. Рекомендуется: латиница, цифры и символы «.» и «-», без пробелов.',
     editable: true,
     placeholder: 'Введите логин',
   },
@@ -147,13 +159,16 @@ const BASE_INFO_FIELDS_CREATE: Omit<FieldConfig, 'options'>[] = [
     key: 'email',
     type: 'text',
     label: 'Email',
+    tooltip:
+      'Электронная почта пользователя: используется для уведомлений и восстановления доступа. Рекомендуется актуальный рабочий адрес.',
     placeholder: 'user@example.com',
   },
   {
     key: 'password',
     type: 'password',
-    label: 'Пароль локальной учётной записи',
-    description: 'LDAP-пользователи создаются автоматически при первом входе',
+    label: 'Пароль',
+    tooltip:
+      'Пароль локальной учётной записи платформы. Требуется только для локальных пользователей; LDAP-пользователи создаются автоматически при первом входе и авторизуются через LDAP. Рекомендуется: минимум 8 символов, лучше 12+, со спецсимволами.',
     required: true,
     placeholder: 'Минимум 8 символов',
   },
@@ -161,7 +176,8 @@ const BASE_INFO_FIELDS_CREATE: Omit<FieldConfig, 'options'>[] = [
     key: 'tenant_id',
     type: 'select',
     label: 'Рабочая группа',
-    description: 'Основная рабочая группа пользователя',
+    tooltip:
+      'Основная рабочая группа (tenant) пользователя. Определяет, к каким ресурсам группы у пользователя есть доступ по умолчанию. Рекомендуется назначать фактическую команду пользователя.',
   },
 ];
 
@@ -170,30 +186,42 @@ const STATUS_FIELDS: FieldConfig[] = [
     key: 'account_type',
     type: 'custom',
     label: 'Тип учётной записи',
+    tooltip:
+      'Источник аутентификации: локальная учётная запись платформы или LDAP. Определяет, где хранится пароль и как выполняется вход. Изменяется автоматически при создании.',
     editable: false,
     render: (value) => {
       const accountType = typeof value === 'string' ? value : '—';
       return <Badge tone={accountType === 'LDAP' ? 'info' : 'success'}>{accountType}</Badge>;
     },
   },
-  { key: 'deactivated_reason', type: 'text', label: 'Причина отключения', editable: false },
+  {
+    key: 'deactivated_reason',
+    type: 'text',
+    label: 'Причина отключения',
+    tooltip:
+      'Причина, указанная администратором при отключении пользователя. Показывается только отключённым пользователям. Рекомендуется фиксировать причину для аудита (уволен, переведён, блокировка).',
+    editable: false,
+  },
   {
     key: 'is_active',
     type: 'boolean',
     label: 'Активен',
-    description: 'Пользователь может входить в систему',
+    tooltip:
+      'Разрешает пользователю входить в систему. Неактивный пользователь не может авторизоваться, но его данные и история сохраняются. Рекомендуется отключать, а не удалять, ушедших сотрудников.',
   },
   {
     key: 'is_admin',
     type: 'boolean',
     label: 'Администратор платформы',
-    description: 'Даёт доступ к административной панели',
+    tooltip:
+      'Даёт доступ к административной панели и управление всеми ресурсами платформы (модели, коннекторы, пользователи). Рекомендуется назначать только доверенным инженерам/архитекторам.',
   },
   {
     key: 'lifecycle_status',
     type: 'text',
-    label: 'Lifecycle',
-    description: 'Состояние lifecycle сущности',
+    label: 'Статус жизненного цикла',
+    tooltip:
+      'Состояние жизненного цикла сущности (active, archived, deleted и т.д.). Определяет доступные действия над пользователем. Изменяется автоматически операциями удаления/восстановления.',
     editable: false,
   },
 ];
@@ -202,7 +230,14 @@ const META_FIELDS: FieldConfig[] = [
   { key: 'id', type: 'code', label: 'ID', editable: false },
   { key: 'created_at', type: 'date', label: 'Создан', editable: false },
   { key: 'updated_at', type: 'date', label: 'Обновлен', editable: false },
-  { key: 'last_login_at', type: 'date', label: 'Последний вход', editable: false },
+  {
+    key: 'last_login_at',
+    type: 'date',
+    label: 'Последний вход',
+    tooltip:
+      'Дата и время последнего успешного входа пользователя в систему. Помогает выявлять неактивные учётные записи. Рекомендуется периодически проверять и отключать записи со старым входом.',
+    editable: false,
+  },
 ];
 
 /* ─── Component ─── */

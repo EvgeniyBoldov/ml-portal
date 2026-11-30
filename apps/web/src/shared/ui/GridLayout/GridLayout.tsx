@@ -57,6 +57,8 @@ export interface FieldConfig {
   type: FieldType;
   label: string;
   description?: string;
+  /** Подсказка (tooltip) при наведении на подпись поля */
+  tooltip?: string;
   required?: boolean;
   options?: FieldOption[];
   placeholder?: string;
@@ -206,6 +208,46 @@ export function Block({
   );
 }
 
+/* ─── FieldLabel — header of a "header: value" pair ─── */
+
+export interface FieldLabelProps {
+  /** Header text */
+  label: string;
+  /** Hint shown on hover / focus of the header itself (no extra icon) */
+  tooltip?: string;
+  /** Marks the field as required (*) */
+  required?: boolean;
+  className?: string;
+}
+
+/**
+ * The single place where field headers are rendered (used by every `Block fields=…`).
+ * Keep headers clean: no help text under them — the explanation goes into `tooltip`.
+ */
+export function FieldLabel({ label, tooltip, required, className = '' }: FieldLabelProps) {
+  const text = (
+    <div
+      className={[styles['field-label-text'], tooltip ? styles['field-label-tooltip'] : '', className]
+        .filter(Boolean)
+        .join(' ')}
+      tabIndex={tooltip ? -1 : undefined}
+    >
+      {label}
+      {required && <span className={styles['field-required']}>*</span>}
+    </div>
+  );
+
+  if (!tooltip) {
+    return text;
+  }
+
+  return (
+    <Tooltip content={tooltip} position="top" maxWidth={320}>
+      {text}
+    </Tooltip>
+  );
+}
+
 /* ─── FieldRows — renders field list inside Block ─── */
 
 interface FieldRowsProps {
@@ -225,10 +267,7 @@ function FieldRows({ fields, data, editable, onChange }: FieldRowsProps) {
         return (
           <div key={field.key} className={styles['field-row']}>
             <div className={styles['field-label']}>
-              <div className={styles['field-label-text']}>
-                {field.label}
-                {field.required && <span style={{ color: 'var(--danger, #ef4444)', marginLeft: 4 }}>*</span>}
-              </div>
+              <FieldLabel label={field.label} tooltip={field.tooltip} required={field.required} />
               {field.description && (
                 <div className={styles['field-description']}>{field.description}</div>
               )}

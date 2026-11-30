@@ -44,7 +44,7 @@ describe('Orchestrator settings applicability', () => {
       expect(screen.getByText('Параметры')).toBeInTheDocument();
       expect(screen.queryByText('Дополнительные параметры')).not.toBeInTheDocument();
       expect(screen.queryByText('Лимиты исполнения')).not.toBeInTheDocument();
-      expect(Boolean(screen.queryByText('LLM-вызовы'))).toBe(true);
+      expect(Boolean(screen.queryByText('Лимит LLM-вызовов'))).toBe(true);
       expect(Boolean(screen.queryByText('Таймаут фазы (мс)'))).toBe(true);
       expect(screen.queryByText('Время LLM-вызовов (мс)')).not.toBeInTheDocument();
       expect(Boolean(screen.queryByText('Политика отбора фактов'))).toBe(title === 'Экстрактор фактов');
@@ -82,7 +82,7 @@ describe('Orchestrator settings applicability', () => {
     for (const title of ['Планировщик', 'Маршрутизатор запроса', 'Синтезатор ответа', 'Экстрактор фактов', 'Нормализатор фактов']) {
       fireEvent.click(screen.getByRole('button', { name: title }));
       fireEvent.click(screen.getByRole('button', { name: 'Изменить' }));
-      const temperature = screen.getByRole('spinbutton', { name: 'Temperature' });
+      const temperature = screen.getByRole('spinbutton', { name: 'Температура' });
       expect(temperature).toHaveAttribute('min', '0');
       expect(temperature).toHaveAttribute('max', '2');
       expect(temperature).toHaveAttribute('step', 'any');
@@ -107,7 +107,7 @@ describe('Orchestrator settings applicability', () => {
   it('sends a cleared temperature as null to preserve the backend default', async () => {
     mount();
     fireEvent.click(screen.getByRole('button', { name: 'Изменить' }));
-    fireEvent.change(screen.getByRole('spinbutton', { name: 'Temperature' }), { target: { value: '' } });
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Температура' }), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }));
     await waitFor(() => expect(mocks.saveSettings.mock.calls[0][0]).toHaveProperty('temperature', null));
   });
