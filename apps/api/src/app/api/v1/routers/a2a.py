@@ -3,14 +3,18 @@ import logging
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Path, Response
+from fastapi import APIRouter, HTTPException, Path, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, JsonValue, StringConstraints, ValidationError
 from sqlalchemy import select
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.deps import get_llm_client
 from app.api.v1.routers.external_assignments import Principal, Session, _user, authorize_assignment_route
 from app.core.config import get_settings
-from app.core.exceptions import AgentNotFoundError
+from app.core.exceptions import APIError, AgentNotFoundError, AppError
+from app.core.middleware import get_request_id
 from app.models.agent import AgentLaunchMode, agent_launch_modes
 from app.models.durable_runtime import DurableRuntimeEvent
 from app.repositories.api_tokens_repo import ApiTokensRepository
@@ -34,8 +38,70 @@ from app.services.external_assignment_identity_service import (
 from app.services.shadow_agent_service import ShadowAgentService
 from app.services.shadow_invocation_service import ShadowInvocationService
 
-router = APIRouter(prefix="/a2a", tags=["a2a"])
 logger = logging.getLogger(__name__)
+
+
+class A2ATaskRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        if "POST" not in self.methods:
+            return handler
+
+        async def handle(request: Request) -> Response:
+            request_id = (get_request_id(request) or "")[:255]
+            logger.info(
+                "a2a_task_request_received request_id=%r connector_header=%r "
+                "content_type=%r content_length=%r authorization_present=%s",
+                request_id, request.headers.get("X-Assignment-Connector", "")[:255],
+                request.headers.get("Content-Type", "")[:100],
+                request.headers.get("Content-Length", "")[:20],
+                "Authorization" in request.headers,
+            )
+            try:
+                response = await handler(request)
+            except RequestValidationError as exc:
+                # Error inputs and unknown field names can contain task or user data.
+                issues = [
+                    (
+                        error["loc"][1] if len(error["loc"]) > 1 and error["loc"][1] in TaskRequest.model_fields
+                        else "body",
+                        error["type"],
+                    )
+                    for error in exc.errors()[:10]
+                ]
+                logger.warning(
+                    "a2a_task_request_rejected request_id=%r http_status=422 validation_errors=%r",
+                    request_id, issues,
+                )
+                raise
+            except StarletteHTTPException as exc:
+                logger.warning(
+                    "a2a_task_request_rejected request_id=%r task_id=%r http_status=%s detail=%r",
+                    request_id, getattr(request.state, "a2a_task_id", None), exc.status_code, exc.detail,
+                )
+                raise
+            except (AppError, APIError) as exc:
+                logger.warning(
+                    "a2a_task_request_rejected request_id=%r http_status=%s code=%r",
+                    request_id, exc.http_status, exc.code,
+                )
+                raise
+            except Exception as exc:
+                logger.error(
+                    "a2a_task_request_failed request_id=%r http_status=500 exception_type=%s",
+                    request_id, type(exc).__name__,
+                )
+                raise
+            logger.info(
+                "a2a_task_request_responded request_id=%r http_status=%s task_id=%r",
+                request_id, response.status_code, getattr(request.state, "a2a_task_id", None),
+            )
+            return response
+
+        return handle
+
+
+router = APIRouter(prefix="/a2a", tags=["a2a"], route_class=A2ATaskRoute)
 TaskIdentifier = Annotated[str, StringConstraints(min_length=1, max_length=255, pattern=r"\S")]
 AgentSlug = Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)]
 
@@ -117,11 +183,21 @@ async def _launchable_agent_slug(session: Session, slug: str | None) -> str | No
 
 
 @router.post("/tasks", status_code=202, response_model=AcceptedTask)
-async def admit_task(body: TaskRequest, session: Session, principal: Principal) -> AcceptedTask:
+async def admit_task(body: TaskRequest, session: Session, principal: Principal, request: Request) -> AcceptedTask:
+    request.state.a2a_task_id = body.task_id
+    request_id = (get_request_id(request) or "")[:255]
+    logger.info(
+        "a2a_task_envelope request_id=%r task_id=%r conversation_id=%r source=%r principal=%r "
+        "agent=%r reply_to=%r has_clouds_id=%s has_mail=%s has_scope_keys=%s has_text=%s",
+        request_id, body.task_id, body.conversation_id, body.source.key, principal.key,
+        body.agent, body.reply_to.key if body.reply_to is not None else None,
+        body.user.clouds is not None, bool(body.user.mail), body.scope_keys is not None, "text" in body.data,
+    )
     if principal != body.source:
         raise HTTPException(403, detail={"code": "source_not_allowed"})
     launch_slug = await _launchable_agent_slug(session, body.agent)
     direct = launch_slug is not None
+    logger.info("a2a_task_target request_id=%r direct=%s agent=%r", request_id, direct, launch_slug)
     settings = get_settings()
     if direct and body.reply_to is not None:
         raise HTTPException(422, "Direct agent tasks use polling")
@@ -178,6 +254,15 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal) 
                 },
             )
         except ValidationError as exc:
+            logger.warning(
+                "a2a_platform_task_data_invalid request_id=%r validation_errors=%r",
+                request_id,
+                [
+                    (error["loc"][0] if error["loc"] and error["loc"][0] in AssignmentData.model_fields
+                     else "data", error["type"])
+                    for error in exc.errors(include_input=False)[:10]
+                ],
+            )
             raise HTTPException(422, "Invalid platform task data") from exc
 
         # Keep the envelope compatible with platform tasks admitted before the agent
@@ -189,9 +274,10 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal) 
             )
         except DurableRuntimeIntegrationConflict as exc:
             raise HTTPException(409, str(exc)) from exc
-        logger.info("a2a_task_accepted task_id=%r run_id=%s connector=%s", body.task_id, accepted.run_id, principal.key)
 
     await session.commit()
+    if not direct:
+        logger.info("a2a_task_accepted task_id=%r run_id=%s connector=%s", body.task_id, accepted.run_id, principal.key)
     return AcceptedTask(task_id=body.task_id)
 
 
