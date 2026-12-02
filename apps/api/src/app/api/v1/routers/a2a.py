@@ -1,27 +1,35 @@
 """Shared task interface for platform runs and direct agent invocations."""
 import logging
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Path, Response
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, JsonValue, StringConstraints, ValidationError
 from sqlalchemy import select
 
 from app.api.deps import get_llm_client
 from app.api.v1.routers.external_assignments import Principal, Session, _user, authorize_assignment_route
 from app.core.config import get_settings
+from app.core.exceptions import AgentNotFoundError
+from app.models.agent import AgentLaunchMode, agent_launch_modes
 from app.models.durable_runtime import DurableRuntimeEvent
 from app.repositories.api_tokens_repo import ApiTokensRepository
+from app.repositories.assignment_integrations import AssignmentIntegrationsRepository
 from app.repositories.shadow_invocation_repository import ShadowInvocationRepository
 from app.schemas.durable_runtime import AdmitRunRequest
 from app.schemas.external_assignment import AssignmentData, Connector, DeliveryConnector, ExternalUser
 from app.schemas.memory_scope_preferences import MemoryScopeKeys
 from app.schemas.shadow_agents import ShadowAgentRequest
+from app.services.agent_service import AgentService
 from app.services.a2a_results import result_payload
 from app.services.durable_runtime_integration_service import (
     DurableRuntimeIntegrationConflict,
     DurableRuntimeIntegrationService,
     a2a_task_key,
+)
+from app.services.external_assignment_identity_service import (
+    AssignmentIdentityNotLinked,
+    ExternalAssignmentIdentityService,
 )
 from app.services.shadow_agent_service import ShadowAgentService
 from app.services.shadow_invocation_service import ShadowInvocationService
@@ -29,17 +37,17 @@ from app.services.shadow_invocation_service import ShadowInvocationService
 router = APIRouter(prefix="/a2a", tags=["a2a"])
 logger = logging.getLogger(__name__)
 TaskIdentifier = Annotated[str, StringConstraints(min_length=1, max_length=255, pattern=r"\S")]
+AgentSlug = Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)]
 
 
-class PortalTarget(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    type: Literal["portal"] = "portal"
+class TaskUser(ExternalUser):
+    """Initiator envelope: the source may attach everything it knows about the user.
 
+    Known identity fields stay typed; the rest (name, AD login, timezone, …) travels
+    with the task and is stored in the a2a context verbatim.
+    """
 
-class AgentTarget(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    type: Literal["agent"]
-    slug: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    model_config = ConfigDict(extra="allow")
 
 
 class TaskRequest(BaseModel):
@@ -49,8 +57,8 @@ class TaskRequest(BaseModel):
     conversation_id: TaskIdentifier
     source: Connector
     reply_to: DeliveryConnector | None = None
-    user: ExternalUser
-    target: Annotated[PortalTarget | AgentTarget, Field(discriminator="type")] = Field(default_factory=PortalTarget)
+    user: TaskUser
+    agent: AgentSlug | None = None
     scope_keys: MemoryScopeKeys | None = None
     data: dict[str, JsonValue]
 
@@ -72,11 +80,48 @@ class TaskState(AcceptedTask):
     error: TaskError | None = None
 
 
+async def _resolve_task_user(session: Session, principal: Connector, identity: TaskUser):
+    """Resolve the user whose RBAC rights apply to the admitted task.
+
+    Integration keys trust the task envelope: the initiator's confirmed mail
+    selects the platform user, and agent/source RBAC is validated for that user
+    instead of the connector the request was authenticated with. Static
+    connector tokens keep the identity-link mechanism; a task without a mail
+    falls back to it as well.
+    """
+    integration = await AssignmentIntegrationsRepository(session).by_source(principal.key)
+    mail = (identity.mail or "").strip().lower()
+    if integration is None or not mail:
+        return await _user(session, principal, identity, allow_link=True)
+    try:
+        return await ExternalAssignmentIdentityService(session).resolve_by_mail(principal, identity)
+    except AssignmentIdentityNotLinked as exc:
+        raise HTTPException(403, detail={"code": "identity_not_linked"}) from exc
+
+
+async def _launchable_agent_slug(session: Session, slug: str | None) -> str | None:
+    """Route the task to a single agent only when that agent serves A2A launches.
+
+    A missing, unknown or non-A2A slug falls back to the whole-planner path: the
+    task text stays answerable instead of being rejected.
+    """
+    if not slug:
+        return None
+    try:
+        agent = await AgentService(session).get_agent_by_slug(slug)
+    except AgentNotFoundError:
+        return None
+    if AgentLaunchMode.A2A not in agent_launch_modes(agent):
+        return None
+    return agent.slug
+
+
 @router.post("/tasks", status_code=202, response_model=AcceptedTask)
 async def admit_task(body: TaskRequest, session: Session, principal: Principal) -> AcceptedTask:
     if principal != body.source:
         raise HTTPException(403, detail={"code": "source_not_allowed"})
-    direct = isinstance(body.target, AgentTarget)
+    launch_slug = await _launchable_agent_slug(session, body.agent)
+    direct = launch_slug is not None
     settings = get_settings()
     if direct and body.reply_to is not None:
         raise HTTPException(422, "Direct agent tasks use polling")
@@ -90,7 +135,7 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal) 
             if body.reply_to.key not in settings.A2A_RESULT_ROUTES:
                 raise HTTPException(503, detail={"code": "a2a_result_route_unavailable"})
 
-    user = await _user(session, principal, body.user, allow_link=True)
+    user = await _resolve_task_user(session, principal, body.user)
     tenant_ids = await ApiTokensRepository(session).active_tenant_ids(user.id)
     if not tenant_ids:
         raise HTTPException(403, detail={"code": "tenant_required"})
@@ -101,7 +146,7 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal) 
     invocation = await ShadowInvocationRepository(session).by_a2a_key(key)
 
     if direct:
-        payload = ShadowAgentRequest(agent=body.target.slug, data=body.data, scope_keys=body.scope_keys)
+        payload = ShadowAgentRequest(agent=launch_slug, data=body.data, scope_keys=body.scope_keys)
         context = body.model_dump(mode="json", exclude={"data", "scope_keys"})
         if invocation is not None:
             if (invocation.a2a_context != context or invocation.user_id != user.id
@@ -135,8 +180,9 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal) 
         except ValidationError as exc:
             raise HTTPException(422, "Invalid platform task data") from exc
 
-        # Keep the envelope compatible with platform tasks admitted before polling was added.
-        context = body.model_dump(mode="json", exclude={"data", "target", "scope_keys"})
+        # Keep the envelope compatible with platform tasks admitted before the agent
+        # field routing was added: the planner path ignores the requested slug.
+        context = body.model_dump(mode="json", exclude={"data", "agent", "scope_keys"})
         try:
             accepted = await service.admit(
                 admission, owner_user_id=user.id, tenant_id=tenant_id, a2a_context=context,
@@ -150,7 +196,7 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal) 
 
 
 async def _authorize_read(session: Session, principal: Principal, context: dict, owner: UUID, tenant: str) -> None:
-    user = await _user(session, principal, ExternalUser.model_validate(context["user"]))
+    user = await _user(session, principal, TaskUser.model_validate(context["user"]))
     if user.id != owner:
         raise HTTPException(404, "Task not found")
     if tenant not in await ApiTokensRepository(session).active_tenant_ids(owner):

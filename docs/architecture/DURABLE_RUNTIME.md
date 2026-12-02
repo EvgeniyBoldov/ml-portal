@@ -129,6 +129,21 @@ second HUID to the same user in that source. The tenant selected at
 admission remains attached to the run. Other identifier kinds are defined
 in the envelope and require their own verified resolver before use.
 
+A2A tasks admitted with an integration-issued key invert that priority for
+RBAC: the confirmed mail in the task's `user` envelope selects the same
+kind of single active LDAP account, and agent plus source permissions are
+resolved for that user rather than for the connector that authenticated the
+request. The mail wins over a stored HUID binding; without a mail the HUID
+binding applies as above. The resolver keeps the binding in sync when it
+creates one, so polling continues to work through the link.
+
+The task envelope's top-level `agent` slug routes the execution target: a
+slug that resolves to an existing agent with the A2A launch mode enabled
+runs exactly that agent as a shadow invocation; a missing, unknown or
+non-A2A slug admits the whole-planner run instead of rejecting the task.
+The planner envelope stays compatible with tasks admitted before the field
+existed — the requested slug is not part of its stored context.
+
 The [assignment router](../../apps/api/src/app/api/v1/routers/external_assignments.py)
 and its Pydantic schemas define the request and response surface. The
 developer-facing contract is [Assignment Integration Contract](../integrations/ASSIGNMENTS_CONTRACT.md).
