@@ -20,7 +20,7 @@ class AsyncUsersService:
         if user is None:
             user = await self.users_repo.get_by_email(login_or_email)
 
-        if user is None or not self._is_user_enabled(user):
+        if user is None or not self._is_user_enabled(user) or user.auth_provider == "integration":
             return None
 
         # Verify password with argon2

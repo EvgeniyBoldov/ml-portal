@@ -37,7 +37,7 @@ class ApiTokensRepository:
     async def active_token_owner(self, token_id: UUID) -> tuple[ApiToken, Users] | None:
         row = (await self.session.execute(select(ApiToken, Users).join(Users, ApiToken.user_id == Users.id)
             .where(ApiToken.id == token_id, ApiToken.is_active.is_(True), Users.is_active.is_(True),
-                   Users.lifecycle_status != "deprecated"))).first()
+                   Users.lifecycle_status != "deprecated", Users.auth_provider != "integration"))).first()
         return (row[0], row[1]) if row else None
 
     async def active_tenant_ids(self, user_id: UUID) -> list[str]:

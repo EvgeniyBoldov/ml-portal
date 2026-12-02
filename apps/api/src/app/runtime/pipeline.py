@@ -2252,7 +2252,7 @@ class RuntimePipeline:
         })
         denied_slugs = sorted(set(denied))
         audit_payload = {
-            "default_collection_allow": default_collection_allow,
+            "default_collection_allow": effective.default_collection_allow,
             "candidates": candidate_slugs,
             "candidate_agent_details": candidate_agent_details,
             "allowed": allowed_slugs,

@@ -30,6 +30,7 @@ class RbacLevel(str, Enum):
     PLATFORM = "platform"
     TENANT = "tenant"
     USER = "user"
+    INTEGRATION = "integration"
 
 
 class ResourceType(str, Enum):
@@ -78,6 +79,9 @@ class RbacRule(Base, LifecycleMixin):
     owner_tenant_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True
     )
+    owner_integration_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        ForeignKey("assignment_integrations.id", ondelete="CASCADE"), nullable=True
+    )
     owner_platform: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
     resource_type: Mapped[str] = mapped_column(String(20), nullable=False)
@@ -105,7 +109,7 @@ class RbacRule(Base, LifecycleMixin):
             name='uq_rbac_rule_owner_resource'
         ),
         CheckConstraint(
-            "level IN ('platform', 'tenant', 'user')",
+            "level IN ('platform', 'tenant', 'user', 'integration')",
             name="ck_rbac_rule_level"
         ),
         CheckConstraint(
@@ -120,10 +124,13 @@ class RbacRule(Base, LifecycleMixin):
             """
             (owner_platform::int +
              (owner_user_id IS NOT NULL)::int +
-             (owner_tenant_id IS NOT NULL)::int) = 1
+             (owner_tenant_id IS NOT NULL)::int +
+             (owner_integration_id IS NOT NULL)::int) = 1
             """,
             name="ck_rbac_rule_single_owner"
         ),
+        Index("uq_rbac_rule_integration_resource", "owner_integration_id", "resource_type", "resource_id",
+              unique=True, postgresql_where=owner_integration_id.is_not(None)),
         Index('ix_rbac_rule_resource', 'resource_type', 'resource_id', 'effect'),
         Index('ix_rbac_rule_owner_user', 'owner_user_id',
               postgresql_where='owner_user_id IS NOT NULL'),

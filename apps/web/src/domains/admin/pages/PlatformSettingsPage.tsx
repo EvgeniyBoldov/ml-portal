@@ -1,7 +1,7 @@
 /**
  * PlatformSettingsPage - Global platform configuration (singleton)
  *
- * Tabs: Модели | Ограничения | Фолбеки | Лимиты | Общие доступы | Интеграции
+ * Tabs: Модели | Ограничения | Фолбеки | Лимиты | Общие доступы | Токены интеграций
  * Uses EntityPageV2 + Tab architecture.
  */
 import { modelTableColumns } from './ModelTableColumns';
@@ -10,11 +10,11 @@ import { useQuery } from '@tanstack/react-query';
 import { credentialsApi } from '@/shared/api/credentials';
 import { adminApi, type Model, type ModelListResponse, type PlatformSettings, type PlatformSettingsUpdate } from '@/shared/api/admin';
 import { qk } from '@/shared/api/keys';
-import { Badge, DataTable, Button, type DataTableColumn } from '@/shared/ui';
+import { DataTable, Button } from '@/shared/ui';
 import { EntityPageV2, Tab } from '@/shared/ui';
 import { buildEntityCrudActions } from '@/shared/ui/EntityPage/entityCrudActions';
 import { ADMIN_ACTION_LABELS, ADMIN_ENTITY_LABELS } from '@/shared/constants/adminLabels';
-import { assignmentIntegrationsApi, type AssignmentIntegration } from '@/shared/api/assignmentIntegrations';
+import { IntegrationTokensPanel } from './IntegrationTokensPanel';
 import { CredentialsPanel } from '@/shared/ui/CredentialsPanel';
 import { Block, type FieldConfig } from '@/shared/ui/GridLayout';
 import { usePlatformSettings, useUpdatePlatformSettings, useFillPlatformSettingsDefaults, usePlatformExecutionLimits, useUpdatePlatformExecutionLimits, useAgentDefaultExecutionLimits, useUpdateAgentDefaultExecutionLimits, useOrchestratorDefaultExecutionLimits, useUpdateOrchestratorDefaultExecutionLimits } from '@/shared/api/hooks/usePlatformSettings';
@@ -208,20 +208,7 @@ const CHAT_UPLOAD_FIELDS: FieldConfig[] = [
 export function PlatformSettingsPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const integrations = useQuery({
-    queryKey: qk.assignmentIntegrations.list,
-    queryFn: assignmentIntegrationsApi.list,
-  });
-  const integrationColumns: DataTableColumn<AssignmentIntegration>[] = [
-    { key: 'name', label: 'Название' },
-    { key: 'source', label: 'Идентификатор', render: (row) => <code>{row.source}</code> },
-    {
-      key: 'is_active', label: 'Статус',
-      render: (row) => row.is_active
-        ? <Badge tone="success">Активна</Badge>
-        : <Badge tone="neutral">Отключена</Badge>,
-    },
-  ];
+  const [issuingIntegrationToken, setIssuingIntegrationToken] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [pendingUpdates, setPendingUpdates] = useState<PlatformSettingsUpdate | null>(null);
   const [mode, setMode] = useState<'view' | 'edit'>('view');
@@ -507,25 +494,16 @@ export function PlatformSettingsPage() {
       </Tab>
 
       <Tab
-        title="Интеграции"
+        title="Токены интеграций"
         layout="full"
         id="integrations"
-        badge={integrations.data?.length}
         actions={[
-          <Button key="create-integration" variant="primary" onClick={() => navigate('/admin/integrations/new')}>
-            Создать интеграцию
+          <Button key="issue-integration-token" variant="primary" onClick={() => setIssuingIntegrationToken(true)}>
+            Выпустить токен
           </Button>,
         ]}
       >
-        {integrations.isError && <p role="alert">Не удалось загрузить интеграции.</p>}
-        <DataTable
-          columns={integrationColumns}
-          data={integrations.data ?? []}
-          keyField="id"
-          loading={integrations.isLoading}
-          emptyText="Интеграции ещё не созданы."
-          onRowClick={(row) => navigate(`/admin/integrations/${row.id}`)}
-        />
+        <IntegrationTokensPanel issuing={issuingIntegrationToken} onClose={() => setIssuingIntegrationToken(false)} />
       </Tab>
     </EntityPageV2>
 

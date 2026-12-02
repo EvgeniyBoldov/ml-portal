@@ -540,6 +540,8 @@ class ExecutionPreflight:
         ):
             capability_ids = {str(cid) for cid in agent.allowed_collection_ids}
 
+        permissions = operation_result.effective_permissions
+        default_collection_allow = getattr(permissions, "default_collection_allow", default_collection_allow)
         before_instances = list(operation_result.resolved_data_instances or [])
         by_capability_denied: list[str] = []
         by_rbac_denied: list[str] = []
@@ -550,8 +552,8 @@ class ExecutionPreflight:
             if capability_ids is not None and cid_str not in capability_ids:
                 by_capability_denied.append(collection_slug or cid_str or "unknown")
                 return False
-            if collection_slug and operation_result.effective_permissions is not None:
-                if not operation_result.effective_permissions.is_collection_allowed(collection_slug):
+            if collection_slug and permissions is not None:
+                if not permissions.is_collection_allowed(collection_slug):
                     by_rbac_denied.append(collection_slug)
                     return False
             return True

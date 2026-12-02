@@ -7,18 +7,20 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from app.schemas.durable_runtime import AdmitRunRequest, CancelRunRequest, RunResponseRequest
 
-ConnectorPart = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,47}$")]
+CONNECTOR_PART_PATTERN = r"[a-z0-9][a-z0-9_-]{0,47}"
+CONNECTOR_KEY_PATTERN = rf"^{CONNECTOR_PART_PATTERN}(:{CONNECTOR_PART_PATTERN})?$"
+ConnectorPart = Annotated[str, StringConstraints(pattern=rf"^{CONNECTOR_PART_PATTERN}$")]
 
 
 class Connector(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    type: ConnectorPart
+    type: ConnectorPart | None = None
     id: ConnectorPart
 
     @property
     def key(self) -> str:
-        return f"{self.type}:{self.id}"
+        return f"{self.type}:{self.id}" if self.type is not None else self.id
 
 
 class DeliveryConnector(Connector):

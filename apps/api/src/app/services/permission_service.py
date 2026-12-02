@@ -15,6 +15,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import get_logger
+from app.models.assignment_integration import AssignmentIntegration
+from app.models.user import Users
 from app.repositories.rbac_repository import RbacRuleRepository
 
 logger = get_logger(__name__)
@@ -38,6 +40,7 @@ class EffectivePermissions:
     denied_reasons: Dict[str, str] = field(default_factory=dict)
     # default fallback behavior for unresolved collection permissions
     default_collection_allow: bool = False
+    integration_only: bool = False
 
 
     def is_agent_allowed(self, agent_slug: str) -> bool:
@@ -153,34 +156,31 @@ class PermissionService:
 
         Tool-level RBAC is not part of this contract.
         """
+        integration_account = None
+        if user_id is not None:
+            integration_account = (await self.session.execute(
+                select(AssignmentIntegration.id, AssignmentIntegration.is_active)
+                .select_from(Users)
+                .outerjoin(AssignmentIntegration, AssignmentIntegration.runtime_user_id == Users.id)
+                .where(Users.id == user_id, Users.auth_provider == "integration")
+            )).one_or_none()
         effective = EffectivePermissions(
-            default_collection_allow=default_collection_allow,
+            default_collection_allow=default_collection_allow and integration_account is None,
+            integration_only=integration_account is not None,
         )
-
-        # Load all applicable rules in priority order
-        platform_rules = await self.rule_repo.list_platform_rules()
-        tenant_rules = (
-            await self.rule_repo.list_by_tenant(tenant_id) if tenant_id else []
-        )
-        user_rules = (
-            await self.rule_repo.list_by_user(user_id) if user_id else []
-        )
-
-        # Build resolved map: (resource_type, resource_id) → effect
-        # Apply in order platform → tenant → user (higher priority overwrites)
-        resolved: Dict[tuple, tuple] = {}  # (type, id) → (effect, level)
-
-        for rule in platform_rules:
-            key = (rule.resource_type, rule.resource_id)
-            resolved[key] = (rule.effect, "platform")
-
-        for rule in tenant_rules:
-            key = (rule.resource_type, rule.resource_id)
-            resolved[key] = (rule.effect, "tenant")
-
-        for rule in user_rules:
-            key = (rule.resource_type, rule.resource_id)
-            resolved[key] = (rule.effect, "user")
+        resolved = {}
+        if integration_account is not None:
+            integration_id, is_active = integration_account
+            if is_active:
+                for rule in await self.rule_repo.list_by_integration(integration_id):
+                    resolved[rule.resource_type, rule.resource_id] = (rule.effect, "integration")
+        else:
+            platform_rules = await self.rule_repo.list_platform_rules()
+            tenant_rules = await self.rule_repo.list_by_tenant(tenant_id) if tenant_id else []
+            user_rules = await self.rule_repo.list_by_user(user_id) if user_id else []
+            for level, rules in (("platform", platform_rules), ("tenant", tenant_rules), ("user", user_rules)):
+                for rule in rules:
+                    resolved[rule.resource_type, rule.resource_id] = (rule.effect, level)
 
         # Batch-resolve slugs per resource type
         ids_by_type: Dict[str, set] = {}

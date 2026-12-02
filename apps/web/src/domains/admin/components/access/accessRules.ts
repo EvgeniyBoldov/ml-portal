@@ -16,6 +16,7 @@ export const ownerOptions = [
   { value: 'platform', label: 'Вся платформа' },
   { value: 'tenant', label: 'Рабочая группа' },
   { value: 'user', label: 'Пользователь' },
+  { value: 'integration', label: 'Интеграция' },
 ] satisfies { value: RbacLevel; label: string }[];
 
 export const resourceOptions = [

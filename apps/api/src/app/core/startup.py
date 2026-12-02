@@ -43,11 +43,15 @@ async def ensure_default_admin(session_factory: async_sessionmaker[AsyncSession]
             default_tenant = tenant_result.scalar_one_or_none()
 
             if not default_tenant:
+                platform_default_id = await session.scalar(
+                    select(Tenants.id).where(Tenants.is_platform_default.is_(True))
+                )
                 default_tenant = Tenants(
                     id=_uuid.uuid4(),
                     name="default",
                     description="Default tenant",
                     is_active=True,
+                    is_platform_default=platform_default_id is None,
                 )
                 session.add(default_tenant)
                 await session.flush()

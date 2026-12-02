@@ -1,21 +1,29 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { assignmentIntegrationsApi, type IntegrationToken } from '@/shared/api/assignmentIntegrations';
+import { assignmentIntegrationsApi, type IntegrationToken, type IntegrationTokenCreate } from '@/shared/api/assignmentIntegrations';
 import { qk } from '@/shared/api/keys';
-import { Badge, Button, ConfirmDialog, DataTable, FormModal, Input, Modal, type DataTableColumn } from '@/shared/ui';
+import { Badge, Button, ConfirmDialog, DataTable, FormModal, Input, Modal, Textarea, type DataTableColumn } from '@/shared/ui';
 import { Block, type FieldConfig } from '@/shared/ui/GridLayout';
 import { useErrorToast, useSuccessToast } from '@/shared/ui/Toast';
 
+const metadataFields = [
+  { key: 'integration_name', label: 'Имя интеграции', control: Input, maxLength: 255 },
+  { key: 'description', label: 'Описание', control: Textarea, maxLength: 4000 },
+  { key: 'requested_by', label: 'Кто запросил', control: Input, maxLength: 255 },
+];
+
 const fields: FieldConfig[] = [
-  {
-    key: 'name',
-    type: 'text',
-    label: 'Название токена',
+  ...metadataFields.map(({ key, label, control: Control, maxLength }): FieldConfig => ({
+    key,
+    label,
+    type: 'custom',
     required: true,
-    tooltip:
-      'Произвольное имя, под которым токен показывается в списке и по которому его выбирают для отзыва. На проверку запросов не влияет. Рекомендуется указывать систему или команду, которая использует токен, например `crm-integration`.',
-  },
+    render: (value: string, _, onChange) => (
+      <Control aria-label={label} value={value} maxLength={maxLength} required
+        onChange={(event) => onChange(event.target.value)} />
+    ),
+  })),
   {
     key: 'days',
     type: 'custom',
@@ -39,37 +47,41 @@ const fields: FieldConfig[] = [
 const date = (value: string | null) => value ? new Date(value).toLocaleString('ru-RU') : '—';
 
 export function IntegrationTokensPanel({
-  integrationId, issuing, onClose,
+  issuing, onClose,
 }: {
-  integrationId: string;
   issuing: boolean;
   onClose: () => void;
 }) {
-  const [form, setForm] = useState({ name: '', days: '' });
+  const [form, setForm] = useState({ integration_name: '', description: '', requested_by: '', days: '' });
   const [secret, setSecret] = useState('');
   const [toRevoke, setToRevoke] = useState<IntegrationToken | null>(null);
   const queryClient = useQueryClient();
   const showError = useErrorToast();
   const showSuccess = useSuccessToast();
-  const queryKey = qk.assignmentIntegrations.tokens(integrationId);
+  const queryKey = qk.assignmentIntegrations.tokens;
   const { data: tokens = [], isLoading, isError } = useQuery({
     queryKey,
-    queryFn: () => assignmentIntegrationsApi.tokens(integrationId),
+    queryFn: assignmentIntegrationsApi.tokens,
   });
+  const subjects = useQuery({
+    queryKey: qk.assignmentIntegrations.subjects,
+    queryFn: assignmentIntegrationsApi.subjects,
+  });
+  const subjectById = new Map(subjects.data?.map(subject => [subject.id, subject]));
   const refresh = () => queryClient.invalidateQueries({ queryKey });
   const issue = useMutation({
-    mutationFn: (data: { name: string; expires_days: number | null }) =>
-      assignmentIntegrationsApi.issue(integrationId, data),
+    mutationFn: (data: IntegrationTokenCreate) => assignmentIntegrationsApi.issue(data),
     onSuccess: (value) => {
       setSecret(value.token);
-      setForm({ name: '', days: '' });
+      setForm({ integration_name: '', description: '', requested_by: '', days: '' });
       onClose();
       void refresh();
+      void queryClient.invalidateQueries({ queryKey: qk.assignmentIntegrations.subjects });
     },
     onError: () => showError('Не удалось выпустить токен'),
   });
   const revoke = useMutation({
-    mutationFn: (tokenId: string) => assignmentIntegrationsApi.revoke(integrationId, tokenId),
+    mutationFn: (tokenId: string) => assignmentIntegrationsApi.revoke(tokenId),
     onSuccess: () => {
       setToRevoke(null);
       void refresh();
@@ -77,9 +89,12 @@ export function IntegrationTokensPanel({
     onError: () => showError('Не удалось отозвать токен'),
   });
   const days = String(form.days ?? '').trim() === '' ? null : Number(form.days);
-  const valid = Boolean(form.name.trim()) && (days === null || (Number.isInteger(days) && days >= 1 && days <= 3650));
+  const valid = Boolean(form.integration_name.trim() && form.description.trim() && form.requested_by.trim()) && (days === null || (Number.isInteger(days) && days >= 1 && days <= 3650));
   const columns: DataTableColumn<IntegrationToken>[] = [
-    { key: 'name', label: 'Название' },
+    { key: 'integration_id', label: 'Интеграция', render: row => subjectById.get(row.integration_id)?.name },
+    { key: 'source', label: 'Ключ callback', render: row => <code>{subjectById.get(row.integration_id)?.source}</code> },
+    { key: 'description', label: 'Описание' },
+    { key: 'requested_by', label: 'Кто запросил' },
     { key: 'token_prefix', label: 'Токен', render: (row) => <code>{row.token_prefix}…</code> },
     {
       key: 'is_active', label: 'Статус',
@@ -107,7 +122,14 @@ export function IntegrationTokensPanel({
         title="Выпустить токен"
         size="md"
         onClose={() => { if (!issue.isPending) onClose(); }}
-        onSubmit={() => { if (valid) issue.mutate({ name: form.name.trim(), expires_days: days }); }}
+        onSubmit={() => {
+          if (valid) issue.mutate({
+            integration_name: form.integration_name.trim(),
+            description: form.description.trim(),
+            requested_by: form.requested_by.trim(),
+            expires_days: days,
+          });
+        }}
         saving={issue.isPending}
         submitDisabled={!valid}
         submitLabel="Выпустить"
@@ -141,7 +163,7 @@ export function IntegrationTokensPanel({
       <ConfirmDialog
         open={Boolean(toRevoke)}
         title="Отозвать токен?"
-        message={`Запросы с токеном «${toRevoke?.name ?? ''}» будут отклонены.`}
+        message={`Запросы с токеном «${toRevoke ? subjectById.get(toRevoke.integration_id)?.name ?? '' : ''}» будут отклонены.`}
         confirmLabel="Отозвать"
         cancelLabel="Отмена"
         variant="danger"

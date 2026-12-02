@@ -12,9 +12,11 @@ from typing import Optional, List, Dict, Any
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, RbacRuleNotFoundError, RbacRuleDuplicateError, ValidationError
+from app.models.assignment_integration import AssignmentIntegration
 from app.models.rbac import RbacRule, RbacLevel, ResourceType, RbacEffect
 from app.models.tenant import Tenants
 from app.repositories.rbac_repository import RbacRuleRepository
@@ -50,13 +52,16 @@ class RbacService:
         owner_tenant_id: Optional[UUID] = None,
         owner_platform: bool = False,
         created_by_user_id: Optional[UUID] = None,
+        owner_integration_id: UUID | None = None,
     ) -> RbacRule:
         self._validate_owner_binding(
             level=level,
             owner_user_id=owner_user_id,
             owner_tenant_id=owner_tenant_id,
             owner_platform=owner_platform,
+            owner_integration_id=owner_integration_id,
         )
+        await self._validate_integration(owner_integration_id)
         await self._validate_resource_binding(resource_type, resource_id)
 
         rule = RbacRule(
@@ -64,15 +69,20 @@ class RbacService:
             owner_user_id=owner_user_id,
             owner_tenant_id=owner_tenant_id,
             owner_platform=owner_platform,
+            owner_integration_id=owner_integration_id,
             resource_type=resource_type,
             resource_id=resource_id,
             effect=effect,
             created_by_user_id=created_by_user_id,
         )
-        result = await self.rule_repo.create(rule)
-        owner = "platform" if owner_platform else (
-            f"user:{owner_user_id}" if owner_user_id else f"tenant:{owner_tenant_id}"
-        )
+        try:
+            result = await self.rule_repo.create(rule)
+        except IntegrityError as exc:
+            if owner_integration_id and getattr(exc.orig, "sqlstate", None) == "23505":
+                raise RbacRuleDuplicateError("A rule already exists for this integration and resource") from exc
+            raise
+        owner_id = owner_integration_id or owner_user_id or owner_tenant_id
+        owner = f"{level}:{owner_id}" if owner_id else level
         logger.info(
             f"Created RBAC rule: {owner}:{resource_type}:{resource_id}={effect}"
         )
@@ -85,20 +95,23 @@ class RbacService:
         owner_user_id: Optional[UUID],
         owner_tenant_id: Optional[UUID],
         owner_platform: Optional[bool],
+        owner_integration_id: UUID | None = None,
     ) -> None:
         """Require the owner columns to match the rule's declared level."""
-        if level not in {item.value for item in RbacLevel}:
+        bindings = {
+            "platform": owner_platform is True,
+            "tenant": owner_tenant_id is not None,
+            "user": owner_user_id is not None,
+            "integration": owner_integration_id is not None,
+        }
+        if level not in bindings:
             raise ValidationError("invalid_level")
-        if level == RbacLevel.PLATFORM.value:
-            if owner_user_id is not None or owner_tenant_id is not None or owner_platform is not True:
-                raise ValidationError("invalid_owner_for_platform_level")
-            return
-        if level == RbacLevel.TENANT.value:
-            if owner_tenant_id is None or owner_user_id is not None or owner_platform is True:
-                raise ValidationError("tenant_owner_required")
-            return
-        if owner_user_id is None or owner_tenant_id is not None or owner_platform is True:
-            raise ValidationError("user_owner_required")
+        if not bindings[level] or sum(bindings.values()) != 1:
+            raise ValidationError("invalid_owner_for_platform_level" if level == "platform" else f"{level}_owner_required")
+
+    async def _validate_integration(self, integration_id: UUID | None) -> None:
+        if integration_id is not None and await self.session.get(AssignmentIntegration, integration_id) is None:
+            raise NotFoundError("Integration not found")
 
     async def update_rule(
         self,
@@ -110,36 +123,26 @@ class RbacService:
         owner_user_id: Optional[UUID] = None,
         owner_tenant_id: Optional[UUID] = None,
         owner_platform: Optional[bool] = None,
+        owner_integration_id: UUID | None = None,
     ) -> RbacRule:
         """Update rule fields and, when requested, its owner scope."""
         rule = await self.get_rule(rule_id)
         if getattr(rule, "lifecycle_status", "active") != "active":
             raise ValidationError("deprecated")
 
-        owner_fields_sent = any(value is not None for value in (owner_user_id, owner_tenant_id, owner_platform))
+        owner_fields_sent = any(value is not None for value in (owner_user_id, owner_tenant_id, owner_platform, owner_integration_id))
         if level is None and owner_fields_sent:
             raise ValidationError("level_required_when_changing_owner")
         if level is not None:
-            if level not in {item.value for item in RbacLevel}:
-                raise ValidationError("invalid_level")
-            if level == RbacLevel.PLATFORM.value:
-                if owner_user_id is not None or owner_tenant_id is not None or owner_platform is False:
-                    raise ValidationError("invalid_owner_for_platform_level")
-                rule.owner_user_id = None
-                rule.owner_tenant_id = None
-                rule.owner_platform = True
-            elif level == RbacLevel.TENANT.value:
-                if owner_tenant_id is None or owner_user_id is not None or owner_platform is True:
-                    raise ValidationError("tenant_owner_required")
-                rule.owner_user_id = None
-                rule.owner_tenant_id = owner_tenant_id
-                rule.owner_platform = False
-            else:
-                if owner_user_id is None or owner_tenant_id is not None or owner_platform is True:
-                    raise ValidationError("user_owner_required")
-                rule.owner_user_id = owner_user_id
-                rule.owner_tenant_id = None
-                rule.owner_platform = False
+            platform = level == "platform" if owner_platform is None else owner_platform
+            self._validate_owner_binding(level=level, owner_user_id=owner_user_id,
+                                         owner_tenant_id=owner_tenant_id, owner_platform=platform,
+                                         owner_integration_id=owner_integration_id)
+            await self._validate_integration(owner_integration_id)
+            rule.owner_user_id = owner_user_id
+            rule.owner_tenant_id = owner_tenant_id
+            rule.owner_integration_id = owner_integration_id
+            rule.owner_platform = platform
             rule.level = level
         next_resource_type = resource_type or rule.resource_type
         next_resource_id = resource_id or rule.resource_id
@@ -157,6 +160,7 @@ class RbacService:
             RbacRule.level == rule.level,
             RbacRule.owner_user_id == rule.owner_user_id,
             RbacRule.owner_tenant_id == rule.owner_tenant_id,
+            RbacRule.owner_integration_id == rule.owner_integration_id,
             RbacRule.owner_platform == rule.owner_platform,
             RbacRule.resource_type == rule.resource_type,
             RbacRule.resource_id == rule.resource_id,
@@ -183,6 +187,7 @@ class RbacService:
         owner_user_id: Optional[UUID] = None,
         owner_tenant_id: Optional[UUID] = None,
         owner_platform: Optional[bool] = None,
+        owner_integration_id: UUID | None = None,
         resource_type: Optional[str] = None,
         resource_id: Optional[UUID] = None,
         effect: Optional[str] = None,
@@ -195,6 +200,7 @@ class RbacService:
             owner_user_id=owner_user_id,
             owner_tenant_id=owner_tenant_id,
             owner_platform=owner_platform,
+            owner_integration_id=owner_integration_id,
             resource_type=resource_type,
             resource_id=resource_id,
             effect=effect,
@@ -224,6 +230,17 @@ class RbacService:
         )
 
     async def explain_access(self, request: ExplainAccessRequest) -> ExplainAccessResponse:
+        if request.integration_id is not None:
+            integration = await self.session.get(AssignmentIntegration, request.integration_id)
+            if integration is None:
+                raise NotFoundError("Integration not found")
+            rules = await self.rule_repo.list_by_integration(integration.id) if integration.is_active else []
+            rule = next((item for item in rules if item.resource_type == request.resource_type
+                         and item.resource_id == request.resource_id), None)
+            layer = AccessDecisionLayer(level="integration", owner_name=integration.name,
+                                        rule_id=rule.id if rule else None, effect=rule.effect if rule else None)
+            return ExplainAccessResponse(effect=layer.effect or RbacEffect.DENY,
+                                         layers=[layer, AccessDecisionLayer(level="default", effect=RbacEffect.DENY)])
         tenant_id = request.tenant_id
         owner_names = {}
         if request.user_id is not None:
@@ -291,6 +308,7 @@ class RbacService:
         owner_user_id: Optional[UUID] = None,
         owner_tenant_id: Optional[UUID] = None,
         owner_platform: Optional[bool] = None,
+        owner_integration_id: UUID | None = None,
         resource_type: Optional[str] = None,
         resource_id: Optional[UUID] = None,
         effect: Optional[str] = None,
@@ -306,6 +324,7 @@ class RbacService:
             owner_user_id=owner_user_id,
             owner_tenant_id=owner_tenant_id,
             owner_platform=owner_platform,
+            owner_integration_id=owner_integration_id,
             resource_type=resource_type,
             resource_id=resource_id,
             effect=effect,
@@ -337,6 +356,7 @@ class RbacService:
         }
         owner_user_ids: set = set()
         owner_tenant_ids: set = set()
+        integration_ids = {rule.owner_integration_id for rule in rules if rule.owner_integration_id}
         created_by_user_ids: set = set()
 
         for rule in rules:
@@ -370,6 +390,12 @@ class RbacService:
             result = await self.session.execute(stmt)
             owner_map.update({row[0]: row[1] for row in result.all()})
 
+        if integration_ids:
+            result = await self.session.execute(select(AssignmentIntegration.id, AssignmentIntegration.name).where(
+                AssignmentIntegration.id.in_(integration_ids),
+            ))
+            owner_map.update(dict(result.all()))
+
         created_by_map: Dict[UUID, str] = {}
         if created_by_user_ids:
             stmt = select(Users.id, Users.login).where(Users.id.in_(created_by_user_ids))
@@ -390,6 +416,8 @@ class RbacService:
 
             if rule.owner_platform:
                 owner_name = "Platform"
+            elif rule.owner_integration_id:
+                owner_name = owner_map.get(rule.owner_integration_id, "Интеграция")
             elif rule.owner_user_id:
                 owner_name = owner_map.get(rule.owner_user_id, "Пользователь")
             elif rule.owner_tenant_id:
@@ -405,6 +433,7 @@ class RbacService:
                     "user_id": str(rule.owner_user_id) if rule.owner_user_id else None,
                     "tenant_id": str(rule.owner_tenant_id) if rule.owner_tenant_id else None,
                     "platform": rule.owner_platform,
+                    "integration_id": str(rule.owner_integration_id) if rule.owner_integration_id else None,
                 },
                 "resource": {
                     "type": rule.resource_type,

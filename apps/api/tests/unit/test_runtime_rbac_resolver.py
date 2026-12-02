@@ -107,3 +107,25 @@ def test_runtime_rbac_resolver_checks_collection_permissions():
 
     assert resolver.is_collection_allowed(perms, "collection.allowed") is True
     assert resolver.is_collection_allowed(perms, "collection.denied") is False
+
+
+def test_integration_planner_only_lists_explicitly_allowed_agents(monkeypatch):
+    monkeypatch.setattr(
+        "app.agents.runtime_rbac_resolver.get_settings",
+        lambda: SimpleNamespace(ENV="local", RUNTIME_RBAC_ALLOW_UNDEFINED=True),
+    )
+    resolver = RuntimeRbacResolver(permission_service=SimpleNamespace())
+    permissions = EffectivePermissions(
+        integration_only=True,
+        agent_permissions={"allowed": True, "denied": False},
+    )
+
+    allowed, denied = resolver.filter_agents_by_slug(
+        ["allowed", "denied", "unconfigured"],
+        effective_permissions=permissions,
+        slug_getter=str,
+        default_allow=True,
+    )
+
+    assert allowed == ["allowed"]
+    assert denied == ["denied", "unconfigured"]

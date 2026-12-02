@@ -4,7 +4,7 @@ import { apiRequest } from './http';
 // TYPES
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type RbacLevel = 'platform' | 'tenant' | 'user';
+export type RbacLevel = 'platform' | 'tenant' | 'user' | 'integration';
 export type ResourceType = 'agent' | 'tool' | 'instance';
 export type RbacEffect = 'allow' | 'deny';
 
@@ -13,6 +13,7 @@ export interface RbacRule {
   level: RbacLevel;
   owner_user_id?: string | null;
   owner_tenant_id?: string | null;
+  owner_integration_id?: string | null;
   owner_platform: boolean;
   resource_type: ResourceType;
   resource_id: string;
@@ -31,6 +32,7 @@ export interface RbacRuleCreate {
   effect: RbacEffect;
   owner_user_id?: string | null;
   owner_tenant_id?: string | null;
+  owner_integration_id?: string | null;
   owner_platform?: boolean;
 }
 
@@ -41,12 +43,14 @@ export interface RbacRuleUpdate {
   resource_id?: string;
   owner_user_id?: string | null;
   owner_tenant_id?: string | null;
+  owner_integration_id?: string | null;
   owner_platform?: boolean;
 }
 
 export interface ExplainAccessRequest {
   user_id?: string;
   tenant_id?: string;
+  integration_id?: string;
   resource_type: ResourceType | 'collection' | 'operation';
   resource_id: string;
 }
@@ -70,6 +74,7 @@ interface EnrichedOwnerInfo {
   name: string;
   user_id?: string | null;
   tenant_id?: string | null;
+  integration_id?: string | null;
   platform: boolean;
 }
 
@@ -97,6 +102,7 @@ export interface EnrichedRulesFilters {
   level?: RbacLevel;
   owner_user_id?: string;
   owner_tenant_id?: string;
+  owner_integration_id?: string;
   owner_platform?: boolean;
   resource_type?: ResourceType;
   resource_id?: string;
@@ -150,6 +156,7 @@ export const rbacApi = {
     if (params.level) sp.set('level', params.level);
     if (params.owner_user_id) sp.set('owner_user_id', params.owner_user_id);
     if (params.owner_tenant_id) sp.set('owner_tenant_id', params.owner_tenant_id);
+    if (params.owner_integration_id) sp.set('owner_integration_id', params.owner_integration_id);
     if (params.owner_platform !== undefined) sp.set('owner_platform', String(params.owner_platform));
     if (params.resource_type) sp.set('resource_type', params.resource_type);
     if (params.resource_id) sp.set('resource_id', params.resource_id);

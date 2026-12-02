@@ -4,12 +4,14 @@ export const RBAC_LEVEL_LABELS: Record<RbacLevel, string> = {
   platform: 'Платформа',
   tenant: 'Рабочая группа',
   user: 'Пользователь',
+  integration: 'Интеграция',
 };
 
 export const RBAC_LEVEL_TONES: Record<RbacLevel, 'info' | 'warn' | 'neutral'> = {
   platform: 'info',
   tenant: 'warn',
   user: 'neutral',
+  integration: 'neutral',
 };
 
 export const RBAC_EFFECT_LABELS: Record<RbacEffect, string> = {

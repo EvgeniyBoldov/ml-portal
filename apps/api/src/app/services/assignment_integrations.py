@@ -1,12 +1,16 @@
 from datetime import datetime, timedelta, timezone
 import re
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import func, select, text
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.bearer_tokens import issue_token, token_matches
 from app.models.assignment_integration import AssignmentIntegration, AssignmentIntegrationToken
+from app.models.tenant import UserTenants
+from app.models.user import Users
+from app.repositories.tenants_repo import AsyncTenantsRepository
 from app.repositories.assignment_integrations import AssignmentIntegrationsRepository
 
 TOKEN_PREFIX = "mlp_int_"
@@ -22,22 +26,7 @@ class AssignmentIntegrationsService:
         self.session = session
         self.repo = AssignmentIntegrationsRepository(session)
 
-    async def save(
-        self, integration: AssignmentIntegration, *, name: str, is_active: bool,
-    ) -> AssignmentIntegration:
-        integration.name = name
-        integration.is_active = is_active
-        self.session.add(integration)
-        try:
-            await self.session.flush()
-        except IntegrityError as exc:
-            if getattr(exc.orig, "sqlstate", None) == "23505":
-                raise DuplicateIntegrationSource("Интеграция с таким идентификатором уже существует") from exc
-            raise
-        await self.session.refresh(integration)
-        return integration
-
-    async def issue(
+    async def _issue(
         self, integration_id: UUID, name: str, expires_days: int | None,
     ) -> tuple[AssignmentIntegrationToken, str]:
         token_id, raw, digest = issue_token(TOKEN_PREFIX)
@@ -51,21 +40,63 @@ class AssignmentIntegrationsService:
         await self.session.refresh(token)
         return token, raw
 
+    async def issue_for_name(
+        self, name: str, description: str, requested_by: str, expires_days: int | None,
+    ) -> tuple[AssignmentIntegration, AssignmentIntegrationToken, str]:
+        await self.session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:name, 0))"),
+                                   {"name": f"integration-token:{name.lower()}"})
+        matches = (await self.session.scalars(select(AssignmentIntegration).where(
+            func.lower(AssignmentIntegration.name) == name.lower(),
+        ).limit(2))).all()
+        if len(matches) > 1:
+            raise DuplicateIntegrationSource("Имя интеграции должно быть уникальным")
+        integration = matches[0] if matches else AssignmentIntegration(name=name, source=uuid4().hex)
+        if matches and not integration.is_active:
+            raise ValueError("Интеграция отключена")
+        self.session.add(integration)
+        await self.session.flush()
+        token, raw = await self._issue(integration.id, name, expires_days)
+        token.description = description
+        token.requested_by = requested_by
+        return integration, token, raw
+
+    async def ensure_runtime_owner(self, integration: AssignmentIntegration) -> UUID:
+        # The execution ledger requires a user FK. This account has no login credentials.
+        row = await self.session.scalar(select(AssignmentIntegration).where(
+            AssignmentIntegration.id == integration.id,
+        ).with_for_update().execution_options(populate_existing=True))
+        if row is None or not row.is_active:
+            raise ValueError("Integration is inactive")
+        if row.runtime_user_id is None:
+            tenant = await AsyncTenantsRepository(self.session).get_platform_default()
+            if tenant is None or not tenant.is_active or tenant.lifecycle_status == "deprecated":
+                raise ValueError("Integration requires an active default tenant")
+            owner = Users(login=f"@integration:{row.id}", auth_provider="integration")
+            self.session.add(owner)
+            await self.session.flush()
+            self.session.add(UserTenants(user_id=owner.id, tenant_id=tenant.id, is_default=True))
+            row.runtime_user_id = owner.id
+            await self.session.flush()
+        return row.runtime_user_id
+
     async def revoke(self, token: AssignmentIntegrationToken) -> None:
         token.is_active = False
         await self.session.flush()
 
-    async def authenticate(self, integration: AssignmentIntegration, raw: str) -> bool:
+    async def authenticate(self, raw: str) -> AssignmentIntegration | None:
         match = TOKEN_PATTERN.fullmatch(raw)
-        if not integration.is_active or match is None:
-            return False
-        token = await self.repo.token(integration.id, UUID(hex=match[1]))
+        if match is None:
+            return None
+        token = await self.session.get(AssignmentIntegrationToken, UUID(hex=match[1]))
         now = datetime.now(timezone.utc)
         if (
             token is None or not token.is_active
             or (token.expires_at is not None and token.expires_at <= now)
             or not token_matches(raw, token.token_hash)
         ):
-            return False
+            return None
+        integration = await self.session.get(AssignmentIntegration, token.integration_id)
+        if integration is None or not integration.is_active:
+            return None
         token.last_used_at = now
-        return True
+        return integration

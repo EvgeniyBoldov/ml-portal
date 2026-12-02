@@ -48,6 +48,12 @@ class RbacRuleRepository:
         result = await self.session.execute(stmt)
         return list(result.scalars().all())
 
+    async def list_by_integration(self, integration_id: UUID) -> list[RbacRule]:
+        return list(await self.session.scalars(select(RbacRule).where(
+            RbacRule.owner_integration_id == integration_id,
+            RbacRule.lifecycle_status == "active",
+        )))
+
     async def list_by_tenant(
         self,
         tenant_id: UUID,
@@ -158,6 +164,7 @@ class RbacRuleRepository:
         level: Optional[str] = None,
         owner_user_id: Optional[UUID] = None,
         owner_tenant_id: Optional[UUID] = None,
+        owner_integration_id: Optional[UUID] = None,
         owner_platform: Optional[bool] = None,
         resource_type: Optional[str] = None,
         resource_id: Optional[UUID] = None,
@@ -174,6 +181,8 @@ class RbacRuleRepository:
             stmt = stmt.where(RbacRule.owner_user_id == owner_user_id)
         if owner_tenant_id is not None:
             stmt = stmt.where(RbacRule.owner_tenant_id == owner_tenant_id)
+        if owner_integration_id is not None:
+            stmt = stmt.where(RbacRule.owner_integration_id == owner_integration_id)
         if owner_platform is not None:
             stmt = stmt.where(RbacRule.owner_platform == owner_platform)
         if resource_type:

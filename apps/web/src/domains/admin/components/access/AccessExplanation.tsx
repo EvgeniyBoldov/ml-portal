@@ -11,6 +11,7 @@ import styles from './AccessExplanation.module.css';
 
 const sourceLabels = {
   user: 'Личное правило',
+  integration: 'Правило интеграции',
   tenant: 'Правило рабочей группы',
   platform: 'Правило платформы',
   default: 'Системное правило по умолчанию',

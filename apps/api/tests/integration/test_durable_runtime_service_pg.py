@@ -456,18 +456,16 @@ async def test_assignment_identity_and_separate_reply_connector(database, monkey
         assert (await client.get(f"{listing}/{ordinary.run_id}")).status_code == 404
 
 
-async def test_admin_integration_tokens_control_assignment_access(database, monkeypatch):
-    from types import SimpleNamespace
-
+async def test_admin_integration_tokens_issue_list_and_revoke(database):
     import httpx
-    from fastapi import Depends, FastAPI
-    from pydantic import SecretStr
+    from fastapi import FastAPI
 
     from app.api.deps import db_uow, require_admin
-    from app.api.v1.routers import external_assignments
+    from app.api.v1.routers.a2a import Principal
     from app.api.v1.routers.admin import assignment_integrations
 
     sessions = async_sessionmaker(database, expire_on_commit=False)
+
     async def transaction():
         async with sessions.begin() as session:
             yield session
@@ -476,39 +474,26 @@ async def test_admin_integration_tokens_control_assignment_access(database, monk
     app.include_router(assignment_integrations.router, prefix="/admin")
     app.dependency_overrides[db_uow] = transaction
     app.dependency_overrides[require_admin] = lambda: None
-    monkeypatch.setattr(external_assignments, "get_settings", lambda: SimpleNamespace(
-        ASSIGNMENT_CONNECTOR_TOKENS={"clouds:express": SecretStr("old-secret")},
-    ))
 
     @app.get("/check")
-    async def check_connector(principal=Depends(external_assignments.authenticate_connector)):
-        return principal.key
+    async def check(principal: Principal):
+        return principal.namespace
 
-    headers = {"X-Assignment-Connector": "clouds:express", "Authorization": "Bearer old-secret"}
-    base = "/admin/integrations"
-    data = {"name": "Clouds", "source": "clouds:express"}
+    base = "/admin/integration-tokens"
+    data = {"integration_name": "Clouds", "description": "Test", "requested_by": "Requester", "expires_days": 1}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
-        assert (await client.get("/check", headers=headers)).status_code == 200
-        created = await client.post(base, json=data)
-        assert created.status_code == 201, created.text
-        assert "connector_id" not in created.json()
-        assert (await client.post(base, json=data)).status_code == 409
-        assert (await client.get("/check", headers=headers)).status_code == 401
-
-        path = f"{base}/{created.json()['id']}"
-        issued = await client.post(f"{path}/tokens", json={"name": "Clouds", "expires_days": 1})
+        issued = await client.post(base, json=data)
         assert issued.status_code == 201, issued.text
         assert issued.headers["Cache-Control"] == "no-store"
         token = issued.json()
-        headers["Authorization"] = f"Bearer {token['token']}"
-        assert (await client.get("/check", headers=headers)).json() == "clouds:express"
-        assert (await client.get("/check", headers={**headers, "X-Assignment-Connector": "clouds:other"})).status_code == 401
-        listed = (await client.get(f"{path}/tokens")).json()[0]
+        headers = {"Authorization": f"Bearer {token['token']}"}
+        assert (await client.get("/check", headers=headers)).json() == f"integration:{token['integration_id']}"
+        listed = (await client.get(base)).json()[0]
         assert "token" not in listed and "token_hash" not in listed
+        assert listed["description"] == data["description"]
+        assert listed["requested_by"] == data["requested_by"]
         assert listed["last_used_at"]
-
-        assert (await client.put(path, json={**data, "is_active": False})).status_code == 200
-        assert (await client.get("/check", headers=headers)).status_code == 401
-        assert (await client.put(path, json={**data, "is_active": True})).status_code == 200
-        assert (await client.delete(f"{path}/tokens/{token['id']}")).status_code == 204
+        subjects = (await client.get(f"{base}/subjects")).json()
+        assert [(item["id"], item["name"]) for item in subjects] == [(token["integration_id"], "Clouds")]
+        assert (await client.delete(f"{base}/{token['id']}")).status_code == 204
         assert (await client.get("/check", headers=headers)).status_code == 401

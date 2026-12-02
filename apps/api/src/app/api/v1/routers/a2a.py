@@ -1,24 +1,26 @@
 """Shared task interface for platform runs and direct agent invocations."""
 import logging
+from dataclasses import dataclass
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Path, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, JsonValue, StringConstraints, ValidationError
+from fastapi.security import HTTPAuthorizationCredentials
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, ValidationError
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.api.deps import get_llm_client
-from app.api.v1.routers.external_assignments import Principal, Session, _user, authorize_assignment_route
+from app.api.deps import bearer_security, db_uow, get_bearer_user, get_llm_client
 from app.core.config import get_settings
 from app.core.exceptions import APIError, AgentNotFoundError, AppError
 from app.core.middleware import get_request_id
 from app.models.agent import AgentLaunchMode, agent_launch_modes
 from app.models.durable_runtime import DurableRuntimeEvent
 from app.repositories.api_tokens_repo import ApiTokensRepository
-from app.repositories.assignment_integrations import AssignmentIntegrationsRepository
+from app.models.assignment_integration import AssignmentIntegration
 from app.repositories.shadow_invocation_repository import ShadowInvocationRepository
 from app.schemas.durable_runtime import AdmitRunRequest
 from app.schemas.external_assignment import AssignmentData, Connector, DeliveryConnector, ExternalUser
@@ -31,10 +33,7 @@ from app.services.durable_runtime_integration_service import (
     DurableRuntimeIntegrationService,
     a2a_task_key,
 )
-from app.services.external_assignment_identity_service import (
-    AssignmentIdentityNotLinked,
-    ExternalAssignmentIdentityService,
-)
+from app.services.assignment_integrations import AssignmentIntegrationsService, TOKEN_PREFIX
 from app.services.shadow_agent_service import ShadowAgentService
 from app.services.shadow_invocation_service import ShadowInvocationService
 
@@ -50,9 +49,9 @@ class A2ATaskRoute(APIRoute):
         async def handle(request: Request) -> Response:
             request_id = (get_request_id(request) or "")[:255]
             logger.info(
-                "a2a_task_request_received request_id=%r connector_header=%r "
+                "a2a_task_request_received request_id=%r "
                 "content_type=%r content_length=%r authorization_present=%s",
-                request_id, request.headers.get("X-Assignment-Connector", "")[:255],
+                request_id,
                 request.headers.get("Content-Type", "")[:100],
                 request.headers.get("Content-Length", "")[:20],
                 "Authorization" in request.headers,
@@ -102,6 +101,7 @@ class A2ATaskRoute(APIRoute):
 
 
 router = APIRouter(prefix="/a2a", tags=["a2a"], route_class=A2ATaskRoute)
+Session = Annotated[AsyncSession, Depends(db_uow)]
 TaskIdentifier = Annotated[str, StringConstraints(min_length=1, max_length=255, pattern=r"\S")]
 AgentSlug = Annotated[str, StringConstraints(strip_whitespace=True, max_length=255)]
 
@@ -121,9 +121,10 @@ class TaskRequest(BaseModel):
 
     task_id: TaskIdentifier
     conversation_id: TaskIdentifier
-    source: Connector
+    # Older gateways still send source. The bearer principal owns the task.
+    source: Connector | None = Field(default=None, exclude=True)
     reply_to: DeliveryConnector | None = None
-    user: TaskUser
+    user: TaskUser | None = None
     agent: AgentSlug | None = None
     scope_keys: MemoryScopeKeys | None = None
     data: dict[str, JsonValue]
@@ -146,23 +147,31 @@ class TaskState(AcceptedTask):
     error: TaskError | None = None
 
 
-async def _resolve_task_user(session: Session, principal: Connector, identity: TaskUser):
-    """Resolve the user whose RBAC rights apply to the admitted task.
+@dataclass(frozen=True)
+class TaskPrincipal:
+    namespace: str
+    owner_id: UUID | None
+    integration: AssignmentIntegration | None = None
 
-    Integration keys trust the task envelope: the initiator's confirmed mail
-    selects the platform user, and agent/source RBAC is validated for that user
-    instead of the connector the request was authenticated with. Static
-    connector tokens keep the identity-link mechanism; a task without a mail
-    falls back to it as well.
-    """
-    integration = await AssignmentIntegrationsRepository(session).by_source(principal.key)
-    mail = (identity.mail or "").strip().lower()
-    if integration is None or not mail:
-        return await _user(session, principal, identity, allow_link=True)
-    try:
-        return await ExternalAssignmentIdentityService(session).resolve_by_mail(principal, identity)
-    except AssignmentIdentityNotLinked as exc:
-        raise HTTPException(403, detail={"code": "identity_not_linked"}) from exc
+
+async def authenticate_task(
+    request: Request, session: Session,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_security)],
+) -> TaskPrincipal:
+    error = HTTPException(401, "Invalid A2A credentials", headers={"WWW-Authenticate": "Bearer"})
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise error
+    token = credentials.credentials
+    if token.startswith(TOKEN_PREFIX):
+        integration = await AssignmentIntegrationsService(session).authenticate(token)
+        if integration is None:
+            raise error
+        return TaskPrincipal(f"integration:{integration.id}", integration.runtime_user_id, integration)
+    user = await get_bearer_user(request, credentials)
+    return TaskPrincipal(f"user:{user.id}", UUID(user.id))
+
+
+Principal = Annotated[TaskPrincipal, Depends(authenticate_task)]
 
 
 async def _launchable_agent_slug(session: Session, slug: str | None) -> str | None:
@@ -186,15 +195,6 @@ async def _launchable_agent_slug(session: Session, slug: str | None) -> str | No
 async def admit_task(body: TaskRequest, session: Session, principal: Principal, request: Request) -> AcceptedTask:
     request.state.a2a_task_id = body.task_id
     request_id = (get_request_id(request) or "")[:255]
-    logger.info(
-        "a2a_task_envelope request_id=%r task_id=%r conversation_id=%r source=%r principal=%r "
-        "agent=%r reply_to=%r has_clouds_id=%s has_mail=%s has_scope_keys=%s has_text=%s",
-        request_id, body.task_id, body.conversation_id, body.source.key, principal.key,
-        body.agent, body.reply_to.key if body.reply_to is not None else None,
-        body.user.clouds is not None, bool(body.user.mail), body.scope_keys is not None, "text" in body.data,
-    )
-    if principal != body.source:
-        raise HTTPException(403, detail={"code": "source_not_allowed"})
     launch_slug = await _launchable_agent_slug(session, body.agent)
     direct = launch_slug is not None
     logger.info("a2a_task_target request_id=%r direct=%s agent=%r", request_id, direct, launch_slug)
@@ -207,17 +207,28 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
         if body.scope_keys is not None:
             raise HTTPException(422, "scope_keys is supported for direct agent tasks")
         if body.reply_to is not None:
-            await authorize_assignment_route(session, principal, body.source, body.reply_to)
+            integration = principal.integration
+            if integration is None or body.reply_to.key not in settings.ASSIGNMENT_REPLY_ROUTES.get(
+                integration.source, [integration.source],
+            ):
+                raise HTTPException(403, detail={"code": "reply_channel_not_allowed"})
             if body.reply_to.key not in settings.A2A_RESULT_ROUTES:
                 raise HTTPException(503, detail={"code": "a2a_result_route_unavailable"})
 
-    user = await _resolve_task_user(session, principal, body.user)
-    tenant_ids = await ApiTokensRepository(session).active_tenant_ids(user.id)
+    owner_id = principal.owner_id
+    if principal.integration is not None:
+        try:
+            owner_id = await AssignmentIntegrationsService(session).ensure_runtime_owner(principal.integration)
+        except ValueError as exc:
+            raise HTTPException(403, detail={"code": "tenant_required"}) from exc
+    if owner_id is None:
+        raise HTTPException(403, detail={"code": "tenant_required"})
+    tenant_ids = await ApiTokensRepository(session).active_tenant_ids(owner_id)
     if not tenant_ids:
         raise HTTPException(403, detail={"code": "tenant_required"})
     tenant_id = UUID(tenant_ids[0])
     service = DurableRuntimeIntegrationService(session)
-    key = a2a_task_key(principal.key, body.task_id)
+    key = a2a_task_key(principal.namespace, body.task_id)
     await service.runs.lock_admission_key(key)
     invocation = await ShadowInvocationRepository(session).by_a2a_key(key)
 
@@ -225,14 +236,14 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
         payload = ShadowAgentRequest(agent=launch_slug, data=body.data, scope_keys=body.scope_keys)
         context = body.model_dump(mode="json", exclude={"data", "scope_keys"})
         if invocation is not None:
-            if (invocation.a2a_context != context or invocation.user_id != user.id
+            if (invocation.a2a_context != context or invocation.user_id != owner_id
                     or invocation.request_fingerprint != ShadowInvocationService.request_fingerprint(payload)):
                 raise HTTPException(409, "Task ID was already used with different content")
         elif await service.runs.get_run_by_admission_key(key) is not None:
             raise HTTPException(409, "Task ID was already used with another target")
         else:
             await ShadowInvocationService(session, ShadowAgentService(session, get_llm_client())).enqueue(
-                payload, user_id=user.id, tenant_id=tenant_id, scopes=[], request_id=key,
+                payload, user_id=owner_id, tenant_id=tenant_id, scopes=[], request_id=key,
                 a2a_key=key, a2a_context=context,
             )
     else:
@@ -246,8 +257,8 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
                 timezone=data.timezone,
                 referenced_context=data.referenced_context,
                 address={
-                    "integration_id": principal.key,
-                    "workspace_id": principal.id,
+                    "integration_id": principal.namespace,
+                    "workspace_id": principal.namespace,
                     "conversation_id": body.conversation_id,
                     "thread_id": body.task_id,
                     "source_message_id": body.task_id,
@@ -265,25 +276,23 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
             )
             raise HTTPException(422, "Invalid platform task data") from exc
 
-        # Keep the envelope compatible with platform tasks admitted before the agent
-        # field routing was added: the planner path ignores the requested slug.
+        # The planner resolves its own agent, so the requested slug is not part of its task identity.
         context = body.model_dump(mode="json", exclude={"data", "agent", "scope_keys"})
         try:
             accepted = await service.admit(
-                admission, owner_user_id=user.id, tenant_id=tenant_id, a2a_context=context,
+                admission, owner_user_id=owner_id, tenant_id=tenant_id, a2a_context=context,
             )
         except DurableRuntimeIntegrationConflict as exc:
             raise HTTPException(409, str(exc)) from exc
 
     await session.commit()
     if not direct:
-        logger.info("a2a_task_accepted task_id=%r run_id=%s connector=%s", body.task_id, accepted.run_id, principal.key)
+        logger.info("a2a_task_accepted task_id=%r run_id=%s connector=%s", body.task_id, accepted.run_id, principal.namespace)
     return AcceptedTask(task_id=body.task_id)
 
 
-async def _authorize_read(session: Session, principal: Principal, context: dict, owner: UUID, tenant: str) -> None:
-    user = await _user(session, principal, TaskUser.model_validate(context["user"]))
-    if user.id != owner:
+async def _authorize_read(session: Session, principal: TaskPrincipal, owner: UUID, tenant: str) -> None:
+    if principal.owner_id != owner:
         raise HTTPException(404, "Task not found")
     if tenant not in await ApiTokensRepository(session).active_tenant_ids(owner):
         raise HTTPException(403, detail={"code": "tenant_required"})
@@ -297,11 +306,11 @@ async def get_task(
     response: Response,
 ) -> TaskState:
     response.headers["Cache-Control"] = "no-store"
-    key = a2a_task_key(principal.key, task_id)
+    key = a2a_task_key(principal.namespace, task_id)
     invocation = await ShadowInvocationRepository(session).by_a2a_key(key)
     if invocation is not None:
         context = invocation.a2a_context
-        await _authorize_read(session, principal, context, invocation.user_id, str(invocation.tenant_id))
+        await _authorize_read(session, principal, invocation.user_id, str(invocation.tenant_id))
         identity = {"task_id": task_id, "conversation_id": context["conversation_id"]}
         if invocation.status == "completed":
             return TaskState(**identity, status="succeeded", event_id=str(invocation.id), result=invocation.result)
@@ -315,7 +324,7 @@ async def get_task(
     context = (run.recipient or {}).get("a2a") if run is not None else None
     if not context:
         raise HTTPException(404, "Task not found")
-    await _authorize_read(session, principal, context, run.owner_user_id, run.request_payload["tenant_id"])
+    await _authorize_read(session, principal, run.owner_user_id, run.request_payload["tenant_id"])
     if run.status in {"completed", "failed", "cancelled"}:
         event = await session.scalar(select(DurableRuntimeEvent).where(
             DurableRuntimeEvent.run_id == run.id, DurableRuntimeEvent.kind == run.status,

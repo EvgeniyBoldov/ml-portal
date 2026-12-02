@@ -35,26 +35,22 @@ async def authenticate_connector(
     authorization: Annotated[str | None, Header()] = None,
     x_assignment_connector: Annotated[str | None, Header()] = None,
 ) -> Connector:
-    key = x_assignment_connector or ""
     scheme, _, token = (authorization or "").partition(" ")
     error = HTTPException(401, "Invalid connector credentials", headers={"WWW-Authenticate": "Bearer"})
     if scheme.lower() != "bearer" or not token:
         raise error
+    key = x_assignment_connector or ""
     try:
-        kind, connector_id = key.split(":", 1)
-        connector = Connector(type=kind, id=connector_id)
+        kind, separator, connector_id = key.partition(":")
+        connector = Connector(type=kind, id=connector_id) if separator else Connector(id=kind)
     except ValueError as exc:
         raise error from exc
 
-    service = AssignmentIntegrationsService(session)
-    integration = await service.repo.by_source(key)
-    if integration is not None:
-        if not await service.authenticate(integration, token):
-            raise error
-    else:
-        expected = get_settings().ASSIGNMENT_CONNECTOR_TOKENS.get(key)
-        if expected is None or not compare_digest(token.encode(), expected.get_secret_value().encode()):
-            raise error
+    if await AssignmentIntegrationsService(session).repo.by_source(key) is not None:
+        raise error
+    expected = get_settings().ASSIGNMENT_CONNECTOR_TOKENS.get(key)
+    if expected is None or not compare_digest(token.encode(), expected.get_secret_value().encode()):
+        raise error
     return connector
 
 

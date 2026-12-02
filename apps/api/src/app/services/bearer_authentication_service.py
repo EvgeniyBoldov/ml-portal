@@ -38,7 +38,7 @@ class BearerAuthenticationService:
 
         async with get_session_factory()() as session:
             user = await session.get(Users, user_id)
-            if user is None or not user.is_enabled:
+            if user is None or not user.is_enabled or user.auth_provider == "integration":
                 raise UnauthorizedError("Invalid or inactive user")
             family_claim = payload.get("family_id")
             if family_claim:

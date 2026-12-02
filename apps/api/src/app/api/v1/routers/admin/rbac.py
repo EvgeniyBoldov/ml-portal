@@ -35,6 +35,7 @@ async def list_enriched_rules(
     level: Optional[str] = Query(None, description="Filter by level: platform|tenant|user"),
     owner_user_id: Optional[UUID] = Query(None, description="Filter by owner user_id"),
     owner_tenant_id: Optional[UUID] = Query(None, description="Filter by owner tenant_id"),
+    owner_integration_id: UUID | None = Query(None),
     owner_platform: Optional[bool] = Query(None, description="Filter platform rules"),
     resource_type: Optional[str] = Query(None, description="Filter: agent|tool|instance"),
     resource_id: Optional[UUID] = Query(None, description="Filter by resource id"),
@@ -53,6 +54,7 @@ async def list_enriched_rules(
         level=level,
         owner_user_id=owner_user_id,
         owner_tenant_id=owner_tenant_id,
+        owner_integration_id=owner_integration_id,
         owner_platform=owner_platform,
         resource_type=resource_type,
         resource_id=resource_id,
@@ -87,6 +89,7 @@ async def list_rules(
     level: Optional[str] = Query(None),
     owner_user_id: Optional[UUID] = Query(None),
     owner_tenant_id: Optional[UUID] = Query(None),
+    owner_integration_id: UUID | None = Query(None),
     owner_platform: Optional[bool] = Query(None),
     resource_type: Optional[str] = Query(None),
     resource_id: Optional[UUID] = Query(None),
@@ -103,6 +106,7 @@ async def list_rules(
         level=level,
         owner_user_id=owner_user_id,
         owner_tenant_id=owner_tenant_id,
+        owner_integration_id=owner_integration_id,
         owner_platform=owner_platform,
         resource_type=resource_type,
         resource_id=resource_id,
@@ -129,6 +133,7 @@ async def create_rule(
         effect=data.effect,
         owner_user_id=data.owner_user_id,
         owner_tenant_id=data.owner_tenant_id,
+        owner_integration_id=data.owner_integration_id,
         owner_platform=data.owner_platform,
         created_by_user_id=UUID(user.id) if user.id else None,
     )
@@ -165,6 +170,7 @@ async def update_rule(
         resource_id=data.resource_id,
         owner_user_id=data.owner_user_id,
         owner_tenant_id=data.owner_tenant_id,
+        owner_integration_id=data.owner_integration_id,
         owner_platform=data.owner_platform,
     )
     await db.commit()

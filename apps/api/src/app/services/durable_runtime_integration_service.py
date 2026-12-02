@@ -42,7 +42,7 @@ def integration_event_key(user_id: UUID, integration_id: str, event_id: str, wor
 
 
 def a2a_task_key(source: str, task_id: str) -> str:
-    return hashlib.sha256(f"a2a:{source}:{task_id}".encode()).hexdigest()
+    return hashlib.sha256(json.dumps(["a2a", source, task_id], separators=(",", ":")).encode()).hexdigest()
 
 
 class DurableRuntimeIntegrationService:
