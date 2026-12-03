@@ -24,6 +24,7 @@ import styles from './AccessRulePage.module.css';
 function Inheritance({ rule }: { rule: EnrichedRule }) {
   const request = {
     user_id: rule.owner.user_id ?? undefined,
+    integration_id: rule.owner.integration_id ?? undefined,
     tenant_id: rule.owner.user_id
       ? undefined
       : (rule.owner.tenant_id ?? undefined),

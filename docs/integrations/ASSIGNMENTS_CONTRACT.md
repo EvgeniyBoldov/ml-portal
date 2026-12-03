@@ -17,14 +17,14 @@ HTTPS and both headers:
 
 ```http
 Authorization: Bearer <connector-token>
-X-Assignment-Connector: <type>:<id>
+X-Assignment-Connector: <id> or <type>:<id>
 Content-Type: application/json
 ```
 
 `type` and `id` are lowercase identifiers matching `[a-z0-9][a-z0-9_-]{0,47}`.
-An administrator provisions the connector and token in **Platform settings →
-Integrations**. Tokens belong to one connector; never share them between
-connectors or expose them to a client. The server stores managed tokens hashed.
+For a key without a prefix, omit `type` in the corresponding connector object.
+A deployment administrator configures each connector token in
+`ASSIGNMENT_CONNECTOR_TOKENS`. Tokens belong to one connector.
 The connector key in the header must match the authenticated source and the
 configured identity mapping.
 

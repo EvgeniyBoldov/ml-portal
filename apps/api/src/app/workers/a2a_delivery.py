@@ -6,6 +6,7 @@ import httpx
 
 from app.core.config import get_settings
 from app.models.durable_runtime import DurableRuntimeEvent
+from app.schemas.external_assignment import DeliveryConnector
 from app.services.a2a_results import result_payload
 from app.services.durable_runtime_service import DurableRuntimeService
 from app.workers.session_factory import get_worker_session
@@ -16,8 +17,7 @@ MAX_ATTEMPTS = 8
 
 async def deliver_result(client: httpx.AsyncClient, event: DurableRuntimeEvent) -> None:
     task = event.recipient["a2a"]
-    connector = task["reply_to"]
-    key = f"{connector['type']}:{connector['id']}"
+    key = DeliveryConnector.model_validate(task["reply_to"]).key
     route = get_settings().A2A_RESULT_ROUTES.get(key)
     status = None
     retryable = route is None

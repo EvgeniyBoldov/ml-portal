@@ -1,21 +1,16 @@
 import { apiRequest } from './http';
 
-export interface IntegrationSettings {
-  name: string;
-  is_active: boolean;
-}
-
-export interface IntegrationCreate extends IntegrationSettings {
-  source: string;
-}
-
-export interface AssignmentIntegration extends IntegrationCreate {
+export interface IntegrationSubject {
   id: string;
+  name: string;
+  source: string;
 }
 
 export interface IntegrationToken {
   id: string;
-  name: string;
+  integration_id: string;
+  description: string;
+  requested_by: string;
   token_prefix: string;
   is_active: boolean;
   expires_at: string | null;
@@ -23,17 +18,19 @@ export interface IntegrationToken {
   created_at: string;
 }
 
-const path = '/admin/integrations';
+export interface IntegrationTokenCreate {
+  integration_name: string;
+  description: string;
+  requested_by: string;
+  expires_days: number | null;
+}
+
+const path = '/admin/integration-tokens';
 
 export const assignmentIntegrationsApi = {
-  list: () => apiRequest<AssignmentIntegration[]>(path),
-  get: (id: string) => apiRequest<AssignmentIntegration>(`${path}/${id}`),
-  create: (data: IntegrationCreate) => apiRequest<AssignmentIntegration>(path, { method: 'POST', body: data }),
-  update: (id: string, data: IntegrationSettings) =>
-    apiRequest<AssignmentIntegration>(`${path}/${id}`, { method: 'PUT', body: data }),
-  tokens: (id: string) => apiRequest<IntegrationToken[]>(`${path}/${id}/tokens`),
-  issue: (id: string, data: { name: string; expires_days: number | null }) =>
-    apiRequest<IntegrationToken & { token: string }>(`${path}/${id}/tokens`, { method: 'POST', body: data }),
-  revoke: (id: string, tokenId: string) =>
-    apiRequest<void>(`${path}/${id}/tokens/${tokenId}`, { method: 'DELETE' }),
+  subjects: () => apiRequest<IntegrationSubject[]>(`${path}/subjects`),
+  tokens: () => apiRequest<IntegrationToken[]>(path),
+  issue: (data: IntegrationTokenCreate) =>
+    apiRequest<IntegrationToken & { token: string }>(path, { method: 'POST', body: data }),
+  revoke: (tokenId: string) => apiRequest<void>(`${path}/${tokenId}`, { method: 'DELETE' }),
 };

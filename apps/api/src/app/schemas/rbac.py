@@ -10,22 +10,24 @@ from app.models.rbac import RbacEffect, ResourceType
 
 
 class RbacRuleCreate(BaseModel):
-    level: str = Field(..., description="platform | tenant | user")
+    level: str = Field(..., description="platform | tenant | user | integration")
     resource_type: str = Field(..., description="agent | tool | instance")
     resource_id: UUID
     effect: str = Field(..., description="allow | deny")
     owner_user_id: Optional[UUID] = Field(None, description="User owner (for user-level rules)")
     owner_tenant_id: Optional[UUID] = Field(None, description="Tenant owner (for tenant-level rules)")
+    owner_integration_id: UUID | None = None
     owner_platform: bool = Field(False, description="Platform owner (for platform-level rules)")
 
 
 class RbacRuleUpdate(BaseModel):
-    level: Optional[str] = Field(None, description="platform | tenant | user")
+    level: Optional[str] = Field(None, description="platform | tenant | user | integration")
     effect: Optional[str] = Field(None, description="allow | deny")
     resource_type: Optional[str] = Field(None, description="agent | tool | instance")
     resource_id: Optional[UUID] = None
     owner_user_id: Optional[UUID] = Field(None, description="User owner when level=user")
     owner_tenant_id: Optional[UUID] = Field(None, description="Tenant owner when level=tenant")
+    owner_integration_id: UUID | None = None
     owner_platform: Optional[bool] = Field(None, description="Platform owner when level=platform")
 
 
@@ -34,6 +36,7 @@ class RbacRuleResponse(BaseModel):
     level: str
     owner_user_id: Optional[UUID]
     owner_tenant_id: Optional[UUID]
+    owner_integration_id: UUID | None = None
     owner_platform: bool
     resource_type: str
     resource_id: UUID
@@ -61,18 +64,19 @@ class CheckAccessResponse(BaseModel):
 class ExplainAccessRequest(BaseModel):
     user_id: UUID | None = None
     tenant_id: UUID | None = None
+    integration_id: UUID | None = None
     resource_type: ResourceType
     resource_id: UUID
 
     @model_validator(mode="after")
     def validate_scope(self) -> "ExplainAccessRequest":
-        if self.user_id is not None and self.tenant_id is not None:
-            raise ValueError("Select a user or a tenant; user membership is resolved on the server")
+        if sum(value is not None for value in (self.user_id, self.tenant_id, self.integration_id)) > 1:
+            raise ValueError("Select one access subject")
         return self
 
 
 class AccessDecisionLayer(BaseModel):
-    level: Literal["user", "tenant", "platform", "default"]
+    level: Literal["user", "tenant", "platform", "integration", "default"]
     owner_name: str | None = None
     rule_id: UUID | None = None
     effect: RbacEffect | None = None
@@ -90,6 +94,7 @@ class EnrichedOwnerInfo(BaseModel):
     name: str
     user_id: Optional[str] = None
     tenant_id: Optional[str] = None
+    integration_id: str | None = None
     platform: bool = False
 
 class EnrichedResourceInfo(BaseModel):

@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { adminApi } from '@/shared/api/admin';
 import { agentsApi } from '@/shared/api/agents';
+import { assignmentIntegrationsApi } from '@/shared/api/assignmentIntegrations';
 import { collectionsApi } from '@/shared/api/collections';
 import { qk } from '@/shared/api/keys';
 import type { ResourceType } from '@/shared/api/rbac';
@@ -46,7 +47,7 @@ export function AccessSelect({
 }
 
 interface PickerProps {
-  kind: 'user' | 'tenant' | 'agent' | 'instance';
+  kind: 'user' | 'tenant' | 'integration' | 'agent' | 'instance';
   label: string;
   selected?: Choice;
   onChange: (option: Choice | undefined) => void;
@@ -79,9 +80,16 @@ function AccessPicker({ kind, label, selected, onChange }: PickerProps) {
     enabled: kind === 'instance',
   });
 
+  const integrations = useQuery({
+    queryKey: qk.assignmentIntegrations.subjects,
+    queryFn: assignmentIntegrationsApi.subjects,
+    enabled: kind === 'integration',
+  });
+
   const request = {
     user: users,
     tenant: tenants,
+    integration: integrations,
     agent: agents,
     instance: collections,
   }[kind];
@@ -94,6 +102,7 @@ function AccessPicker({ kind, label, selected, onChange }: PickerProps) {
       value: tenant.id,
       label: tenant.name,
     })),
+    integration: integrations.data?.map(row => ({ value: row.id, label: row.name })),
     agent: agents.data?.map(agent => ({
       value: agent.id,
       label: agent.name || agent.slug,
@@ -105,7 +114,7 @@ function AccessPicker({ kind, label, selected, onChange }: PickerProps) {
   };
   const options = (catalogs[kind] ?? []).filter(
     option =>
-      kind !== 'agent' ||
+      (kind !== 'agent' && kind !== 'integration') ||
       option.label.toLowerCase().includes(query.toLowerCase())
   );
   if (selected && !options.some(option => option.value === selected.value)) {
@@ -175,13 +184,13 @@ function AccessPicker({ kind, label, selected, onChange }: PickerProps) {
 }
 
 export function AccessOwnerPicker(
-  props: Omit<PickerProps, 'label' | 'kind'> & { kind: 'user' | 'tenant' }
+  props: Omit<PickerProps, 'label' | 'kind'> & { kind: 'user' | 'tenant' | 'integration' }
 ) {
   return (
     <AccessPicker
       {...props}
       key={props.kind}
-      label={props.kind === 'user' ? 'Пользователь' : 'Рабочая группа'}
+      label={{ user: 'Пользователь', tenant: 'Рабочая группа', integration: 'Интеграция' }[props.kind]}
     />
   );
 }

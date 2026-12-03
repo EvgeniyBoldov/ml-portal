@@ -238,6 +238,7 @@ export function useEntityEditor<T, TCreate = unknown, TUpdate = unknown>(config:
     entity,
     isLoading,
     saving,
+    deleting: deleteMutation.isPending,
     showDeleteConfirm,
     breadcrumbs,
     

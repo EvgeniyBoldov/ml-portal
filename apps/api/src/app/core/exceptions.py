@@ -449,6 +449,7 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> JSONRe
         status_code=exc.status_code,
         content=_problem(code, str(exc.detail), exc.status_code),
         media_type="application/problem+json",
+        headers=exc.headers,
     )
 
 

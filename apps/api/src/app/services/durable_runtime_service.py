@@ -468,7 +468,7 @@ class DurableRuntimeService:
         await self.session.flush()
         return True
 
-    async def pending_assignment_deliveries(self, connector_type: str, connector_id: str, limit: int) -> list[uuid.UUID]:
+    async def pending_assignment_deliveries(self, connector_type: str | None, connector_id: str, limit: int) -> list[uuid.UUID]:
         delivery = DurableRuntimeRun.recipient["assignment"]["reply_connector"]
         found = await self.session.scalars(
             select(DurableRuntimeRun.id).where(

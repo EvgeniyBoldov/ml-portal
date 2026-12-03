@@ -235,7 +235,7 @@ class AsyncUsersRepository:
                 except ValueError:
                     raise ValueError("invalid_cursor")
 
-        filters = []
+        filters = [Users.auth_provider != "integration"]
         if role:
             filters.append(Users.role == role)
         if is_active is not None:

@@ -29,6 +29,9 @@ from app.models.durable_runtime import (
 from app.models.shadow_invocation import ShadowInvocation
 from app.models.assignment_integration import AssignmentIntegration, AssignmentIntegrationToken
 from app.models.external_assignment_identity import ExternalAssignmentIdentity
+from app.models.rbac import RbacRule
+from app.models.tenant import UserTenants
+from app.models.api_token import ApiToken
 from app.models.runtime_plan import (
     RuntimeNeedBinding, RuntimePause as GraphPause, RuntimePlan, RuntimePlanIteration,
     RuntimePlanTask, RuntimeTaskAttempt, RuntimeTaskDependency, RuntimeTaskNeed,
@@ -57,7 +60,7 @@ def database():
         DurableRuntimeCommand, DurableRuntimeEvent, DurableRuntimePause,
         DurableRuntimeRun, DurableRuntimeSegment,
         ShadowInvocation, AssignmentIntegration, AssignmentIntegrationToken,
-        ExternalAssignmentIdentity,
+        ExternalAssignmentIdentity, UserTenants, ApiToken, RbacRule,
     )]
 
     async def create_schema():
@@ -94,7 +97,7 @@ def database():
                     deprecated_root_id uuid
                 )
             """)
-            await connection.exec_driver_sql("CREATE TABLE tenants (id uuid PRIMARY KEY)")
+            await connection.exec_driver_sql("CREATE TABLE tenants (id uuid PRIMARY KEY, is_active boolean DEFAULT true, lifecycle_status varchar DEFAULT 'active', created_at timestamptz DEFAULT now())")
             await connection.exec_driver_sql("""
                 CREATE TABLE agents (
                     id uuid PRIMARY KEY,
@@ -123,6 +126,15 @@ def database():
                     delete_cascade boolean NOT NULL DEFAULT false,
                     deprecated_root_kind varchar(32),
                     deprecated_root_id uuid
+                )
+            """)
+            await connection.exec_driver_sql("""
+                CREATE TABLE collections (
+                    id uuid PRIMARY KEY,
+                    slug varchar(255) NOT NULL UNIQUE,
+                    name varchar(255) NOT NULL,
+                    is_active boolean NOT NULL DEFAULT true,
+                    lifecycle_status varchar(20) NOT NULL DEFAULT 'active'
                 )
             """)
             await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
@@ -292,9 +304,7 @@ def test_a2a_admission_and_result_retry(database, monkeypatch):
     from fastapi import Header
 
     from app.api.v1.routers import a2a, external_assignments
-    from app.api.v1.routers.external_assignments import authenticate_connector
     from app.core.config import Settings
-    from app.schemas.external_assignment import Connector
     from app.workers import a2a_delivery
     from app.workers import tasks_shadow_invocations
 
@@ -311,13 +321,10 @@ def test_a2a_admission_and_result_retry(database, monkeypatch):
     monkeypatch.setattr(a2a_delivery, "get_settings", lambda: settings)
     monkeypatch.setattr(external_assignments, "get_settings", lambda: settings)
 
-    async def resolve_user(_session, _principal, identity, **_kwargs):
-        return SimpleNamespace(id=owner_id if identity.clouds == external_id else other_owner_id)
-
     async def active_tenants(_repo, _user_id):
         return [str(tenant_id)]
 
-    monkeypatch.setattr(a2a, "_user", resolve_user)
+    monkeypatch.setattr(a2a.AssignmentIntegrationsService, "ensure_runtime_owner", AsyncMock(return_value=owner_id))
     monkeypatch.setattr(a2a.ApiTokensRepository, "active_tenant_ids", active_tenants)
 
     @asynccontextmanager
@@ -344,13 +351,14 @@ def test_a2a_admission_and_result_retry(database, monkeypatch):
     api.include_router(a2a.router, prefix="/api/v1")
     api.dependency_overrides[db_uow] = worker_session.__wrapped__
     def connector(x_test_source: str = Header("express")):
-        return Connector(type="clouds", id=x_test_source)
+        if x_test_source == "express":
+            return a2a.TaskPrincipal("integration:express", owner_id, SimpleNamespace(source="clouds:express"))
+        return a2a.TaskPrincipal("integration:other", other_owner_id)
 
-    api.dependency_overrides[authenticate_connector] = connector
+    api.dependency_overrides[a2a.authenticate_task] = connector
     body = {
         "task_id": "task-184",
         "conversation_id": "conv-17",
-        "source": {"type": "clouds", "id": "express"},
         "reply_to": {"type": "clouds", "id": "express", "data": {"chat_id": "chat-17"}},
         "user": {"clouds": str(external_id)},
         "data": {"text": "Проверь статус заявки 184"},
@@ -364,12 +372,13 @@ def test_a2a_admission_and_result_retry(database, monkeypatch):
         with TestClient(api) as client:
             return client.get(f"/api/v1/a2a/tasks/{task_id}", headers={"X-Test-Source": source})
 
+    legacy_source = {"type": "clouds", "id": "other"}
     with ThreadPoolExecutor(max_workers=2) as executor:
-        for response in executor.map(submit, [body, body]):
+        for response in executor.map(submit, [body, {**body, "source": legacy_source}]):
             assert response.status_code == 202, response.text
             assert response.json() == {"task_id": "task-184"}
     assert submit({**body, "user": {"clouds": str(uuid4())}}).status_code == 409
-    assert submit({**body, "source": {"type": "clouds", "id": "other"}}).status_code == 403
+    assert submit({**body, "source": {"type": "clouds"}}).status_code == 422
     assert poll("task-184").json()["status"] == "queued"
     assert poll("task-184", source="other").status_code == 404
 
@@ -458,148 +467,196 @@ def test_a2a_admission_and_result_retry(database, monkeypatch):
     validator.assert_awaited_once()
     assert validator.await_args.kwargs == {"user_id": owner_id, "tenant_id": tenant_id, "a2a": True}
 
-    async def finish_agent():
+    async def finish_agent(output):
         async with sessions() as session:
-            invocation = (await session.scalars(select(ShadowInvocation))).one()
+            queued = select(ShadowInvocation).where(ShadowInvocation.status == "queued")
+            invocation = (await session.scalars(queued)).one()
             invocation.status = "completed"
-            invocation.result = {"rows": [1, 2], "ok": True}
+            invocation.result = output
             await session.commit()
 
-    asyncio.run(finish_agent())
+    asyncio.run(finish_agent({"rows": [1, 2], "ok": True}))
     result = poll("direct/1").json()
     assert result["status"] == "succeeded"
     assert result["result"] == {"rows": [1, 2], "ok": True}
     assert result == poll("direct/1").json()
 
+    text_body = {**agent_body, "task_id": "direct/text", "source": legacy_source}
+    assert submit(text_body).status_code == 202
+    asyncio.run(finish_agent("Готово."))
+    result = poll("direct/text").json()
+    assert result["status"] == "succeeded"
+    assert result["result"] == "Готово."
 
-def test_a2a_integration_key_resolves_user_by_mail(database, monkeypatch):
-    """Integration keys identify the task user by the mail in the user field."""
-    import asyncio
+
+def test_a2a_uses_token_principal_and_integration_rbac(database, monkeypatch):
     from unittest.mock import AsyncMock
 
-    from fastapi import Header
-
+    from app.api.deps import require_admin
     from app.api.v1.routers import a2a
-    from app.api.v1.routers.external_assignments import authenticate_connector
+    from app.api.v1.routers.admin import lifecycle, rbac
     from app.core.config import Settings
-    from app.schemas.external_assignment import Connector
+    from app.core.exceptions import install_exception_handlers
+    from app.core.security import UserCtx
+    from app.runtime.memory.read_policy import allowed_source_collections
+    from app.runtime.pipeline import RuntimePipeline
+    from app.services import bearer_authentication_service
+    from app.services.assignment_integrations import AssignmentIntegrationsService
+    from app.services.personal_access_token_service import PersonalAccessTokenService
+    from app.services.platform_settings_service import PlatformSettingsProvider
+    from app.repositories.tenants_repo import AsyncTenantsRepository
     from app.workers import tasks_shadow_invocations
 
     sessions, _engine = database
-    owner_id, tenant_id, huid = uuid4(), uuid4(), uuid4()
-    settings = Settings(DURABLE_RUNTIME_ENABLED=True)
+    person_id, tenant_id, agent_id = uuid4(), uuid4(), uuid4()
+    collection_id, other_collection_id = uuid4(), uuid4()
+    settings = Settings(DURABLE_RUNTIME_ENABLED=True, PAT_ENABLED=True)
     monkeypatch.setattr(a2a, "get_settings", lambda: settings)
+    monkeypatch.setattr(bearer_authentication_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(bearer_authentication_service, "get_session_factory", lambda: sessions)
+    monkeypatch.setattr("app.services.personal_access_token_service.get_settings", lambda: settings)
+    monkeypatch.setattr(AsyncTenantsRepository, "get_platform_default", AsyncMock(return_value=SimpleNamespace(
+        id=tenant_id, is_active=True, lifecycle_status="active",
+    )))
 
-    async def active_tenants(_repo, _user_id):
-        return [str(tenant_id)]
-
-    monkeypatch.setattr(a2a.ApiTokensRepository, "active_tenant_ids", active_tenants)
+    monkeypatch.setattr(PlatformSettingsProvider, "get_instance", lambda: SimpleNamespace(
+        get_config=AsyncMock(return_value={"default_collection_allow": True}),
+    ))
 
     async def seed():
-        async with sessions() as session:
+        async with sessions.begin() as session:
             await session.execute(text("INSERT INTO tenants (id) VALUES (:id)"), {"id": tenant_id})
+            await session.execute(text(
+                "INSERT INTO users (id, login, email) VALUES (:id, 'initiator', 'person@example.org')"
+            ), {"id": person_id})
+            session.add(UserTenants(user_id=person_id, tenant_id=tenant_id, is_default=True))
             await session.execute(text(
                 "INSERT INTO agents (id, slug, name, execution_modes) "
                 "VALUES (:id, 'data-agent', 'Data Agent', ARRAY['a2a'])"
-            ), {"id": uuid4()})
+            ), {"id": agent_id})
             await session.execute(text(
-                "INSERT INTO users (id, login, email, auth_provider, last_login_at) "
-                "VALUES (:id, :login, :email, 'ldap', now())"
-            ), {"id": owner_id, "login": f"a2a-mail-{owner_id}", "email": " LDAP-Initiator@Example.ORG "})
-            await session.execute(text(
-                "INSERT INTO users (id, login, email, auth_provider) "
-                "VALUES (:id, :login, :email, 'ldap')"
-            ), {"id": uuid4(), "login": f"a2a-fresh-{uuid4()}", "email": "fresh@example.org"})
-            session.add(AssignmentIntegration(source="clouds:express", name="Clouds Express", is_active=True))
-            await session.commit()
+                "INSERT INTO collections (id, slug, name) VALUES "
+                "(:allowed, 'integration-docs', 'Integration docs'), (:other, 'shared-docs', 'Shared docs')"
+            ), {"allowed": collection_id, "other": other_collection_id})
+            _, personal = await PersonalAccessTokenService(session).create(
+                user_id=person_id, name="Personal", expires_days=1,
+            )
+            service = AssignmentIntegrationsService(session)
+            integration, _, first = await service.issue_for_name("Clouds", "First", "Operator", 1)
+            rotated, _, second = await service.issue_for_name("Clouds", "Rotated", "Operator", 1)
+            assert rotated.id == integration.id
+            session.add(RbacRule(level="user", owner_user_id=person_id, owner_platform=False,
+                                 resource_type="agent", resource_id=agent_id, effect="allow"))
+            session.add_all([
+                RbacRule(level="platform", owner_platform=True, resource_type="agent",
+                         resource_id=agent_id, effect="allow"),
+                RbacRule(level="tenant", owner_tenant_id=tenant_id, owner_platform=False,
+                         resource_type="instance", resource_id=other_collection_id, effect="allow"),
+            ])
+            return integration.id, personal, first, second
 
-    asyncio.run(seed())
-
-    validator = AsyncMock()
-    monkeypatch.setattr(a2a, "get_llm_client", lambda: None)
-    monkeypatch.setattr(a2a, "ShadowAgentService", lambda *_: SimpleNamespace(
-        validate=validator, resolve_scope_context=AsyncMock(),
-    ))
-    monkeypatch.setattr(tasks_shadow_invocations.execute_shadow_invocation, "delay", lambda *_: None)
+    integration_id, personal, first, second = asyncio.run(seed())
 
     api = FastAPI()
+    install_exception_handlers(api)
     api.include_router(a2a.router, prefix="/api/v1")
+    api.include_router(rbac.router, prefix="/api/v1/admin/rbac")
+    api.include_router(lifecycle.router, prefix="/api/v1/admin/lifecycle")
+    api.dependency_overrides[require_admin] = lambda: UserCtx(id=str(person_id), is_admin=True)
+    monkeypatch.setattr(a2a, "get_llm_client", lambda: None)
+    monkeypatch.setattr(a2a.AgentService, "resolve_published_version", AsyncMock(
+        return_value=SimpleNamespace(status="published"),
+    ))
+    monkeypatch.setattr(a2a.ShadowAgentService, "resolve_scope_context", AsyncMock())
+    monkeypatch.setattr(tasks_shadow_invocations.execute_shadow_invocation, "delay", lambda *_: None)
 
     async def transaction_session():
         async with sessions() as session:
-            try:
-                yield session
-                await session.commit()
-            except Exception:
-                await session.rollback()
-                raise
+            yield session
+            await session.commit()
 
     api.dependency_overrides[db_uow] = transaction_session
+    api.dependency_overrides[db_session] = transaction_session
+    body = {"task_id": "direct", "conversation_id": "conv", "agent": "data-agent", "data": {}}
 
-    def connector(x_test_source: str = Header("express")):
-        return Connector(type="clouds", id=x_test_source)
+    async def runtime_visibility():
+        async with sessions() as session:
+            integration = await session.get(AssignmentIntegration, integration_id)
+            owner_id = integration.runtime_user_id
+            platform = SimpleNamespace(
+                config={"default_collection_allow": True},
+                available_agents_for_planner=lambda _: [{"slug": "data-agent"}, {"slug": "no-rule"}],
+            )
+            agents, audit = await RuntimePipeline._resolve_available_agents_for_planner(
+                SimpleNamespace(_session=session), platform=platform, explicit_slug=None,
+                user_id=owner_id, tenant_id=tenant_id,
+            )
+            assert audit["default_collection_allow"] is False
+            collections = await allowed_source_collections(session, user_id=owner_id, tenant_id=tenant_id)
+            return [agent["slug"] for agent in agents], audit["denied_by_rbac"], collections
 
-    api.dependency_overrides[authenticate_connector] = connector
-
-    # Everything the source knows about the initiator travels in the user field.
-    envelope = {
-        "clouds": str(huid), "mail": "ldap-initiator@example.org",
-        "name": "Иванов Иван Иванович", "ad_login": "ivanovi", "ad_domain": "corp",
-        "timezone": "Asia/Novosibirsk",
-    }
-
-    def task(task_id, user):
-        return {
-            "task_id": task_id, "conversation_id": "conv-mail",
-            "source": {"type": "clouds", "id": "express"}, "user": user,
-            "agent": "data-agent", "data": {"keys": [1]},
-        }
+    def headers(token):
+        return {"Authorization": f"Bearer {token}"}
 
     with TestClient(api) as client:
-        headers = {"X-Test-Source": "express"}
-        # A mail matching no active logged-in user rejects the task: the mail is
-        # authoritative and is not replaced by the connector-bound link.
-        for mail in ("nobody@example.org", "fresh@example.org"):
-            unknown = client.post("/api/v1/a2a/tasks", json=task("unknown", {**envelope, "mail": mail}),
-                                  headers=headers)
-            assert unknown.status_code == 403, unknown.text
-            assert unknown.json()["detail"]["code"] == "identity_not_linked"
-        # No mail and no link yet: the same retry signal Clouds understands.
-        mailless = client.post("/api/v1/a2a/tasks", json=task("mailless", {"clouds": str(huid)}), headers=headers)
-        assert mailless.status_code == 403
-        assert mailless.json()["detail"]["code"] == "identity_not_linked"
+        path = "/api/v1/a2a/tasks"
+        legacy_body = {**body, "source": {"type": "clouds", "id": "express"}}
+        legacy_headers = {"X-Assignment-Connector": "clouds:express"}
+        assert client.post(path, json=legacy_body, headers=legacy_headers).status_code == 401
+        assert client.post(path, json=legacy_body, headers=legacy_headers | headers(personal)).status_code == 202
+        assert client.post(path, json=body, headers=headers(personal)).status_code == 202
+        assert client.get(f"{path}/direct", headers=headers(first)).status_code == 404
+        assert client.post(path, json=legacy_body, headers=legacy_headers | headers(first)).status_code == 403
+        rules = "/api/v1/admin/rbac"
+        rule = {"level": "integration", "owner_integration_id": str(integration_id), "effect": "allow"}
+        agent_rule = {**rule, "resource_type": "agent", "resource_id": str(agent_id)}
+        response = client.post(rules, json=agent_rule)
+        assert response.status_code == 201, response.text
+        agent_rule_id = response.json()["id"]
+        response = client.post(rules, json=agent_rule)
+        assert response.status_code == 409, response.text
 
-        # The confirmed mail selects the platform user; agent and source RBAC is
-        # validated for that user, not for the integration key.
-        accepted = client.post("/api/v1/a2a/tasks", json=task("mail-1", envelope), headers=headers)
-        assert accepted.status_code == 202, accepted.text
-        assert validator.await_args.kwargs == {"user_id": owner_id, "tenant_id": tenant_id, "a2a": True}
-        assert client.post("/api/v1/a2a/tasks", json=task("mail-1", envelope), headers=headers).status_code == 202
+        response = client.post(rules, json={**rule, "resource_type": "instance", "resource_id": str(collection_id)})
+        assert response.status_code == 201, response.text
+        collection_rule_id = response.json()["id"]
+        listed = client.get(f"{rules}/rules", params={"owner_integration_id": str(integration_id)}).json()
+        assert {item["id"] for item in listed} == {agent_rule_id, collection_rule_id}
+        assert {item["owner"]["name"] for item in listed} == {"Clouds"}
 
-        async def verify_stored_state():
-            async with sessions() as session:
-                link = await session.get(ExternalAssignmentIdentity, ("clouds:express", str(huid)))
-                assert link is not None and link.user_id == owner_id
-                invocation = (await session.scalars(select(ShadowInvocation))).one()
-                assert invocation.user_id == owner_id
-                assert invocation.a2a_context["user"] == {**envelope, "telegram": None, "tel": None}
+        def explain(resource_type, resource_id):
+            response_ = client.post(f"{rules}/explain-access", json={
+                "integration_id": str(integration_id), "resource_type": resource_type, "resource_id": str(resource_id),
+            })
+            assert response_.status_code == 200, response_.text
+            return response_.json()
 
-        asyncio.run(verify_stored_state())
-        # The link keeps link-based polling working for the admitted task.
-        state = client.get("/api/v1/a2a/tasks/mail-1", headers=headers).json()
-        assert state["status"] == "queued" and state["conversation_id"] == "conv-mail"
+        assert explain("agent", agent_id)["effect"] == "allow"
+        assert explain("instance", collection_id)["effect"] == "allow"
+        assert explain("instance", other_collection_id)["effect"] == "deny"
+        assert client.post(path, json=body, headers=headers(first)).status_code == 202
+        assert client.get(f"{path}/direct", headers=headers(second)).json()["status"] == "queued"
+        assert asyncio.run(runtime_visibility()) == (["data-agent"], ["no-rule"], [collection_id])
 
-        # A mailless task resolves through the created link.
-        assert client.post("/api/v1/a2a/tasks", json=task("mail-2", {"clouds": str(huid)}),
-                           headers=headers).status_code == 202
-        assert validator.await_args.kwargs == {"user_id": owner_id, "tenant_id": tenant_id, "a2a": True}
+        assert client.patch(f"{rules}/{collection_rule_id}", json={"effect": "deny"}).status_code == 200
+        assert explain("instance", collection_id)["effect"] == "deny"
+        assert asyncio.run(runtime_visibility())[2] == []
+        archive = client.delete(f"/api/v1/admin/lifecycle/rbac_rule/{agent_rule_id}")
+        assert archive.status_code == 200, archive.text
+        assert archive.json()["lifecycle_status"] == "deprecated"
+        assert explain("agent", agent_id)["effect"] == "deny"
+        assert client.post(path, json={**body, "task_id": "after-archive"}, headers=headers(first)).status_code == 403
+        assert asyncio.run(runtime_visibility()) == ([], ["data-agent", "no-rule"], [])
+        assert client.delete(f"{rules}/{agent_rule_id}").status_code == 204
+        assert explain("agent", agent_id)["layers"][0]["rule_id"] is None
 
-        # Static connector tokens keep the identity-link mechanism.
-        static = task("mail-static", {"clouds": str(uuid4()), "mail": "ldap-initiator@example.org"})
-        static["source"]["id"] = "other"
-        response = client.post("/api/v1/a2a/tasks", json=static, headers={"X-Test-Source": "other"})
-        assert response.status_code == 202, response.text
-        assert validator.await_args.kwargs["user_id"] == owner_id
+    async def verify():
+        async with sessions() as session:
+            integration = await session.get(AssignmentIntegration, integration_id)
+            assert integration.runtime_user_id not in {None, person_id}
+            rows = (await session.scalars(select(ShadowInvocation))).all()
+            assert {row.user_id for row in rows} == {person_id, integration.runtime_user_id}
+
+    asyncio.run(verify())
 
 
 def test_a2a_agent_slug_routes_between_planner_and_single_agent(database, monkeypatch):
@@ -607,12 +664,8 @@ def test_a2a_agent_slug_routes_between_planner_and_single_agent(database, monkey
     import asyncio
     from unittest.mock import AsyncMock
 
-    from fastapi import Header
-
     from app.api.v1.routers import a2a
-    from app.api.v1.routers.external_assignments import authenticate_connector
     from app.core.config import Settings
-    from app.schemas.external_assignment import Connector
     from app.workers import tasks_shadow_invocations
 
     sessions, _engine = database
@@ -620,13 +673,9 @@ def test_a2a_agent_slug_routes_between_planner_and_single_agent(database, monkey
     settings = Settings(DURABLE_RUNTIME_ENABLED=True)
     monkeypatch.setattr(a2a, "get_settings", lambda: settings)
 
-    async def resolve_user(_session, _principal, _identity, **_kwargs):
-        return SimpleNamespace(id=owner_id)
-
     async def active_tenants(_repo, _user_id):
         return [str(tenant_id)]
 
-    monkeypatch.setattr(a2a, "_user", resolve_user)
     monkeypatch.setattr(a2a.ApiTokensRepository, "active_tenant_ids", active_tenants)
 
     async def seed():
@@ -667,15 +716,14 @@ def test_a2a_agent_slug_routes_between_planner_and_single_agent(database, monkey
 
     api.dependency_overrides[db_uow] = transaction_session
 
-    def connector(x_test_source: str = Header("express")):
-        return Connector(type="clouds", id=x_test_source)
+    def connector():
+        return a2a.TaskPrincipal(f"user:{owner_id}", owner_id)
 
-    api.dependency_overrides[authenticate_connector] = connector
+    api.dependency_overrides[a2a.authenticate_task] = connector
 
     def task(task_id, agent):
         body = {
             "task_id": task_id, "conversation_id": "conv-route",
-            "source": {"type": "clouds", "id": "express"}, "user": {"clouds": str(uuid4())},
             "data": {"text": "Проверь статус заявки 184"},
         }
         if agent is not None:

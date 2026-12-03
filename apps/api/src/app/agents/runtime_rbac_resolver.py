@@ -67,8 +67,8 @@ class RuntimeRbacResolver:
             return False
         if effective_permissions is None:
             return default_allow
-        if agent_slug in effective_permissions.agent_permissions:
-            return bool(effective_permissions.agent_permissions[agent_slug])
+        if effective_permissions.integration_only or agent_slug in effective_permissions.agent_permissions:
+            return effective_permissions.is_agent_allowed(agent_slug)
         return bool(self.allow_undefined or default_allow)
 
     def filter_agents_by_slug(

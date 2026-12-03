@@ -100,9 +100,8 @@ continues to own lifecycle, tenant, pauses and results. The existing
 `durable-runs` route accepts individual user Bearer credentials.
 
 A caller sends its `type:id` key as `X-Assignment-Connector` and an inbound
-token as Bearer. Admins issue these tokens on the **Integrations** tab.
-For identities without a managed record, `ASSIGNMENT_CONNECTOR_TOKENS`
-provides a fallback secret map keyed by `type:id`.
+token as Bearer. For this assignment endpoint, `ASSIGNMENT_CONNECTOR_TOKENS`
+provides a secret map keyed by `type:id`.
 A source can route output to itself by default.
 `ASSIGNMENT_REPLY_ROUTES` explicitly permits other configured connectors.
 Always provision distinct secrets for distinct connectors. The reply channel

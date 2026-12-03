@@ -179,9 +179,8 @@ export const qk = {
     detail: (id: string) => ['connectors', 'detail', id] as const,
   },
   assignmentIntegrations: {
-    list: ['assignment-integrations', 'list'] as const,
-    detail: (id: string) => ['assignment-integrations', 'detail', id] as const,
-    tokens: (id: string) => ['assignment-integrations', 'tokens', id] as const,
+    subjects: ['assignment-integrations', 'subjects'] as const,
+    tokens: ['assignment-integrations', 'tokens'] as const,
   },
   credentials: {
     all: () => ['credentials'] as const,

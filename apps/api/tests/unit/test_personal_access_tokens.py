@@ -74,6 +74,7 @@ async def test_access_jwt_uses_current_user_and_refresh_is_rejected(monkeypatch)
         id=UUID(user_id),
         email="current@example.test",
         role="editor",
+        auth_provider="local",
         is_enabled=True,
     )
 
@@ -100,6 +101,9 @@ async def test_access_jwt_uses_current_user_and_refresh_is_rejected(monkeypatch)
     assert principal.scopes == []
     with pytest.raises(UnauthorizedError):
         await BearerAuthenticationService().authenticate(create_refresh_token(user_id))
+    current_user.auth_provider = "integration"
+    with pytest.raises(UnauthorizedError):
+        await BearerAuthenticationService().authenticate(token)
 
 
 @pytest.mark.asyncio
@@ -138,7 +142,7 @@ async def test_revoked_browser_session_rejects_its_access_token(monkeypatch):
 
     user_id = uuid4()
     current_user = SimpleNamespace(
-        id=user_id, email="current@example.test", role="reader", is_enabled=True
+        id=user_id, email="current@example.test", role="reader", auth_provider="local", is_enabled=True
     )
 
     class FakeSession:
