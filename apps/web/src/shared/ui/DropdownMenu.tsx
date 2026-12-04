@@ -99,13 +99,14 @@ export function DropdownMenu({
           break;
 
         case 'Enter':
-        case ' ':
+        case ' ': {
           e.preventDefault();
           const buttons = menuRef.current?.querySelectorAll<HTMLButtonElement>(
             '[role="menuitem"]:not([disabled])'
           );
           buttons?.[focusedIndex]?.click();
           break;
+        }
       }
     },
     [items, focusedIndex, onClose]

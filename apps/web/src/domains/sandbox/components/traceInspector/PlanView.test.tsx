@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HumanPlanView } from './PlanView';
-import type { PlanTaskViewModel } from '../../planInspection';
+import type { PlanTaskViewModel } from '@domains/sandbox/planInspection';
 
 const task = (
   taskId: string,

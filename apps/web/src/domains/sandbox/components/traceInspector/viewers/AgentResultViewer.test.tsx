@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { TraceAgentResponseView } from '../../../traceProjection';
+import type { TraceAgentResponseView } from '@domains/sandbox/traceProjection';
 import { AgentResultViewer } from './AgentResultViewer';
 
 const response = (value: Partial<TraceAgentResponseView> = {}): TraceAgentResponseView => ({

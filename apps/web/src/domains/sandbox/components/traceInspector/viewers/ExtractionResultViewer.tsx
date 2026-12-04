@@ -1,5 +1,5 @@
 import { InspectorFieldGroup, InspectorFieldRow, InspectorScalar, InspectorStatus, InspectorTextBlock } from '@/shared/ui/Inspector';
-import type { TraceExtraction } from '../../../traceProjection';
+import type { TraceExtraction } from '@domains/sandbox/traceProjection';
 import { InspectorEmptyState } from '../InspectorPrimitives';
 
 const tone = (status: string): 'neutral' | 'success' | 'warn' | 'danger' => status === 'completed' ? 'success' : status === 'failed' ? 'danger' : 'warn';

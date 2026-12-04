@@ -1,5 +1,5 @@
 import { InspectorFieldGroup, InspectorFieldRow, InspectorScalar, InspectorStatus } from '@/shared/ui/Inspector';
-import type { TraceMemoryComponentResult } from '../../../traceProjection';
+import type { TraceMemoryComponentResult } from '@domains/sandbox/traceProjection';
 import { InspectorEmptyState, InspectorSection, InspectorStack } from '../InspectorPrimitives';
 
 const statusLabel = (status: string | undefined): string => ({ pending: 'Кандидат', confirmed: 'Подтверждён', unconfirmed: 'Не подтверждён' })[status ?? ''] ?? status ?? '—';

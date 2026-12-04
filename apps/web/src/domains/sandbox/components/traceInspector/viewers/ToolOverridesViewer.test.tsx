@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { TraceToolOverrideSnapshot } from '../../../traceProjection';
+import type { TraceToolOverrideSnapshot } from '@domains/sandbox/traceProjection';
 import { ToolOverridesViewer } from './ToolOverridesViewer';
 
 describe('ToolOverridesViewer', () => {

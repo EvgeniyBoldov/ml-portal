@@ -1,6 +1,6 @@
 import Badge from '@/shared/ui/Badge';
 import { InspectorFieldGroup, InspectorFieldRow, InspectorJsonBlock, InspectorScalar, InspectorStatus, InspectorTextBlock } from '@/shared/ui/Inspector';
-import type { TraceExecutorResult, TraceExecutorRun, TraceStage, TraceStep } from '../../traceProjection';
+import type { TraceExecutorResult, TraceExecutorRun, TraceStage, TraceStep } from '@domains/sandbox/traceProjection';
 import { InspectorEmptyState, InspectorStack } from './InspectorPrimitives';
 import styles from './ResultViews.module.css';
 

@@ -1,7 +1,7 @@
 import { InspectorExpandableValue, InspectorFieldGroup, InspectorFieldRow, InspectorScalar, InspectorStatus, InspectorTextBlock } from '@/shared/ui/Inspector';
-import { memoryContextFromTool, type TraceCall } from '../../traceProjection';
-import { callDisplayName, toDisplayEntries, type ToolNameMap } from '../../callInspection';
-import { callStatusPresentation, formatCallDuration } from '../../callPresentation';
+import { memoryContextFromTool, type TraceCall } from '@domains/sandbox/traceProjection';
+import { callDisplayName, toDisplayEntries, type ToolNameMap } from '@domains/sandbox/callInspection';
+import { callStatusPresentation, formatCallDuration } from '@domains/sandbox/callPresentation';
 import { MemoryContextViewer } from './viewers/MemoryContextViewer';
 import { ExtractionResultViewer } from './viewers/ExtractionResultViewer';
 import { PlanView } from './TraceDataViews';

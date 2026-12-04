@@ -1,7 +1,7 @@
 import Badge from '@/shared/ui/Badge';
 import { InspectorNotice } from '@/shared/ui/Inspector';
 import styles from './AccessSnapshotViewer.module.css';
-import type { TraceAccessItem, TraceAccessSnapshot, TraceAccessView, TraceExecutorStatistic, TraceLimitsView } from '../../../traceProjection';
+import type { TraceAccessItem, TraceAccessSnapshot, TraceAccessView, TraceExecutorStatistic, TraceLimitsView } from '@domains/sandbox/traceProjection';
 import { InspectorEmptyState, InspectorSection, InspectorStack, InspectorTable } from '../InspectorPrimitives';
 
 type LimitRow = TraceLimitsView['rows'][number];

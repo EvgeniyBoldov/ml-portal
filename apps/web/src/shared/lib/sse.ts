@@ -193,7 +193,7 @@ export class SSEClient {
         // ignore
       },
       error: e => {
-        try { console.warn('SSE server error event:', JSON.parse(e.data)); } catch {}
+        try { console.warn('SSE server error event:', JSON.parse(e.data)); } catch { /* malformed payload */ }
       },
     };
 

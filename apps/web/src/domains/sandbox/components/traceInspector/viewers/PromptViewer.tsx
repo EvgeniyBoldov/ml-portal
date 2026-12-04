@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { InspectorNotice } from '@/shared/ui/Inspector';
 import { Input, MarkdownRenderer, Modal } from '@/shared/ui';
-import type { TracePrompt } from '../../../traceProjection';
+import type { TracePrompt } from '@domains/sandbox/traceProjection';
 import styles from './PromptViewer.module.css';
 
 type PromptSection = { title: string; content: string };

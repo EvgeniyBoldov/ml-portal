@@ -1,5 +1,5 @@
 import { InspectorFieldGroup, InspectorFieldRow, InspectorScalar, InspectorStatus } from '@/shared/ui/Inspector';
-import type { TraceExecutorInfoView, TraceExecutorStatistic } from '../../../traceProjection';
+import type { TraceExecutorInfoView, TraceExecutorStatistic } from '@domains/sandbox/traceProjection';
 
 const number = (value: number): string => new Intl.NumberFormat('ru-RU').format(value);
 const duration = (value: number): string => value >= 1000 ? `${(value / 1000).toFixed(1)} с` : `${value} мс`;

@@ -505,7 +505,7 @@ function FieldEditor({ field, value, editable, onChange }: FieldEditorProps) {
       );
     }
 
-    case 'date':
+    case 'date': {
       if (!value) return <div className={styles['field-empty']}>—</div>;
       const formatted = new Date(value).toLocaleString('ru-RU', {
         day: '2-digit', month: '2-digit', year: 'numeric',
@@ -520,6 +520,7 @@ function FieldEditor({ field, value, editable, onChange }: FieldEditorProps) {
           {formatted}
         </code>
       );
+    }
 
     case 'tags': {
       const tags: string[] = Array.isArray(value)

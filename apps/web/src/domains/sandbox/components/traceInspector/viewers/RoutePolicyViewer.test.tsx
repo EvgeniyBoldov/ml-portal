@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { TraceRoutePolicy } from '../../../traceProjection';
+import type { TraceRoutePolicy } from '@domains/sandbox/traceProjection';
 import { RoutePolicyViewer } from './RoutePolicyViewer';
 
 describe('RoutePolicyViewer', () => {

@@ -3,7 +3,7 @@ import {
   InspectorFieldRow,
   InspectorStatus,
 } from '@/shared/ui/Inspector';
-import type { TraceToolResult } from '../../traceProjection';
+import type { TraceToolResult } from '@domains/sandbox/traceProjection';
 import { InspectorSection } from './InspectorPrimitives';
 
 type Tone = 'neutral' | 'success' | 'warn' | 'danger';

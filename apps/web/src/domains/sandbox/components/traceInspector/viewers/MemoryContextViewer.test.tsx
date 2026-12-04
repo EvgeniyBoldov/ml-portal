@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { memoryContextFromPayload } from '../../../traceProjection';
+import { memoryContextFromPayload } from '@domains/sandbox/traceProjection';
 import { MemoryContextViewer } from './MemoryContextViewer';
 
 describe('MemoryContextViewer', () => {

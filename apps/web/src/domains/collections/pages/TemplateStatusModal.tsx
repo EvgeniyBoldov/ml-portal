@@ -188,7 +188,7 @@ function TemplateStatusModal({ collectionId, tenantId, collection, permissionDen
           items.push({ label: 'Обработано чанков', value: Number(metrics.chunk_count) });
         }
         break;
-      case 'ready':
+      case 'ready': {
         if (graph.template_version) items.push({ label: 'Версия', value: graph.template_version });
         items.push({ label: 'Статус', value: formatTemplateStatus(graph.runtime_status ?? graph.status ?? 'uploaded') });
         const templateFormat = formatTemplateFormat(graph.template_schema?.format);
@@ -198,6 +198,7 @@ function TemplateStatusModal({ collectionId, tenantId, collection, permissionDen
           items.push({ label: 'Утвердил', value: graph.approved_by_name?.trim() || 'Пользователь недоступен', title: String(graph.approved_by) });
         }
         break;
+      }
       default:
         break;
     }

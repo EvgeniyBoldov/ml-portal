@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { TraceAccessSnapshot, TraceExecutorStatistic, TraceLimitsView } from '../../../traceProjection';
+import type { TraceAccessSnapshot, TraceExecutorStatistic, TraceLimitsView } from '@domains/sandbox/traceProjection';
 import { AccessSnapshotViewer, AgentLimitsViewer } from './AccessViewers';
 
 const headers = ['Название', 'Источник', 'Статус', 'Описание'];

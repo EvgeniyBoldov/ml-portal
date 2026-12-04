@@ -1,8 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { resolveTraceInspectionTarget } from '../../traceProjection';
-import { replayRuntimeJournal, type RuntimeJournalEvent } from '../../traceState';
-import type { TraceToolResult } from '../../traceProjection';
+import { resolveTraceInspectionTarget } from '@domains/sandbox/traceProjection';
+import { replayRuntimeJournal, type RuntimeJournalEvent } from '@domains/sandbox/traceState';
+import type { TraceToolResult } from '@domains/sandbox/traceProjection';
 import { ToolResponse } from './CallViews';
 import { ToolDataViewer } from './ToolDataViewer';
 

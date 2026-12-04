@@ -1,5 +1,5 @@
 import { InspectorFieldGroup, InspectorFieldRow, InspectorJsonBlock, InspectorScalar, InspectorStatus, InspectorTextBlock } from '@/shared/ui/Inspector';
-import type { TracePreflight, TraceRoute } from '../../../traceProjection';
+import type { TracePreflight, TraceRoute } from '@domains/sandbox/traceProjection';
 import { InspectorEmptyState } from '../InspectorPrimitives';
 
 const list = (items: string[]): string => items.length ? items.join('\n') : 'Нет';

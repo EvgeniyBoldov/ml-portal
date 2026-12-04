@@ -7,7 +7,7 @@ import type {
   TraceAgentDiagnosticView,
   TraceAgentNeedView,
   TraceAgentSourceView,
-} from '../../../traceProjection';
+} from '@domains/sandbox/traceProjection';
 import styles from './AgentResultDetails.module.css';
 
 const PREVIEW_LIMIT = 10;

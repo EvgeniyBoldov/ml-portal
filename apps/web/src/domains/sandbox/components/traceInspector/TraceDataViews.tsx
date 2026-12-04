@@ -1,6 +1,6 @@
 import { InspectorFieldRow, InspectorJsonBlock, InspectorScalar } from '@/shared/ui/Inspector';
 import { HumanPlanView } from './PlanView';
-import type { PlanViewModel } from '../../planInspection';
+import type { PlanViewModel } from '@domains/sandbox/planInspection';
 
 export function PlanView({ plan }: { plan?: PlanViewModel }) {
   return <HumanPlanView plan={plan} />;

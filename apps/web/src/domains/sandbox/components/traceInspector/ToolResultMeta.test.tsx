@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { TraceToolResult } from '../../traceProjection';
+import type { TraceToolResult } from '@domains/sandbox/traceProjection';
 import { ToolResultMeta } from './ToolResultMeta';
 
 const result = (overrides: Partial<TraceToolResult>): TraceToolResult => ({

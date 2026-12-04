@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { JSONDisplay, Modal } from '@/shared/ui';
 import { InspectorSection, InspectorTable } from '../InspectorPrimitives';
-import { toolDataLabel, toolDataValuePreview } from '../../../toolDataPresentation';
+import { toolDataLabel, toolDataValuePreview } from '@domains/sandbox/toolDataPresentation';
 import styles from './AgentStructuredData.module.css';
 
 const PREVIEW_LIMIT = 10;

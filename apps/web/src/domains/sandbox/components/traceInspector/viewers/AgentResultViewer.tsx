@@ -1,6 +1,6 @@
 import Badge from '@/shared/ui/Badge';
 import { InspectorSection, InspectorStack } from '../InspectorPrimitives';
-import type { TraceAgentResponseView } from '../../../traceProjection';
+import type { TraceAgentResponseView } from '@domains/sandbox/traceProjection';
 import { AgentDiagnostics, AgentFiles, AgentNeeds, AgentSources } from './AgentResultDetails';
 import { AgentStructuredData } from './AgentStructuredData';
 import styles from './AgentResultViewer.module.css';

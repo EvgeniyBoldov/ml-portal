@@ -56,7 +56,7 @@ export interface CredentialListParams {
   is_active?: boolean;
 }
 
-export interface CredentialSummary extends Omit<Credential, 'has_payload' | 'masked_payload'> {}
+export type CredentialSummary = Omit<Credential, 'has_payload' | 'masked_payload'>;
 
 export const credentialsApi = {
   async listProfile(level: 'user' | 'tenant' = 'user'): Promise<Credential[]> {

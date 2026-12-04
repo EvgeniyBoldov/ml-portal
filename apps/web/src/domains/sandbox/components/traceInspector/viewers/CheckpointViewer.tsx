@@ -1,5 +1,5 @@
 import { InspectorFieldGroup, InspectorFieldRow, InspectorScalar, InspectorStatus } from '@/shared/ui/Inspector';
-import { timerPauseLabel, type TraceTimerPause, type TraceCheckpointDecision } from '../../../traceProjection';
+import { timerPauseLabel, type TraceTimerPause, type TraceCheckpointDecision } from '@domains/sandbox/traceProjection';
 
 const destinationLabel = (value: string | undefined): string => {
   if (value === 'planner') return 'Планирование';

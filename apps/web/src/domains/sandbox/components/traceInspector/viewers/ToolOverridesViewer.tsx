@@ -1,5 +1,5 @@
 import { InspectorFieldGroup, InspectorFieldRow, InspectorJsonBlock, InspectorScalar } from '@/shared/ui/Inspector';
-import type { TraceToolOverrideSnapshot } from '../../../traceProjection';
+import type { TraceToolOverrideSnapshot } from '@domains/sandbox/traceProjection';
 import { InspectorEmptyState } from '../InspectorPrimitives';
 
 const operationLabel = (item: { toolId: string; operationSlug?: string; operationName?: string }): string => {

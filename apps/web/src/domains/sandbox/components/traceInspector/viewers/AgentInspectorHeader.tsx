@@ -1,6 +1,6 @@
 import { InspectorStatus } from '@/shared/ui/Inspector';
-import type { TraceExecutorRun } from '../../../traceProjection';
-import { traceStatusTone } from '../../../traceStatus';
+import type { TraceExecutorRun } from '@domains/sandbox/traceProjection';
+import { traceStatusTone } from '@domains/sandbox/traceStatus';
 import styles from './AgentInspectorHeader.module.css';
 
 const duration = (value: number): string => value >= 1000

@@ -4,6 +4,7 @@ import typescriptParser from '@typescript-eslint/parser';
 import react from 'eslint-plugin-react';
 import reactHooks from 'eslint-plugin-react-hooks';
 import prettier from 'eslint-plugin-prettier';
+import globals from 'globals';
 
 export default [
   js.configs.recommended,
@@ -19,47 +20,9 @@ export default [
         },
       },
       globals: {
-        // Browser globals
-        window: 'readonly',
-        document: 'readonly',
-        localStorage: 'readonly',
-        sessionStorage: 'readonly',
-        fetch: 'readonly',
-        FormData: 'readonly',
-        File: 'readonly',
-        URLSearchParams: 'readonly',
-        TextDecoder: 'readonly',
-        TextEncoder: 'readonly',
-        AbortController: 'readonly',
-        DOMException: 'readonly',
-        ReadableStream: 'readonly',
-        ReadableStreamDefaultController: 'readonly',
-        crypto: 'readonly',
-        setTimeout: 'readonly',
-        clearTimeout: 'readonly',
-        console: 'readonly',
-        process: 'readonly',
-        global: 'readonly',
-        alert: 'readonly',
-        confirm: 'readonly',
-        Blob: 'readonly',
-        URL: 'readonly',
-        Headers: 'readonly',
-        RequestInit: 'readonly',
-        Response: 'readonly',
-        NodeJS: 'readonly',
-        // DOM types
-        HTMLElement: 'readonly',
-        HTMLButtonElement: 'readonly',
-        HTMLInputElement: 'readonly',
-        HTMLSelectElement: 'readonly',
-        HTMLTextAreaElement: 'readonly',
-        HTMLDivElement: 'readonly',
-        HTMLSpanElement: 'readonly',
-        HTMLImageElement: 'readonly',
-        MouseEvent: 'readonly',
-        KeyboardEvent: 'readonly',
-        // Test globals
+        ...globals.browser,
+        ...globals.node,
+        // Test globals (vitest)
         describe: 'readonly',
         it: 'readonly',
         expect: 'readonly',
@@ -85,6 +48,10 @@ export default [
       'prettier/prettier': 'error',
       'react/react-in-jsx-scope': 'off',
       'react/prop-types': 'off',
+      // TypeScript already rejects undefined value references; core no-undef
+      // only produces false positives on DOM/node type names (RequestInit,
+      // BodyInit, NodeJS, ...).
+      'no-undef': 'off',
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_' }],
       '@typescript-eslint/explicit-function-return-type': 'off',
       '@typescript-eslint/explicit-module-boundary-types': 'off',
@@ -97,7 +64,7 @@ export default [
           patterns: [
             {
               group: ['**/../**/../**'],
-              message: 'Используйте алиасы (@shared, @components, @pages) вместо глубоких относительных импортов',
+              message: 'Используйте алиасы (@domains, @shared, @app, @pages) вместо глубоких относительных импортов',
             },
           ],
         },
