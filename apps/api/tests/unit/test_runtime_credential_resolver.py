@@ -6,6 +6,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.agents.contracts import OperationCredentialContext
 from app.agents.credential_resolver import CredentialsUnavailableError, RuntimeCredentialResolver
 from app.models.tool_instance import ToolInstance
 
@@ -135,3 +136,113 @@ async def test_runtime_credential_resolver_raises_for_strict_missing_credentials
             operation="netbox.delete",
             is_risky=True,
         )
+
+
+def _override_context(token: str = "run-override-token") -> OperationCredentialContext:
+    return OperationCredentialContext(
+        auth_type="bearer",
+        payload={"token": token},
+        credential_id="run-override",
+        owner_type="run",
+    )
+
+
+def _resolver_with_overrides(
+    *,
+    slug: str,
+    override: OperationCredentialContext,
+    broker: bool = False,
+) -> RuntimeCredentialResolver:
+    service = SimpleNamespace(
+        resolve_credentials=AsyncMock(return_value=None),
+        resolve_credential_reference=AsyncMock(return_value=None),
+    )
+    return RuntimeCredentialResolver(
+        service,
+        mcp_credential_broker_enabled=broker,
+        run_overrides={slug: override},
+    )
+
+
+@pytest.mark.asyncio
+async def test_run_override_wins_over_stored_credential_cascade():
+    instance = _remote_instance()
+    override = _override_context()
+    resolver = _resolver_with_overrides(slug=instance.slug, override=override)
+
+    context = await resolver.resolve_for_execution(
+        instance,
+        user_id=uuid4(),
+        tenant_id=uuid4(),
+        tool_slug="instance.remote-instance.netbox.get",
+        operation="netbox.get",
+        is_risky=False,
+    )
+    assert context is not None
+    assert context == override
+    # The stored-credential cascade must not be consulted.
+    resolver.credential_service.resolve_credentials.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_run_override_satisfies_risky_user_only_operation():
+    """A run override must satisfy even a risky op that would otherwise demand
+    USER_ONLY stored credentials."""
+    instance = _remote_instance()
+    override = _override_context()
+    resolver = _resolver_with_overrides(slug=instance.slug, override=override)
+
+    context = await resolver.resolve_for_execution(
+        instance,
+        user_id=uuid4(),
+        tenant_id=uuid4(),
+        tool_slug="instance.remote-instance.netbox.update",
+        operation="netbox.update",
+        is_risky=True,
+    )
+    assert context is not None
+    assert context == override
+    resolver.credential_service.resolve_credentials.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_run_override_wins_over_broker_path():
+    """When the MCP credential broker is enabled, a run override must still
+    win and bypass the broker reference resolution."""
+    instance = _remote_instance()
+    override = _override_context()
+    resolver = _resolver_with_overrides(slug=instance.slug, override=override, broker=True)
+
+    context = await resolver.resolve_for_execution(
+        instance,
+        user_id=uuid4(),
+        tenant_id=uuid4(),
+        tool_slug="instance.remote-instance.netbox.get",
+        operation="netbox.get",
+        is_risky=False,
+    )
+    assert context is not None
+    assert context == override
+    resolver.credential_service.resolve_credential_reference.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_run_override_for_other_slug_is_ignored():
+    """An override bound to a different slug must not leak into this instance."""
+    instance = _remote_instance()
+    resolver = _resolver_with_overrides(
+        slug="other-instance",
+        override=_override_context(),
+    )
+    service = resolver.credential_service
+
+    context = await resolver.resolve_for_execution(
+        instance,
+        user_id=uuid4(),
+        tenant_id=uuid4(),
+        tool_slug="instance.remote-instance.netbox.get",
+        operation="netbox.get",
+        is_risky=False,
+    )
+    assert context is None
+    service.resolve_credentials.assert_awaited_once()
