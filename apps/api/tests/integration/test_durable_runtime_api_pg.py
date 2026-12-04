@@ -842,7 +842,7 @@ def test_a2a_task_credentials_are_decrypted_stored_and_loaded(database, monkeypa
         return payload
 
     def credential_entry(task_id, payload, key=token):
-        blob = encrypt_run_credential(integration_token=key, task_id=task_id, payload=payload)
+        blob = encrypt_run_credential(bearer_token=key, task_id=task_id, payload=payload)
         return {"source_slug": "external-system", "auth_type": "bearer", "token": blob}
 
     task_id = "cred-task"
@@ -1053,5 +1053,106 @@ def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
             assert "on_behalf_of" not in invocations["unknown"].a2a_context
             assert invocations["ambiguous"].user_id == integration.runtime_user_id
             assert invocations["disabled"].user_id == integration.runtime_user_id
+
+    asyncio.run(verify())
+
+
+def test_a2a_user_token_credentials_are_accepted_and_stored(database, monkeypatch):
+    """Personal tokens may pass run credentials too: the blob is keyed with
+    the personal token and the override wins over that user's own stored
+    credentials for the matched source."""
+    from app.services.personal_access_token_service import PersonalAccessTokenService
+
+    sessions, _engine = database
+    person_id, tenant_id, agent_id, instance_id = uuid4(), uuid4(), uuid4(), uuid4()
+
+    async def seed():
+        async with sessions.begin() as session:
+            await session.execute(text("INSERT INTO tenants (id) VALUES (:id)"), {"id": tenant_id})
+            await session.execute(text(
+                "INSERT INTO users (id, login, email) VALUES (:id, 'cred-personal', 'personal@example.org')"
+            ), {"id": person_id})
+            session.add(UserTenants(user_id=person_id, tenant_id=tenant_id, is_default=True))
+            await session.execute(text(
+                "INSERT INTO agents (id, slug, name, execution_modes) "
+                "VALUES (:id, 'data-agent', 'Data Agent', ARRAY['a2a'])"
+            ), {"id": agent_id})
+            session.add(ToolInstance(
+                id=instance_id, slug="external-system", name="External System",
+                instance_kind="data", connector_type="mcp", placement="remote",
+                domain="external", url="https://external.example", config={}, is_active=True,
+            ))
+            session.add(RbacRule(level="platform", owner_platform=True, resource_type="agent",
+                                 resource_id=agent_id, effect="allow"))
+            _, raw = await PersonalAccessTokenService(session).create(
+                user_id=person_id, name="A2A", expires_days=1,
+            )
+            return raw
+
+    personal = asyncio.run(seed())
+
+    from unittest.mock import AsyncMock
+
+    from app.api.v1.routers import a2a
+    from app.core.config import Settings
+    from app.core.exceptions import install_exception_handlers
+    from app.services import bearer_authentication_service
+    from app.services.a2a_run_token_crypto import encrypt_run_credential
+    from app.services.run_credential_service import RunCredentialService
+    from app.workers import tasks_shadow_invocations
+
+    settings = Settings(DURABLE_RUNTIME_ENABLED=True, PAT_ENABLED=True)
+    monkeypatch.setattr(a2a, "get_settings", lambda: settings)
+    monkeypatch.setattr(bearer_authentication_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(bearer_authentication_service, "get_session_factory", lambda: sessions)
+    monkeypatch.setattr("app.services.personal_access_token_service.get_settings", lambda: settings)
+    monkeypatch.setattr(a2a, "get_llm_client", lambda: None)
+    monkeypatch.setattr(a2a.AgentService, "resolve_published_version", AsyncMock(
+        return_value=SimpleNamespace(status="published"),
+    ))
+    monkeypatch.setattr(a2a.ShadowAgentService, "resolve_scope_context", AsyncMock())
+    monkeypatch.setattr(tasks_shadow_invocations.execute_shadow_invocation, "delay", lambda *_: None)
+
+    api = FastAPI()
+    install_exception_handlers(api)
+    api.include_router(a2a.router, prefix="/api/v1")
+
+    async def transaction_session():
+        async with sessions() as session:
+            yield session
+            await session.commit()
+
+    api.dependency_overrides[db_uow] = transaction_session
+    api.dependency_overrides[db_session] = transaction_session
+
+    task_id = "personal-cred-task"
+    blob = encrypt_run_credential(bearer_token=personal, task_id=task_id, payload={"token": "user-run-token"})
+    headers = {"Authorization": f"Bearer {personal}"}
+
+    with TestClient(api) as client:
+        path = "/api/v1/a2a/tasks"
+        body = {
+            "task_id": task_id, "conversation_id": "conv", "agent": "data-agent", "data": {},
+            "credentials": [{"source_slug": "external-system", "auth_type": "bearer", "token": blob}],
+        }
+        assert client.post(path, json=body, headers=headers).status_code == 202
+        # A blob minted with another caller's key is rejected for this principal.
+        foreign = encrypt_run_credential(bearer_token="foreign-token", task_id=task_id, payload={"token": "x"})
+        body["credentials"] = [{"source_slug": "external-system", "auth_type": "bearer", "token": foreign}]
+        body["task_id"] = task_id + "-foreign"
+        response = client.post(path, json=body, headers=headers)
+        assert response.status_code == 422, response.text
+
+    async def verify():
+        async with sessions() as session:
+            key = a2a.a2a_task_key(f"user:{person_id}", task_id)
+            overrides = await RunCredentialService(session).load_overrides(key)
+            assert set(overrides) == {"external-system"}
+            assert overrides["external-system"].payload == {"token": "user-run-token"}
+            assert overrides["external-system"].owner_type == "run"
+            invocation = (await session.scalars(select(ShadowInvocation).where(
+                ShadowInvocation.a2a_key == key))).one()
+            assert invocation.user_id == person_id
+            assert "run_credential" not in invocation.a2a_context
 
     asyncio.run(verify())

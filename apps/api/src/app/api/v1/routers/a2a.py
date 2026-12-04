@@ -125,8 +125,8 @@ class TaskCredential(BaseModel):
     """Run-scoped credential for one data source, encrypted in transit.
 
     The token field carries a base64 blob produced with a key derived from the
-    caller's integration token (see app.services.a2a_run_token_crypto); it is
-    decryptable only for this task by this integration. The payload itself is
+    caller's request bearer token (see app.services.a2a_run_token_crypto); it
+    is decryptable only for this task by this caller. The payload itself is
     validated against auth_type at admission and re-encrypted with the server
     key before storage.
     """
@@ -199,7 +199,7 @@ async def authenticate_task(
             raise error
         return TaskPrincipal(f"integration:{integration.id}", integration.runtime_user_id, integration, token)
     user = await get_bearer_user(request, credentials)
-    return TaskPrincipal(f"user:{user.id}", UUID(user.id))
+    return TaskPrincipal(f"user:{user.id}", UUID(user.id), raw_token=token)
 
 
 Principal = Annotated[TaskPrincipal, Depends(authenticate_task)]
@@ -246,12 +246,14 @@ async def _resolve_task_credentials(
 ) -> list[RunCredentialInput]:
     """Decrypt and validate task credentials at the admission boundary.
 
-    The integration token is available only here, so decryption cannot be
+    The request bearer token is available only here, so decryption cannot be
     deferred to the worker. Everything that can be checked upfront — slug,
     auth type, payload shape — is checked now instead of failing mid-run.
+    Works for integration tokens and for personal tokens: the override then
+    wins over that user's own stored credentials for the matched source.
     """
-    if principal.integration is None or not principal.raw_token:
-        raise HTTPException(422, "Task credentials require an integration principal")
+    if not principal.raw_token:
+        raise HTTPException(422, "Task credentials require a bearer token principal")
     validator = CredentialService(session)
     instance_repo = ToolInstanceRepository(session)
     items: list[RunCredentialInput] = []
@@ -265,7 +267,7 @@ async def _resolve_task_credentials(
             raise HTTPException(422, f"Unknown source_slug {credential.source_slug!r}")
         try:
             payload = decrypt_run_credential(
-                integration_token=principal.raw_token,
+                bearer_token=principal.raw_token,
                 task_id=body.task_id,
                 blob=credential.token,
             )
@@ -273,7 +275,7 @@ async def _resolve_task_credentials(
             raise HTTPException(
                 422,
                 "Task credential could not be decrypted for this task; "
-                "encrypt it with the integration token key for this task_id",
+                "encrypt it with the request bearer token key for this task_id",
             )
         try:
             validator.validate_credential_payload(credential.auth_type, payload)

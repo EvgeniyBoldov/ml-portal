@@ -7,14 +7,14 @@ import pytest
 from app.core.exceptions import CryptoError
 from app.services.a2a_run_token_crypto import decrypt_run_credential, encrypt_run_credential
 
-TOKEN = "itg_secret_integration_token"
-OTHER_TOKEN = "itg_other_integration_token"
+TOKEN = "itg_secret_bearer_token"
+OTHER_TOKEN = "itg_other_bearer_token"
 PAYLOAD = {"token": "transient-external-token"}
 
 
 def _blob(task_id: str = "task-1", payload: dict | None = None) -> str:
     return encrypt_run_credential(
-        integration_token=TOKEN,
+        bearer_token=TOKEN,
         task_id=task_id,
         payload=payload or PAYLOAD,
     )
@@ -23,7 +23,7 @@ def _blob(task_id: str = "task-1", payload: dict | None = None) -> str:
 def test_roundtrip_returns_original_payload():
     blob = _blob()
 
-    decrypted = decrypt_run_credential(integration_token=TOKEN, task_id="task-1", blob=blob)
+    decrypted = decrypt_run_credential(bearer_token=TOKEN, task_id="task-1", blob=blob)
 
     assert decrypted == PAYLOAD
 
@@ -35,24 +35,24 @@ def test_tampered_ciphertext_is_rejected():
 
     with pytest.raises(CryptoError):
         decrypt_run_credential(
-            integration_token=TOKEN,
+            bearer_token=TOKEN,
             task_id="task-1",
             blob=base64.b64encode(bytes(raw)).decode("ascii"),
         )
 
 
-def test_wrong_integration_token_is_rejected():
+def test_wrong_bearer_token_is_rejected():
     blob = _blob()
 
     with pytest.raises(CryptoError):
-        decrypt_run_credential(integration_token=OTHER_TOKEN, task_id="task-1", blob=blob)
+        decrypt_run_credential(bearer_token=OTHER_TOKEN, task_id="task-1", blob=blob)
 
 
 def test_blob_replay_into_another_task_is_rejected():
     blob = _blob(task_id="task-1")
 
     with pytest.raises(CryptoError):
-        decrypt_run_credential(integration_token=TOKEN, task_id="task-2", blob=blob)
+        decrypt_run_credential(bearer_token=TOKEN, task_id="task-2", blob=blob)
 
 
 def test_random_nonce_produces_distinct_blobs_for_same_payload():
@@ -60,8 +60,8 @@ def test_random_nonce_produces_distinct_blobs_for_same_payload():
     second = _blob()
 
     assert first != second
-    assert decrypt_run_credential(integration_token=TOKEN, task_id="task-1", blob=first) == PAYLOAD
-    assert decrypt_run_credential(integration_token=TOKEN, task_id="task-1", blob=second) == PAYLOAD
+    assert decrypt_run_credential(bearer_token=TOKEN, task_id="task-1", blob=first) == PAYLOAD
+    assert decrypt_run_credential(bearer_token=TOKEN, task_id="task-1", blob=second) == PAYLOAD
 
 
 @pytest.mark.parametrize(
@@ -75,24 +75,24 @@ def test_random_nonce_produces_distinct_blobs_for_same_payload():
 )
 def test_malformed_blobs_are_rejected(blob: str):
     with pytest.raises(CryptoError):
-        decrypt_run_credential(integration_token=TOKEN, task_id="task-1", blob=blob)
+        decrypt_run_credential(bearer_token=TOKEN, task_id="task-1", blob=blob)
 
 
 def test_unicode_payload_roundtrips():
     payload = {"username": "пользователь", "password": "пароль-秘密"}
 
-    blob = encrypt_run_credential(integration_token=TOKEN, task_id="task-1", payload=payload)
+    blob = encrypt_run_credential(bearer_token=TOKEN, task_id="task-1", payload=payload)
 
-    assert decrypt_run_credential(integration_token=TOKEN, task_id="task-1", blob=blob) == payload
+    assert decrypt_run_credential(bearer_token=TOKEN, task_id="task-1", blob=blob) == payload
 
 
 def test_non_object_payload_is_rejected_on_encrypt():
     with pytest.raises(CryptoError):
-        encrypt_run_credential(integration_token=TOKEN, task_id="task-1", payload=["not", "a", "dict"])
+        encrypt_run_credential(bearer_token=TOKEN, task_id="task-1", payload=["not", "a", "dict"])
 
 
 def test_missing_token_or_task_is_rejected():
     with pytest.raises(CryptoError):
-        encrypt_run_credential(integration_token="", task_id="task-1", payload=PAYLOAD)
+        encrypt_run_credential(bearer_token="", task_id="task-1", payload=PAYLOAD)
     with pytest.raises(CryptoError):
-        decrypt_run_credential(integration_token=TOKEN, task_id="", blob=_blob())
+        decrypt_run_credential(bearer_token=TOKEN, task_id="", blob=_blob())
