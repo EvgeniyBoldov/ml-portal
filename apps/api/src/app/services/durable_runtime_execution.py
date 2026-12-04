@@ -191,6 +191,10 @@ async def execute_claimed_segment(
             key: a2a_recipient[key] for key in ("task_id", "conversation_id")
             if isinstance(a2a_recipient.get(key), str) and a2a_recipient[key]
         }
+        if isinstance(run.admission_key, str) and run.admission_key:
+            # Non-secret pointer: the orchestrator loads and decrypts the
+            # run credentials in-memory; they never reach the journal.
+            meta["a2a_credential_key"] = run.admission_key
     chat_id, user_id, turn_id = turn.chat_id, turn.user_id, turn.id
     # Release the connection before pipeline preparation starts.
     await session.commit()

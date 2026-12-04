@@ -25,6 +25,7 @@ from app.runtime.turn_state import RuntimeTurnState
 from app.schemas.shadow_agents import ShadowAgentRequest, ShadowAgentResponse
 from app.services.agent_service import AgentService
 from app.services.memory_scope_preferences_service import MemoryScopePreferencesService
+from app.services.run_credential_service import RunCredentialService
 from app.services.shadow_execution_guard_service import ShadowExecutionGuardService
 from app.services.runtime_execution_guard_service import RuntimeExecutionGuardError
 from app.runtime.memory.execution_context import memory_execution_context
@@ -68,7 +69,7 @@ class ShadowAgentService:
         self, request: ShadowAgentRequest, *, user_id: UUID, tenant_id: UUID,
         scopes: list[str], request_id: str,
         invocation_id: UUID | None = None, claim_id: UUID | None = None,
-        a2a: bool = False, a2a_context: dict | None = None,
+        a2a: bool = False, a2a_context: dict | None = None, a2a_key: str | None = None,
     ) -> ShadowAgentResponse:
         launch = {"a2a": True} if a2a else {}
         agent, version = await self.validate(request, user_id=user_id, tenant_id=tenant_id, **launch)
@@ -93,6 +94,12 @@ class ShadowAgentService:
             extra={"shadow_execution": True, "runtime_root_run_id": str(run_id),
                    "runtime_event_logger": journal},
         )
+        if a2a_key is not None:
+            # Transient A2A credentials, decrypted in-memory for this run only;
+            # the runtime resolves them as overrides for matching source slugs.
+            overrides = await RunCredentialService(self.session).load_overrides(a2a_key)
+            if overrides:
+                ctx.extra["run_credential_overrides"] = overrides
         ctx.extra["memory_search_scope_keys"] = scope_context.keys
         ctx.extra["memory_execution_context"] = memory_execution_context(scope_context.keys)
         guard = ShadowExecutionGuardService(

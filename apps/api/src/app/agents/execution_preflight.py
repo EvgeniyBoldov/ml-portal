@@ -171,6 +171,7 @@ class ExecutionPreflight:
         routable_agents_override: Optional[List[Any]] = None,
         effective_permissions_override: Optional[EffectivePermissions] = None,
         sandbox_tool_overrides: Optional[SandboxToolOverrides] = None,
+        run_credential_overrides: Optional[Dict[str, Any]] = None,
         event_sink: Optional[Any] = None,
         trace_parent_id: Optional[str] = None,
         enable_operations: bool = True,
@@ -197,6 +198,12 @@ class ExecutionPreflight:
         start_time = time.time()
         run_id = uuid.uuid4()
         routing_reasons: List[str] = []
+
+        if run_credential_overrides:
+            # Run-scoped A2A credential overrides: applied to the operation
+            # router so matching data instances resolve the transient
+            # credentials instead of the stored cascade.
+            self.operation_router.apply_run_credential_overrides(run_credential_overrides)
 
         async def emit(event_type: RuntimeEventType, **payload: Any) -> None:
             if event_sink is None:

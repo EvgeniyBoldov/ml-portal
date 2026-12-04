@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from time import monotonic
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Mapping, Optional
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.contracts import (
     MissingRequirements,
+    OperationCredentialContext,
     ResolvedDataInstance,
     ResolvedOperation,
 )
@@ -79,6 +80,15 @@ class OperationRouter:
         self.collection_readiness_builder = CollectionReadinessBuilder(
             schema_stale_after_hours=getattr(settings, "COLLECTION_SCHEMA_STALE_HOURS", 24)
         )
+
+    def apply_run_credential_overrides(self, overrides: Mapping[str, OperationCredentialContext]) -> None:
+        """Attach run-scoped credential overrides for subsequent resolutions.
+
+        Overrides keyed by ToolInstance slug win over both the credential
+        broker and the stored-credential cascade. In-memory only: the caller
+        keeps decrypted contexts for the duration of one run.
+        """
+        self.runtime_credential_resolver.run_overrides = dict(overrides)
 
     async def resolve(
         self,

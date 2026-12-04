@@ -177,6 +177,7 @@ __all__ = [
     "ActorExecutionLimitScope",
     "RuntimeExecutionLimits",
     "PeriodicTask",
+    "RunCredential",
     "RuntimeExecutionEvent",
     "RuntimeEventSequence",
     "RuntimePlan",
@@ -194,6 +195,7 @@ from .long_memory_document import LongMemoryDocumentOperation
 from .runtime_context import ChatArtifactRepresentation, RuntimeRunContext
 from .shadow_invocation import ShadowInvocation
 from .shadow_execution_guard import ShadowExecutionGuard
+from .run_credential import RunCredential
 
 from .external_assignment_identity import ExternalAssignmentIdentity
 from .assignment_integration import AssignmentIntegration, AssignmentIntegrationToken

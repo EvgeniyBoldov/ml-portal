@@ -324,6 +324,11 @@ class AgentExecutor:
             prepare_kwargs["sandbox_tool_overrides"] = SandboxToolOverrides.from_runtime_overrides(
                 runtime_overrides
             )
+        run_credential_overrides = ctx.extra.get("run_credential_overrides")
+        if isinstance(run_credential_overrides, dict) and run_credential_overrides:
+            # A2A run-scoped credential overrides; in-memory only, the
+            # preflight result never serializes them.
+            prepare_kwargs["run_credential_overrides"] = run_credential_overrides
         session_factory = ctx.get_runtime_deps().session_factory
         if session_factory is None:
             return await asyncio.wait_for(

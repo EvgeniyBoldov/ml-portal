@@ -15,19 +15,23 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.deps import bearer_security, db_uow, get_bearer_user, get_llm_client
 from app.core.config import get_settings
-from app.core.exceptions import APIError, AgentNotFoundError, AppError
+from app.core.exceptions import APIError, AgentNotFoundError, AppError, CryptoError
 from app.core.middleware import get_request_id
 from app.models.agent import AgentLaunchMode, agent_launch_modes
 from app.models.durable_runtime import DurableRuntimeEvent
 from app.repositories.api_tokens_repo import ApiTokensRepository
 from app.models.assignment_integration import AssignmentIntegration
 from app.repositories.shadow_invocation_repository import ShadowInvocationRepository
+from app.repositories.tool_instance_repository import ToolInstanceRepository
 from app.schemas.durable_runtime import AdmitRunRequest
 from app.schemas.external_assignment import AssignmentData, Connector, DeliveryConnector, ExternalUser
 from app.schemas.memory_scope_preferences import MemoryScopeKeys
 from app.schemas.shadow_agents import ShadowAgentRequest
 from app.services.agent_service import AgentService
 from app.services.a2a_results import result_payload
+from app.services.a2a_run_token_crypto import decrypt_run_credential
+from app.services.credential_service import CredentialError, CredentialService
+from app.services.run_credential_service import RunCredentialInput, RunCredentialService
 from app.services.durable_runtime_integration_service import (
     DurableRuntimeIntegrationConflict,
     DurableRuntimeIntegrationService,
@@ -116,6 +120,23 @@ class TaskUser(ExternalUser):
     model_config = ConfigDict(extra="allow")
 
 
+class TaskCredential(BaseModel):
+    """Run-scoped credential for one data source, encrypted in transit.
+
+    The token field carries a base64 blob produced with a key derived from the
+    caller's integration token (see app.services.a2a_run_token_crypto); it is
+    decryptable only for this task by this integration. The payload itself is
+    validated against auth_type at admission and re-encrypted with the server
+    key before storage.
+    """
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    source_slug: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    auth_type: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+    token: Annotated[str, StringConstraints(min_length=1, max_length=4096)]
+
+
 class TaskRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
@@ -127,6 +148,12 @@ class TaskRequest(BaseModel):
     user: TaskUser | None = None
     agent: AgentSlug | None = None
     scope_keys: MemoryScopeKeys | None = None
+    # Transient credentials for external data sources, used as run-scoped
+    # overrides during execution. Excluded from the stored a2a context: the
+    # ciphertext is per-encryption random and must not affect task identity.
+    credentials: Annotated[list[TaskCredential] | None, Field(max_length=16)] = Field(
+        default=None, exclude=True,
+    )
     data: dict[str, JsonValue]
 
 
@@ -152,6 +179,9 @@ class TaskPrincipal:
     namespace: str
     owner_id: UUID | None
     integration: AssignmentIntegration | None = None
+    # Raw bearer token that authenticated the task. Request-scoped: used only
+    # to decrypt run credentials at the admission boundary, never persisted.
+    raw_token: str | None = None
 
 
 async def authenticate_task(
@@ -166,7 +196,7 @@ async def authenticate_task(
         integration = await AssignmentIntegrationsService(session).authenticate(token)
         if integration is None:
             raise error
-        return TaskPrincipal(f"integration:{integration.id}", integration.runtime_user_id, integration)
+        return TaskPrincipal(f"integration:{integration.id}", integration.runtime_user_id, integration, token)
     user = await get_bearer_user(request, credentials)
     return TaskPrincipal(f"user:{user.id}", UUID(user.id))
 
@@ -189,6 +219,52 @@ async def _launchable_agent_slug(session: Session, slug: str | None) -> str | No
     if AgentLaunchMode.A2A not in agent_launch_modes(agent):
         return None
     return agent.slug
+
+
+async def _resolve_task_credentials(
+    session: Session, principal: TaskPrincipal, body: TaskRequest,
+) -> list[RunCredentialInput]:
+    """Decrypt and validate task credentials at the admission boundary.
+
+    The integration token is available only here, so decryption cannot be
+    deferred to the worker. Everything that can be checked upfront — slug,
+    auth type, payload shape — is checked now instead of failing mid-run.
+    """
+    if principal.integration is None or not principal.raw_token:
+        raise HTTPException(422, "Task credentials require an integration principal")
+    validator = CredentialService(session)
+    instance_repo = ToolInstanceRepository(session)
+    items: list[RunCredentialInput] = []
+    seen: set[str] = set()
+    for credential in body.credentials or []:
+        if credential.source_slug in seen:
+            raise HTTPException(422, f"Duplicate source_slug {credential.source_slug!r} in task credentials")
+        seen.add(credential.source_slug)
+        instance = await instance_repo.get_by_slug(credential.source_slug)
+        if instance is None or not instance.is_active:
+            raise HTTPException(422, f"Unknown source_slug {credential.source_slug!r}")
+        try:
+            payload = decrypt_run_credential(
+                integration_token=principal.raw_token,
+                task_id=body.task_id,
+                blob=credential.token,
+            )
+        except CryptoError:
+            raise HTTPException(
+                422,
+                "Task credential could not be decrypted for this task; "
+                "encrypt it with the integration token key for this task_id",
+            )
+        try:
+            validator.validate_credential_payload(credential.auth_type, payload)
+        except CredentialError as exc:
+            raise HTTPException(422, f"Invalid task credential for {credential.source_slug!r}: {exc}") from exc
+        items.append(RunCredentialInput(
+            source_slug=credential.source_slug,
+            auth_type=credential.auth_type,
+            payload=payload,
+        ))
+    return items
 
 
 @router.post("/tasks", status_code=202, response_model=AcceptedTask)
@@ -231,6 +307,12 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
     key = a2a_task_key(principal.namespace, body.task_id)
     await service.runs.lock_admission_key(key)
     invocation = await ShadowInvocationRepository(session).by_a2a_key(key)
+
+    # Validate task credentials before anything is written: a bad credential
+    # must reject the whole admission, not leave an accepted task behind.
+    run_credentials = (
+        await _resolve_task_credentials(session, principal, body) if body.credentials else []
+    )
 
     if direct:
         payload = ShadowAgentRequest(agent=launch_slug, data=body.data, scope_keys=body.scope_keys)
@@ -285,6 +367,10 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
         except DurableRuntimeIntegrationConflict as exc:
             raise HTTPException(409, str(exc)) from exc
 
+    if run_credentials:
+        # Replace semantics keep A2A retries working with refreshed
+        # short-lived tokens under the same admission key.
+        await RunCredentialService(session).store(a2a_key=key, items=run_credentials)
     await session.commit()
     if not direct:
         logger.info("a2a_task_accepted task_id=%r run_id=%s connector=%s", body.task_id, accepted.run_id, principal.namespace)

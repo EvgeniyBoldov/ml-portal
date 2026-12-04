@@ -67,6 +67,11 @@ def build_default_beat_schedule() -> dict:
             "schedule": 5.0,
             "options": {"queue": "maintenance.default"},
         },
+        "run-credentials-purge": {
+            "task": "app.workers.tasks_durable_runtime.purge_run_credentials",
+            "schedule": 3600.0,
+            "options": {"queue": "maintenance.default"},
+        },
         "long-memory-document-operations": {
             "task": "app.workers.tasks_long_memory_documents.reconcile_long_memory_documents",
             "schedule": 15.0,

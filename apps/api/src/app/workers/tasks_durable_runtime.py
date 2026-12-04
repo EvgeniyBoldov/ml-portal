@@ -139,3 +139,21 @@ def dispatch_durable_runtime() -> int:
 @celery_app.task(name="app.workers.tasks_durable_runtime.deliver_a2a_results")
 def deliver_a2a_results() -> None:
     asyncio.run(deliver_pending_results())
+
+
+async def _purge_run_credentials() -> int:
+    from app.services.run_credential_service import RunCredentialService
+    async with get_worker_session() as session:
+        removed = await RunCredentialService(session).purge_expired()
+        await session.commit()
+    return removed
+
+
+@celery_app.task(name="app.workers.tasks_durable_runtime.purge_run_credentials")
+def purge_run_credentials() -> int:
+    async def run_and_dispose() -> int:
+        try:
+            return await _purge_run_credentials()
+        finally:
+            await dispose_db_engine()
+    return asyncio.run(run_and_dispose())

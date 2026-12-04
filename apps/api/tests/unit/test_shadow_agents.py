@@ -450,3 +450,59 @@ def test_async_idempotency_distinguishes_memory_selection():
     assert fingerprint(ShadowAgentRequest(**base)) == fingerprint(ShadowAgentRequest(**base, scope_keys=None))
     assert fingerprint(ShadowAgentRequest(**base)) != fingerprint(ShadowAgentRequest(**base, scope_keys=[]))
     assert fingerprint(ShadowAgentRequest(**base, scope_keys=[])) != fingerprint(ShadowAgentRequest(**base, scope_keys=["company"]))
+
+
+@pytest.mark.asyncio
+async def test_a2a_invocation_loads_run_credential_overrides_into_context(invocation, monkeypatch):
+    """The a2a admission key resolves the stored run credentials into the
+    execution context; the runtime picks them up as per-run overrides."""
+    from app.agents.contracts import OperationCredentialContext
+
+    overrides = {"external-system": OperationCredentialContext(
+        auth_type="bearer", payload={"token": "transient"}, credential_id="run:1", owner_type="run",
+    )}
+    load = AsyncMock(return_value=overrides)
+    monkeypatch.setattr(module, "RunCredentialService", lambda session: SimpleNamespace(load_overrides=load))
+    invocation.agent.execution_modes = ["a2a"]
+
+    await invocation.service.invoke(
+        ShadowAgentRequest(agent="shadow-a", data={"key": 42}),
+        a2a=True, a2a_key="a2a-key-1",
+        **invocation.kwargs,
+    )
+
+    ctx = invocation.service.executor.execute_attempt.await_args.kwargs["ctx"]
+    assert ctx.extra["run_credential_overrides"] == overrides
+    load.assert_awaited_once_with("a2a-key-1")
+
+
+@pytest.mark.asyncio
+async def test_invocation_without_a2a_key_keeps_context_free_of_overrides(invocation, monkeypatch):
+    load = AsyncMock(return_value={})
+    monkeypatch.setattr(module, "RunCredentialService", lambda session: SimpleNamespace(load_overrides=load))
+    invocation.agent.execution_modes = ["a2a"]
+
+    await invocation.service.invoke(
+        ShadowAgentRequest(agent="shadow-a", data={}),
+        a2a=True, **invocation.kwargs,
+    )
+    # No key: nothing is loaded, no overrides leak into the context.
+    ctx = invocation.service.executor.execute_attempt.await_args.kwargs["ctx"]
+    assert "run_credential_overrides" not in ctx.extra
+    load.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a2a_invocation_with_empty_overrides_keeps_context_clean(invocation, monkeypatch):
+    load = AsyncMock(return_value={})
+    monkeypatch.setattr(module, "RunCredentialService", lambda session: SimpleNamespace(load_overrides=load))
+    invocation.agent.execution_modes = ["a2a"]
+
+    await invocation.service.invoke(
+        ShadowAgentRequest(agent="shadow-a", data={}),
+        a2a=True, a2a_key="a2a-key-2",
+        **invocation.kwargs,
+    )
+    ctx = invocation.service.executor.execute_attempt.await_args.kwargs["ctx"]
+    assert "run_credential_overrides" not in ctx.extra
+    load.assert_awaited_once_with("a2a-key-2")
