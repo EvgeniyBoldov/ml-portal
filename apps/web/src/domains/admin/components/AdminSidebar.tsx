@@ -49,6 +49,7 @@ const navigation: NavGroup[] = [
     title: 'Интеграции',
     items: [
       { path: '/admin/connectors', label: 'Коннекторы', icon: 'server' },
+      { path: '/admin/assignments', label: 'Поручения', icon: 'activity' },
     ],
   },
   {

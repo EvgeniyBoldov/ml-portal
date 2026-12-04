@@ -7,6 +7,11 @@ interface ExternalRequestSummary {
   user_name: string;
   created_at: string;
   updated_at: string;
+  task_id?: string | null;
+  conversation_id?: string | null;
+  initiator?: Record<string, unknown> | null;
+  route?: 'agent' | 'planner';
+  wake_at?: string | null;
 }
 
 export interface ExternalRequestListItem extends ExternalRequestSummary {
@@ -30,11 +35,15 @@ export interface ExternalRequestDetail extends ExternalRequestSummary {
   text: string;
   completed_at: string | null;
   timeline: ExternalRequestTimelineItem[];
+  data?: Record<string, unknown> | null;
+  result?: unknown;
+  response_mode?: 'polling' | 'callback' | null;
+  agent_execution_ids?: string[];
 }
 
-export function listExternalRequests(limit: number, offset: number) {
+export function listExternalRequests(limit: number, offset: number, filters?: { integration_id?: string; task_id?: string }) {
   return apiRequest<{ items: ExternalRequestListItem[]; total: number }>('/admin/agent-runs/external-requests', {
-    query: { limit, offset },
+    query: { limit, offset, ...filters },
   });
 }
 

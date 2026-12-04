@@ -281,7 +281,7 @@ def _build_continuation_state(
     if "interaction_response" in checkpoint:
         structured["interaction_response"] = checkpoint["interaction_response"]
     if structured["resume_action"] == "timer_elapsed":
-        for key in ("pause_id", "planned_wake_at", "actual_wake_at"):
+        for key in ("pause_id", "planned_wake_at", "actual_wake_at", "segment_started_at"):
             if checkpoint.get(key) is not None:
                 structured[key] = checkpoint[key]
     history = [dict(item) for item in paused_context.get("clarification_history", []) if isinstance(item, dict)]
@@ -433,6 +433,16 @@ class RuntimePipeline:
         ctx.extra["runtime_root_event_logger"] = emitter
         ctx.extra["runtime_logging_level"] = RuntimeLoggingLevel.FULL.value
         ctx.extra["runtime_preparation_started_at"] = started_at
+        a2a_meta = request.continuation_meta.get("a2a") if isinstance(request.continuation_meta, dict) else None
+        launch_fields: dict[str, Any] = {}
+        if isinstance(a2a_meta, dict):
+            launch_fields["launch_source"] = "a2a"
+            for field, source in (("a2a_task_id", "task_id"), ("a2a_conversation_id", "conversation_id")):
+                value = a2a_meta.get(source)
+                if isinstance(value, str) and value:
+                    launch_fields[field] = value[:255]
+            # The planning stage forwards this identity to agent_start events.
+            ctx.extra["a2a_launch"] = launch_fields
         run_terminal = False
 
         async def finish_run(status: str, *, error_stage: str | None = None) -> None:
@@ -460,7 +470,14 @@ class RuntimePipeline:
                 inputs={"user_request": request.request_text},
                 meta={"preparation_status": "started"},
             ),
+            **launch_fields,
         ), phase=OrchestrationPhase.PIPELINE)
+        if continuation.get("resume_action") == "timer_elapsed":
+            yield await emitter.emit(RuntimeEvent.status(
+                "timer_resumed", pause_id=continuation.get("pause_id"),
+                actual_wake_at=continuation.get("actual_wake_at"),
+                segment_started_at=continuation.get("segment_started_at"),
+            ), phase=OrchestrationPhase.PIPELINE)
         yield await emitter.emit(RuntimeEvent.status(
             "request_preparation_started",
             parent_entity_type="run", parent_entity_id=run_id_str,
@@ -1315,6 +1332,7 @@ class RuntimePipeline:
             # a loop guard, not a graph-size/task-count limit.
             max_steps=run_limits_v2.iterations or 1,
         )
+        agent_lifecycles: dict[str, RuntimeEventLogger] = {}
         async for phased in planning_stage.run(
             runtime_state=runtime_state,
             request=request,
@@ -1330,7 +1348,25 @@ class RuntimePipeline:
             orchestrator_id=orchestrator_id,
             runtime_limits=serialize_limits(run_limits_v2.as_entity_limits()),
         ):
-            yield await emitter.emit(phased.event, phase=phased.phase)
+            event = phased.event
+            lifecycle_logger = emitter
+            if not sandbox_run and event.type in {RuntimeEventType.AGENT_START, RuntimeEventType.AGENT_END}:
+                execution_id = str(event.data["entity_id"])
+                if event.type is RuntimeEventType.AGENT_START:
+                    from app.models.agent import Agent
+                    agent = await self._session.scalar(select(Agent).where(Agent.slug == event.data.get("agent_slug")))
+                    level = RuntimeLoggingLevel.parse(agent.logging_level if agent else None)
+                    if agent is not None:
+                        event.data["agent_type"] = agent.agent_type
+                    lifecycle_logger = emitter.for_entity(
+                        entity_type="agent_execution", entity_id=execution_id,
+                        parent_entity_type=event.data.get("parent_entity_type"),
+                        parent_entity_id=event.data.get("parent_entity_id"), level=level,
+                    )
+                    agent_lifecycles[execution_id] = lifecycle_logger
+                else:
+                    lifecycle_logger = agent_lifecycles.pop(execution_id, emitter)
+            yield await lifecycle_logger.emit(event, phase=phased.phase)
 
         persisted_project_context = dict(ctx.extra.get("project_context") or {})
         if persisted_project_context.get("scope_context"):

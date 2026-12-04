@@ -65,32 +65,31 @@ class RuntimeEventJournalService:
                         pending.extend(rows)
         return [row for row in rows if row.id in included]
 
+    def _agent_execution_rows(self, tenant_id: UUID | None):
+        event = RuntimeExecutionEvent
+        stmt = select(event.id).where(
+            event.entity_type == "agent_execution",
+            event.origin.in_(["chat", "shadow"]),
+            event.entity_id.is_not(None),
+        )
+        if tenant_id is not None:
+            stmt = stmt.where(event.tenant_id == tenant_id)
+        return stmt.distinct(event.run_id, event.entity_id).order_by(
+            event.run_id, event.entity_id, (event.event_type == "agent_start").desc(),
+            event.sequence,
+        )
+
+    async def count_agent_executions(self, tenant_id: UUID | None = None) -> int:
+        return int(await self._session.scalar(
+            select(func.count()).select_from(self._agent_execution_rows(tenant_id).subquery())
+        ) or 0)
+
     async def list_agent_executions(
         self, *, tenant_id: UUID | None = None, limit: int = 100, offset: int = 0,
     ) -> list[RuntimeExecutionEvent]:
-        """One representative (start/error) row per persisted agent run."""
-        stmt = (
-            select(RuntimeExecutionEvent)
-            .where(
-                RuntimeExecutionEvent.entity_type == "agent_execution",
-                RuntimeExecutionEvent.origin.in_(["chat", "shadow"]),
-            )
-            .order_by(RuntimeExecutionEvent.occurred_at.desc())
-        )
-        if tenant_id is not None:
-            stmt = stmt.where(RuntimeExecutionEvent.tenant_id == tenant_id)
-        rows = list((await self._session.execute(stmt)).scalars().all())
-        unique: list[RuntimeExecutionEvent] = []
-        positions: dict[str, int] = {}
-        for row in rows:
-            if not row.entity_id:
-                continue
-            existing = positions.get(row.entity_id)
-            if existing is None:
-                positions[row.entity_id] = len(unique)
-                unique.append(row)
-            elif row.event_type == "agent_start":
-                # Metadata displayed in the list (agent slug/task title) is
-                # canonical on the lifecycle start, not on later snapshots.
-                unique[existing] = row
-        return unique[offset:offset + max(1, min(limit, 500))]
+        """Return one representative row per execution, ordered by start time."""
+        event = RuntimeExecutionEvent
+        stmt = select(event).where(event.id.in_(self._agent_execution_rows(tenant_id))).order_by(
+            event.occurred_at.desc(), event.id.desc(),
+        ).offset(offset).limit(limit)
+        return list(await self._session.scalars(stmt))

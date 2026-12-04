@@ -10,7 +10,7 @@ import type { RuntimeJournalEvent } from '@/domains/sandbox/types';
 export function agentRunTraceEvents(run: AgentRunDetail): RuntimeJournalEvent[] {
   const events = normalizeAgentRunEvents(run.events);
   const agentStart = events.find((event) => event.event_type === 'agent_start' && event.entity_type === 'agent_execution');
-  if (!agentStart?.entity_id) return events;
+  if (!agentStart?.entity_id || agentStart.payload.launch_source) return events;
   const agentEnd = [...events].reverse().find((event) => (
     event.event_type === 'agent_end'
       && event.entity_type === 'agent_execution'

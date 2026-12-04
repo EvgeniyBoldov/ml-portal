@@ -17,6 +17,7 @@ from app.models.agent import Agent, AgentLaunchMode, AgentType, agent_launch_mod
 from app.models.agent_version import AgentVersion, AgentVersionStatus
 from app.runtime.agent_executor import AgentExecutor
 from app.runtime.events import OrchestrationPhase, RuntimeEvent
+from app.runtime.interaction import InteractionRequired
 from app.runtime.orchestrator_contracts import (
     FreshnessPolicy, ResponseSpec, TaskConfirmationRequired, TaskExecutionError, TaskRequest,
 )
@@ -67,13 +68,17 @@ class ShadowAgentService:
         self, request: ShadowAgentRequest, *, user_id: UUID, tenant_id: UUID,
         scopes: list[str], request_id: str,
         invocation_id: UUID | None = None, claim_id: UUID | None = None,
-        a2a: bool = False,
+        a2a: bool = False, a2a_context: dict | None = None,
     ) -> ShadowAgentResponse:
         launch = {"a2a": True} if a2a else {}
         agent, version = await self.validate(request, user_id=user_id, tenant_id=tenant_id, **launch)
         scope_context = await self.resolve_scope_context(request, user_id=user_id, tenant_id=tenant_id)
         platform_config = await RuntimeConfigService(self.session).get_pipeline_config()
-        run_id, execution_id = uuid4(), uuid4()
+        # The journal run doubles as the durable invocation identity: admin
+        # traces and the external-request read model join on it directly.
+        run_id = invocation_id or uuid4()
+        execution_id = uuid4()
+        launch_identity = self._launch_identity(a2a, a2a_context)
         level = RuntimeLoggingLevel.parse(agent.logging_level)
         session_factory = get_session_factory()
         journal = RuntimeEventJournalFactory.create(
@@ -125,15 +130,20 @@ class ShadowAgentService:
             parent_entity_type="run", parent_entity_id=str(run_id), level=level,
         )
         status = "failed"
-        await journal.emit(RuntimeEvent.run_start(
+        outcome = "failed"
+        result_payload = {}
+        await self._safe_emit(journal, RuntimeEvent.run_start(
             run_id=str(run_id), agent_slug=agent.slug, agent_version_id=str(version.id),
-            agent_version=version.version,
-        ), phase=OrchestrationPhase.PIPELINE)
-        await agent_journal.emit(RuntimeEvent.agent_start(
+            agent_version=version.version, **launch_identity,
+        ), OrchestrationPhase.PIPELINE)
+        await self._safe_emit(agent_journal, RuntimeEvent.agent_start(
             agent_execution_id=str(execution_id), parent_entity_type="run",
             parent_entity_id=str(run_id), agent_slug=agent.slug, task_id=task.task_id,
-            task_title=version.mission, agent_version_id=str(version.id),
-        ), phase=OrchestrationPhase.AGENT)
+            task_title="Структурированное поручение", agent_version_id=str(version.id),
+            agent_version=version.version,
+            agent_type=agent.agent_type, **launch_identity,
+            invocation_id=str(invocation_id) if invocation_id else None,
+        ), OrchestrationPhase.AGENT)
         try:
             await guard.start()
             receipt = await self.executor.execute_attempt(
@@ -144,7 +154,10 @@ class ShadowAgentService:
             )
             declaration = receipt.declaration
             if declaration.completion_claim != "fulfilled" or declaration.needs:
-                raise ExternalServiceError("Shadow agent did not fulfill the task")
+                outcome = "needs_dependency" if declaration.needs else "unfulfillable"
+                raise ExternalServiceError(
+                    "Shadow agent did not fulfill the task", details={"error_code": outcome},
+                )
             try:
                 response = ShadowAgentResponse(agent=agent.slug, result=declaration.structured_response)
                 # Python's JSON parser accepts NaN/Infinity; the public contract does not.
@@ -155,13 +168,20 @@ class ShadowAgentService:
                 "shadow_result_validated", agent_slug=agent.slug,
                 agent_version_id=str(version.id),
             ), OrchestrationPhase.AGENT)
+            result = {"structured_response": response.result, "completion": "fulfilled"}
+            if response.result is None:
+                result["outputs"] = {"structured_response": None}
+            result_payload = {"result": result}
+            outcome = "completed"
             status = "completed"
             return response
         except asyncio.CancelledError:
-            status = "cancelled"
+            status = outcome = "cancelled"
             raise
-        except (TaskExecutionError, TaskConfirmationRequired, RuntimeExecutionGuardError) as exc:
+        except (TaskExecutionError, TaskConfirmationRequired, InteractionRequired, RuntimeExecutionGuardError) as exc:
             details = exc.details if isinstance(exc, TaskExecutionError) else {}
+            if isinstance(exc, (TaskConfirmationRequired, InteractionRequired)):
+                outcome = "interaction_required"
             diagnostics = {key: details[key] for key in (
                 "status_code", "provider_type", "provider_code", "provider_message", "provider_param",
             ) if details.get(key) is not None}
@@ -179,7 +199,8 @@ class ShadowAgentService:
         except Exception as exc:
             await self._safe_emit(agent_journal, RuntimeEvent.error(
                 "Shadow invocation failed", exception_type=type(exc).__name__,
-                error_code="shadow_result_invalid" if isinstance(exc, ExternalServiceError) else "shadow_invocation_failed",
+                error_code=(exc.details or {}).get("error_code", "shadow_result_invalid")
+                if isinstance(exc, ExternalServiceError) else "shadow_invocation_failed",
             ), OrchestrationPhase.AGENT)
             raise
         finally:
@@ -191,7 +212,7 @@ class ShadowAgentService:
                 await self._safe_emit(agent_journal, RuntimeEvent.agent_end(
                     agent_execution_id=str(execution_id), parent_entity_type="run",
                     parent_entity_id=str(run_id), agent_slug=agent.slug,
-                    task_id=task.task_id, status=status, outcome=status,
+                    task_id=task.task_id, status=status, outcome=outcome, **result_payload,
                 ), OrchestrationPhase.AGENT)
                 await self._safe_emit(journal, RuntimeEvent.run_end(
                     run_id=str(run_id), status=status), OrchestrationPhase.PIPELINE)
@@ -202,6 +223,22 @@ class ShadowAgentService:
             except asyncio.CancelledError:
                 await asyncio.shield(terminal_write)
                 raise
+
+    @staticmethod
+    def _launch_identity(a2a: bool, a2a_context: dict | None) -> dict:
+        """Safe journal identity for the launch source.
+
+        Only external task identifiers travel into the journal. The initiator
+        envelope (names, logins, mail) stays in the invocation row and the
+        external-request read model, never in the runtime trace.
+        """
+        identity = {"launch_source": "a2a" if a2a else "shadow_api"}
+        if a2a and isinstance(a2a_context, dict):
+            for field, source in (("a2a_task_id", "task_id"), ("a2a_conversation_id", "conversation_id")):
+                value = a2a_context.get(source)
+                if isinstance(value, str) and value.strip():
+                    identity[field] = value[:255]
+        return identity
 
     async def resolve_scope_context(self, request: ShadowAgentRequest, *, user_id: UUID, tenant_id: UUID) -> EffectiveScopeContext:
         preferences = MemoryScopePreferencesService(self.session)

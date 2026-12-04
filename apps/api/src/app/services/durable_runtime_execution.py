@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -157,6 +157,7 @@ async def execute_claimed_segment(
     llm_client: LLMClientProtocol,
     redis_client: Any,
 ) -> None:
+    segment_started_at = datetime.now(timezone.utc)
     segment = DurableExecutionSegment(session, claim)
     run = await session.get(DurableRuntimeRun, claim.run_id)
     turn = await session.get(ChatTurn, claim.chat_turn_id)
@@ -176,10 +177,20 @@ async def execute_claimed_segment(
     content, meta, tokens = await _build_execution_input(
         session, claim, turn, tenant_id, str(run.request_payload["content"]),
     )
-    if timezone := run.request_payload.get("timezone"):
-        meta["durable_timezone"] = timezone
+    if claim.reason == "timer_elapsed":
+        meta["resume_checkpoint"]["segment_started_at"] = segment_started_at.isoformat()
+    if request_timezone := run.request_payload.get("timezone"):
+        meta["durable_timezone"] = request_timezone
     if referenced_context := run.request_payload.get("referenced_context"):
         meta["durable_reference_context"] = referenced_context
+    a2a_recipient = (run.recipient or {}).get("a2a")
+    if isinstance(a2a_recipient, dict):
+        # Safe external identity for the runtime journal; the initiator
+        # envelope stays in the durable recipient, not the trace.
+        meta["a2a"] = {
+            key: a2a_recipient[key] for key in ("task_id", "conversation_id")
+            if isinstance(a2a_recipient.get(key), str) and a2a_recipient[key]
+        }
     chat_id, user_id, turn_id = turn.chat_id, turn.user_id, turn.id
     # Release the connection before pipeline preparation starts.
     await session.commit()

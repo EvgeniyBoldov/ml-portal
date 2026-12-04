@@ -10,6 +10,9 @@ export const runStatusLabel: Record<string, string> = {
   waiting_timer: 'Ожидает по таймеру',
   paused: 'На паузе',
   unfulfillable: 'Не выполнено',
+  needs_dependency: 'Не хватает данных',
+  interaction_required: 'Требуется участие пользователя',
+  retry_scheduled: 'Назначен повтор',
 };
 export const runStatusTone = (status: string): 'neutral' | 'success' | 'warn' | 'danger' | 'info' => {
   if (status === 'completed') return 'success';

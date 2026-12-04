@@ -177,6 +177,20 @@ function withFinal(content: unknown): AgentRunDetail {
 }
 
 describe('agent result inspection', () => {
+  it.each([false, 0, null])('shows the persisted result %j on a direct agent root', result => {
+    const run = runFixture();
+    run.events[0].payload.launch_source = 'a2a';
+    run.events[2].payload.result = {
+      structured_response: result,
+      ...(result === null ? { outputs: { structured_response: null } } : {}),
+      completion: 'fulfilled',
+    };
+    const stage = projectTraceStages(replayRuntimeJournal(agentRunTraceEvents(run)))[0];
+    expect(stage.entity.type).toBe('agent_execution');
+    expect(stage.steps).toEqual([]);
+    expect(stage.executorRuns[0].result.output).toBe(result);
+  });
+
   it('shows validated structured_response from final when agent_end only has lifecycle metadata', () => {
     const run = withFinal(
       '{"completion":"fulfilled","structured_response":{"class":"сложный"}}'

@@ -1,3 +1,4 @@
+import { TimerPauseViewer } from './viewers/CheckpointViewer';
 import { InspectorFieldGroup, InspectorFieldRow, InspectorHeader, InspectorJsonBlock, InspectorPanel, InspectorScalar, InspectorStatus, InspectorTabs } from '@/shared/ui/Inspector';
 import type { SandboxTraceState } from '../../traceState';
 import { memoryContextFromTool, type TraceExecutorRun, type TraceInspectionTarget } from '../../traceProjection';
@@ -65,6 +66,7 @@ export function TraceInspector({ target, trace, toolNames, sessionId }: Props) {
     </InspectorFieldGroup>;
     if (tab === 'route_policy' && target.kind === 'stage') return <RoutePolicyViewer decision={target.stage.routePolicy} />;
     if (tab === 'route_policy' && target.kind === 'executor' && target.executor.kind === 'route_policy') return <RoutePolicyViewer decision={target.executor.routePolicy} />;
+    if (tab === 'info' && target.kind === 'stage' && target.stage.timer) return <TimerPauseViewer timer={target.stage.timer} />;
     if (tab === 'info') return common;
     if (tab === 'plan') return <PlanView plan={target.kind === 'stage' || target.kind === 'step' ? stage.fullPlan ?? stage.plan : stage.plan} />;
     if (tab === 'task' && target.kind === 'executor') return <TaskViewer task={selectedTask} variant={isOrdinaryAgent(target.executor) ? 'agent' : 'standard'} />;

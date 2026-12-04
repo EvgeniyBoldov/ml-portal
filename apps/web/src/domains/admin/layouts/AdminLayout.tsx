@@ -11,7 +11,7 @@ function AdminLayout() {
   const isToolsPage = useMatch('/admin/tools/*');
   const isConnectorsPage = useMatch('/admin/connectors/*');
   const isExternalRequestPage = useMatch(
-    '/admin/agent-runs/external-requests/:id'
+    '/admin/assignments/*'
   );
   const usesCompactLayout =
     isAccessPage ||

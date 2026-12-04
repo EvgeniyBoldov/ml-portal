@@ -7,12 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import db_session, require_admin
 from app.core.security import UserCtx
-from app.repositories.external_requests import get_external_request, list_external_requests
+from app.repositories.external_requests import external_run_ids, get_external_request, list_external_requests
 from app.schemas.admin_external_requests import ExternalRequestDetail, ExternalRequestPage
 from app.schemas.runtime_events import RuntimeJournalEventResponse
 from app.services.runtime_event_journal_service import RuntimeEventJournalService
 from app.models.agent import Agent
-from app.models.agent_version import AgentVersion
+from app.models.durable_runtime import DurableRuntimeEvent
 from app.models.runtime_observability import RuntimeExecutionEvent
 from app.models.user import Users
 
@@ -35,10 +35,12 @@ async def list_agent_runs(
     tenant_id: UUID | None = None,
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    paged: bool = False,
     db: AsyncSession = Depends(db_session),
     _: UserCtx = Depends(require_admin),
 ):
-    rows = await RuntimeEventJournalService(db).list_agent_executions(
+    journal = RuntimeEventJournalService(db)
+    rows = await journal.list_agent_executions(
         tenant_id=tenant_id, limit=limit, offset=offset,
     )
     slugs = {str((row.payload or {}).get("agent_slug") or "") for row in rows}
@@ -48,59 +50,44 @@ async def list_agent_runs(
     users = (await db.execute(select(Users).where(Users.id.in_(user_ids)))).scalars().all() if user_ids else []
     user_name_by_id = {user.id: user.full_name or user.login for user in users}
     execution_ids = [row.entity_id for row in rows if row.entity_id]
-    current_version_ids = [agent.current_version_id for agent in agents if agent.current_version_id]
-    event_version_ids: set[UUID] = set()
-    for row in rows:
-        value = (row.payload or {}).get("agent_version_id")
-        if value:
-            try:
-                event_version_ids.add(UUID(str(value)))
-            except ValueError:
-                continue
-    version_ids = {*current_version_ids, *event_version_ids}
-    versions = (await db.execute(select(AgentVersion).where(AgentVersion.id.in_(version_ids)))).scalars().all() if version_ids else []
-    mission_by_version_id = {str(version.id): version.mission for version in versions}
-    mission_by_agent_id = {
-        str(agent.id): mission_by_version_id.get(str(agent.current_version_id))
-        for agent in agents if agent.current_version_id
-    }
+    external = await external_run_ids(db, {row.run_id for row in rows if row.origin == "chat"})
     related_events = (await db.execute(select(RuntimeExecutionEvent).where(
         RuntimeExecutionEvent.run_id.in_({row.run_id for row in rows}),
-        RuntimeExecutionEvent.event_type.in_(["agent_end", "status"]),
+        RuntimeExecutionEvent.event_type.in_(["agent_end", "access_snapshot"]),
         or_(RuntimeExecutionEvent.entity_id.in_(execution_ids), RuntimeExecutionEvent.parent_entity_id.in_(execution_ids)),
     ).order_by(RuntimeExecutionEvent.sequence))).scalars().all() if rows else []
-    events_by_execution: dict[str, list[RuntimeExecutionEvent]] = {}
+    events_by_execution: dict[tuple[UUID, str], list[RuntimeExecutionEvent]] = {}
     for event in related_events:
         owner_id = str(event.entity_id or "")
         if owner_id not in execution_ids:
             owner_id = str(event.parent_entity_id or "")
         if owner_id in execution_ids:
-            events_by_execution.setdefault(owner_id, []).append(event)
+            events_by_execution.setdefault((event.run_id, owner_id), []).append(event)
 
-    def task_title(row: RuntimeExecutionEvent, agent: Agent | None) -> str | None:
+    def owned_event(row: RuntimeExecutionEvent, event_type: str) -> RuntimeExecutionEvent | None:
+        return next((event for event in reversed(events_by_execution.get((row.run_id, str(row.entity_id)), []))
+                     if event.event_type == event_type), None)
+
+    def terminal(row: RuntimeExecutionEvent) -> dict:
+        event = owned_event(row, "agent_end")
+        return (event.payload or {}) if event else {}
+
+    def version(row: RuntimeExecutionEvent, key: str):
+        event = owned_event(row, "access_snapshot")
+        return (row.payload or {}).get(key) or ((event.payload or {}).get(key) if event else None)
+
+    def duration_ms(row: RuntimeExecutionEvent) -> int | None:
+        event = owned_event(row, "agent_end")
+        return max(0, int((event.occurred_at - row.occurred_at).total_seconds() * 1000)) if event else None
+
+    def task_title(row: RuntimeExecutionEvent) -> str | None:
         payload = row.payload or {}
-        snapshot = payload.get("context_snapshot") or {}
-        title = payload.get("task_title") or (snapshot.get("task_title") if isinstance(snapshot, dict) else None)
-        if title:
-            return str(title)
-        if row.origin == "shadow":
-            mission = mission_by_version_id.get(str(payload.get("agent_version_id") or ""))
-            if not mission and agent:
-                mission = mission_by_agent_id.get(str(agent.id))
-            if mission:
-                return str(mission)
-        for event in events_by_execution.get(str(row.entity_id), []):
-            event_payload = event.payload or {}
-            snapshot = event_payload.get("context_snapshot") or {}
-            inputs = snapshot.get("inputs") or {} if isinstance(snapshot, dict) else {}
-            if not isinstance(inputs, dict):
-                continue
-            title = inputs.get("intent") or inputs.get("goal") or inputs.get("task_title")
-            if title:
-                return str(title)
-        return None
+        if row.origin == "shadow" and not payload.get("launch_source"):
+            return None
+        title = payload.get("task_title")
+        return title if isinstance(title, str) else None
 
-    return [{
+    items = [{
         "agent_execution_id": row.entity_id,
         "run_id": str(row.run_id),
         "tenant_id": str(row.tenant_id) if row.tenant_id else None,
@@ -108,23 +95,31 @@ async def list_agent_runs(
         "agent_id": str(by_slug[slug].id) if (slug := str((row.payload or {}).get("agent_slug") or "")) in by_slug else None,
         "agent_name": by_slug[slug].name if slug in by_slug else None,
         "agent_slug": slug or None,
-        "task_title": task_title(row, by_slug.get(str((row.payload or {}).get("agent_slug") or ""))),
-        "status": next((str((event.payload or {}).get("status")) for event in reversed(events_by_execution.get(str(row.entity_id), [])) if event.event_type == "agent_end" and (event.payload or {}).get("status")), "running"),
-        "agent_type": "shadow" if row.origin == "shadow" else "regular",
+        "task_title": task_title(row),
+        "status": terminal(row).get("status", "running"),
+        "outcome": terminal(row).get("outcome"),
+        "agent_type": (row.payload or {}).get("agent_type") or (by_slug[slug].agent_type if slug in by_slug else None),
+        "launch_source": (row.payload or {}).get("launch_source") or ("a2a" if row.run_id in external else row.origin),
+        "agent_version_id": version(row, "agent_version_id"),
+        "agent_version": version(row, "agent_version"),
+        "duration_ms": duration_ms(row),
         "user_name": user_name_by_id.get(row.user_id),
         "logging_level": row.logging_level,
         "started_at": row.occurred_at,
     } for row in rows]
+    return {"items": items, "total": await journal.count_agent_executions(tenant_id)} if paged else items
 
 
 @router.get("/external-requests", response_model=ExternalRequestPage)
 async def list_external_assignment_runs(
     limit: int = Query(25, ge=1, le=100),
     offset: int = Query(0, ge=0),
+    integration_id: UUID | None = None,
+    task_id: str | None = Query(None, max_length=255),
     db: AsyncSession = Depends(db_session),
     _: UserCtx = Depends(require_admin),
 ) -> ExternalRequestPage:
-    return await list_external_requests(db, limit=limit, offset=offset)
+    return await list_external_requests(db, limit=limit, offset=offset, integration_id=integration_id, task_id=task_id)
 
 
 @router.get("/external-requests/{run_id}", response_model=ExternalRequestDetail)
@@ -139,6 +134,37 @@ async def get_external_assignment_run(
     return request
 
 
+@router.get("/external-requests/{run_id}/trace")
+async def get_external_request_trace(
+    run_id: UUID,
+    db: AsyncSession = Depends(db_session),
+    _: UserCtx = Depends(require_admin),
+):
+    if not await external_run_ids(db, {run_id}):
+        raise HTTPException(status_code=404, detail="External assignment not found")
+    events = await RuntimeEventJournalService(db).list_run_events(run_id)
+    serialized = [_event(row).model_dump(mode="json") for row in events]
+    cancellation = await db.scalar(select(DurableRuntimeEvent).where(
+        DurableRuntimeEvent.run_id == run_id,
+        DurableRuntimeEvent.kind == "cancelled",
+        DurableRuntimeEvent.payload["timer_pause_id"].astext.is_not(None),
+    ).order_by(DurableRuntimeEvent.sequence.desc()).limit(1))
+    if cancellation is not None:
+        serialized.append(RuntimeJournalEventResponse(
+            id=cancellation.id, run_id=run_id,
+            sequence=max((row.sequence for row in events), default=0) + 1,
+            event_type="status", occurred_at=cancellation.created_at,
+            entity_type="run", entity_id=str(run_id),
+            payload={"stage": "timer_cancelled", "pause_id": cancellation.payload["timer_pause_id"]},
+        ).model_dump(mode="json"))
+    return {
+        "run_id": str(run_id),
+        "agent_execution_id": str(run_id),
+        "external_request_id": str(run_id),
+        "events": serialized,
+    }
+
+
 @router.get("/{agent_execution_id}")
 async def get_agent_run(
     agent_execution_id: UUID,
@@ -151,11 +177,22 @@ async def get_agent_run(
     root = next((row for row in events if row.entity_type == "agent_execution"), events[0])
     slug = str((root.payload or {}).get("agent_slug") or "")
     agent = await db.scalar(select(Agent).where(Agent.slug == slug)) if slug else None
+    payload = root.payload or {}
+    request_id = payload.get("invocation_id") if payload.get("launch_source") == "a2a" else None
+    if root.origin == "chat" and await external_run_ids(db, {root.run_id}):
+        request_id = str(root.run_id)
+    serialized = [_event(row).model_dump(mode="json") for row in events]
+    if root.origin == "shadow":
+        for event in serialized:
+            if event["event_type"] == "agent_start" and not event["payload"].get("launch_source"):
+                event["payload"].pop("task_title", None)
+                event["payload"]["launch_source"] = "shadow"
     return {
         "agent_execution_id": str(agent_execution_id),
         "run_id": str(root.run_id),
         "agent_id": str(agent.id) if agent else None,
         "agent_name": agent.name if agent else None,
         "agent_slug": slug or None,
-        "events": [_event(row).model_dump(mode="json") for row in events],
+        "events": serialized,
+        "external_request_id": request_id,
     }

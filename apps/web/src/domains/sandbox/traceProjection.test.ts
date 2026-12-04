@@ -388,6 +388,19 @@ describe('projectTraceStages memory components', () => {
     expect(resolveTraceInspectionTarget(state, plannerStep!.key)?.tabs.map(tab => tab.id)).toContain('plan');
   });
 
+  it('keeps timer pauses on their own checkpoint and links the matching resume', () => {
+    const state = replayRuntimeJournal([
+      event(1, 'planner_iteration_start', { entity_type: 'planner_iteration', entity_id: 'iteration-1' }),
+      event(2, 'checkpoint_planned', { entity_type: 'checkpoint', entity_id: 'checkpoint-1', parent_entity_type: 'planner_iteration', parent_entity_id: 'iteration-1' }),
+      event(3, 'status', { stage: 'timer_paused', checkpoint_id: 'checkpoint-1', pause_id: 'pause-1', wake_at: '2026-08-21T09:00:00Z' }),
+      event(4, 'status', { stage: 'timer_resumed', pause_id: 'different-pause' }),
+      event(5, 'status', { stage: 'timer_resumed', pause_id: 'pause-1', actual_wake_at: '2026-08-21T09:01:00Z' }),
+    ]);
+    const checkpoint = projectTraceStages(state)[0].executorRuns.find(executor => executor.executorSlug === 'checkpoint');
+    expect(checkpoint?.task).toBe('Продолжено по таймеру');
+    expect(checkpoint?.checkpoint?.timer?.firedAt).toBe('2026-08-21T09:01:00Z');
+  });
+
   it('explains the declared and effective checkpoint transition', () => {
     const state = replayRuntimeJournal([
       event(1, 'orchestrator_start', { entity_type: 'orchestrator', entity_id: 'planner-1', role: 'planner' }),

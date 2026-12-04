@@ -92,6 +92,7 @@ export function IntegrationTokensPanel({
   const valid = Boolean(form.integration_name.trim() && form.description.trim() && form.requested_by.trim()) && (days === null || (Number.isInteger(days) && days >= 1 && days <= 3650));
   const columns: DataTableColumn<IntegrationToken>[] = [
     { key: 'integration_id', label: 'Интеграция', render: row => subjectById.get(row.integration_id)?.name },
+    { key: 'assignments', label: 'Поручения', render: row => <a href={`/admin/assignments?integration=${encodeURIComponent(row.integration_id)}`}>Открыть</a> },
     { key: 'source', label: 'Ключ callback', render: row => <code>{subjectById.get(row.integration_id)?.source}</code> },
     { key: 'description', label: 'Описание' },
     { key: 'requested_by', label: 'Кто запросил' },

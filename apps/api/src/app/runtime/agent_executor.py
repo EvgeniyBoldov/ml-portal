@@ -413,12 +413,15 @@ class AgentExecutor:
         # Persist a concise effective-access view alongside the detailed preflight facts.
         # Only expose status when the resolver established it; never copy exception text.
         access_items = _agent_access_inventory(sub_request)
+        sub_version = getattr(sub_request, "agent_version", None)
         yield RuntimeEvent.access_snapshot(
             entity_type="agent", entity_id=str(lifecycle_agent_execution_id or task.task_id),
             parent_entity_type="agent_execution",
             parent_entity_id=str(lifecycle_agent_execution_id or task.task_id),
             agent_description=(str(getattr(sub_request.agent, "description", None) or "").strip()[:600] or None),
             items=access_items,
+            agent_version_id=str(version_id) if (version_id := getattr(sub_version, "id", None)) else None,
+            agent_version=getattr(sub_version, "version", None),
         )
 
         runtime_overrides = getattr(ctx.get_runtime_deps(), "sandbox_overrides", None) or {}
@@ -878,9 +881,9 @@ class AgentExecutor:
             )
             level = RuntimeLoggingLevel.parse(configured_level)
             if is_chat or level is not RuntimeLoggingLevel.NONE:
-                journal_level = RuntimeLoggingLevel.FULL if is_chat else level
+                journal_level = level
                 runtime_state.register_descendant_logging_level(
-                    RuntimeLoggingLevel.FULL.value if is_chat else level.value
+                    level.value
                 )
                 parent_type = str((runtime_log_parent or {}).get("entity_type") or "step")
                 parent_id = str((runtime_log_parent or {}).get("entity_id") or "") or None
@@ -988,7 +991,7 @@ class AgentExecutor:
         finally:
             try:
                 if (logger is not None and lifecycle_agent_execution_id
-                        and (logger is not root_logger or is_chat)
+                        and logger is not root_logger and not is_chat
                         and not ctx.extra.get("shadow_execution")):
                     parent_type = str((runtime_log_parent or {}).get("entity_type") or "step")
                     parent_id = str((runtime_log_parent or {}).get("entity_id") or "") or None

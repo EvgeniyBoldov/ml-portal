@@ -1096,12 +1096,18 @@ export interface AgentRunListItem {
   agent_name?: string | null;
   task_title?: string | null;
   status: string;
-  agent_type: 'regular' | 'shadow';
+  agent_type: 'regular' | 'shadow' | null;
+  launch_source?: string;
+  agent_version?: number | null;
+  agent_version_id?: string | null;
+  duration_ms?: number | null;
+  outcome?: string | null;
   logging_level: 'error' | 'brief' | 'full' | string;
   started_at: string;
 }
 
 export interface AgentRunDetail {
+  external_request_id?: string | null;
   agent_execution_id: string;
   run_id: string;
   agent_id?: string | null;
@@ -1124,6 +1130,10 @@ export interface AgentRunDetail {
 }
 
 export const agentRunsApi = {
+  getAssignmentTrace: (id: string): Promise<AgentRunDetail> => apiRequest(`/admin/agent-runs/external-requests/${encodeURIComponent(id)}/trace`, { method: 'GET' }),
+  page: (limit: number, offset: number) => apiRequest<{ items: AgentRunListItem[]; total: number }>('/admin/agent-runs', {
+    query: { limit, offset, paged: true },
+  }),
   list: (): Promise<AgentRunListItem[]> => apiRequest('/admin/agent-runs', { method: 'GET' }),
   get: (id: string): Promise<AgentRunDetail> => apiRequest(`/admin/agent-runs/${encodeURIComponent(id)}`, { method: 'GET' }),
 };

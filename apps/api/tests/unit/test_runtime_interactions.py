@@ -278,9 +278,11 @@ async def test_real_pipeline_resumes_saved_requester_without_calling_preflight(m
     monkeypatch.setattr(module, "BudgetResolver", lambda session: SimpleNamespace(resolve_run=AsyncMock(return_value=RunLimits(iterations=5)),
         resolve_orchestrator=AsyncMock(return_value=EntityLimits())))
     async def emit(event, **kwargs): return event
-    logger = SimpleNamespace(emit=emit)
+    # The pipeline re-routes chat agent lifecycle events through a per-agent
+    # scoped logger; the stand-in must support that surface.
+    logger = SimpleNamespace(emit=emit, for_entity=lambda **_kwargs: logger)
     monkeypatch.setattr(module.RuntimeEventJournalFactory, "create", lambda **kwargs: logger)
-    runtime = RuntimePipeline(session=Mock(), llm_client=Mock())
+    runtime = RuntimePipeline(session=Mock(scalar=AsyncMock(return_value=None)), llm_client=Mock())
     runtime._resolve_available_agents_for_planner = AsyncMock(return_value=([{"slug": "research", "supports_dynamic_contracts": True}], {}))
     runtime._dispatch_chat_post_final_tail = Mock()
     runtime._assembler = SimpleNamespace(memory_builder=SimpleNamespace(build=AsyncMock(return_value=SimpleNamespace(

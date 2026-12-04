@@ -36,6 +36,7 @@ from app.models.durable_runtime import (
     DurableRuntimeRun,
     DurableRuntimeSegment,
 )
+from app.models.runtime_observability import RuntimeExecutionEvent
 from app.models.runtime_plan import RuntimePause as GraphPause
 from app.models.runtime_plan import RuntimePlan
 from app.models.tenant import Tenants, UserTenants
@@ -293,6 +294,18 @@ async def test_execute_claimed_segment_pauses_on_timer_and_resumes_after_wake(
         assert turn.status == "waiting_timer"
         assert turn.pause_status == "waiting_timer"
         assert str((turn.paused_context or {}).get("pause_id")) == str(graph_pause.id)
+
+        # The A2A recipient identity is stamped on the journal root run.
+        run_start = await check.scalar(select(RuntimeExecutionEvent).where(
+            RuntimeExecutionEvent.run_id == run_id,
+            RuntimeExecutionEvent.event_type == "run_start",
+        ))
+        if delegated:
+            assert run_start is not None
+            assert (run_start.payload or {}).get("launch_source") == "a2a"
+            assert (run_start.payload or {}).get("a2a_task_id") == "delegated-timer"
+        elif run_start is not None:
+            assert "launch_source" not in (run_start.payload or {})
 
         assistant_messages = list(
             await check.scalars(

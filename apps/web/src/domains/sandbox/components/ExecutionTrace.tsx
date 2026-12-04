@@ -1,3 +1,4 @@
+import { timerPauseLabel } from '../traceProjection';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { SandboxTraceState } from '../traceState';
 import type { RuntimeProgress } from '../types';
@@ -177,6 +178,9 @@ function StepCard({ step, onSelect, selectedTargetKey, defaultCallsExpanded }: {
 }
 
 function StageCard({ stage, onSelect, selectedTargetKey, defaultCallsExpanded }: { stage: TraceStage; onSelect?: (target: TraceInspectionTarget) => void; selectedTargetKey?: string | null; defaultCallsExpanded?: boolean }) {
+  if (stage.kind === 'agent_execution') return <div className={styles.executorList}>
+    {stage.executorRuns.map(executor => <ExecutorRunCard key={executor.entity.key} executor={executor} stage={stage} onSelect={onSelect} selectedTargetKey={selectedTargetKey} defaultCallsExpanded={defaultCallsExpanded} />)}
+  </div>;
   const steps = stage.steps.length > 0 ? stage.steps : [stepFor(stage)];
   return <div className={styles.stepList}>{steps.map((step) => <StepCard key={step.key} step={step} onSelect={onSelect} selectedTargetKey={selectedTargetKey} defaultCallsExpanded={defaultCallsExpanded} />)}</div>;
 }
@@ -230,8 +234,8 @@ export function ExecutionTrace({ trace, isRunning, progress = [], onSelectTarget
             <button type="button" className={styles.iterationType} onClick={() => onSelectTarget?.(withTraceInspectorTabs({ kind: 'stage', key: stage.entity.key, stage, tabs: [] }))}>
               {stage.label}
             </button>
-            <span className={styles.iterationTask}>{stage.task}</span>
-            <StatusBadge status={stage.entity.status} />
+            <span className={styles.iterationTask}>{stage.timer ? timerPauseLabel(stage.timer) : stage.task}</span>
+            <StatusBadge status={stage.timer?.cancelledAt ? 'cancelled' : stage.timer?.resumedAt ? 'completed' : stage.entity.status} />
           </header>
           <Metrics metrics={stage.metrics} />
           <div className={styles.iterationBody}><StageCard stage={stage} onSelect={onSelectTarget} selectedTargetKey={selectedTargetKey} defaultCallsExpanded={defaultCallsExpanded} /></div>

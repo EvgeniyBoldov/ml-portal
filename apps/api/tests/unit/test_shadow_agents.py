@@ -108,6 +108,36 @@ async def test_rbac_denial_prevents_execution(invocation):
 
 
 @pytest.mark.asyncio
+async def test_a2a_invocation_stamps_journal_identity(invocation):
+    invocation.agent.execution_modes = ["a2a"]
+    invocation_id = uuid4()
+    await invocation.service.invoke(
+        ShadowAgentRequest(agent="shadow-a", data={"key": 42}),
+        a2a=True, invocation_id=invocation_id,
+        a2a_context={
+            "task_id": "task-9", "conversation_id": "conv-9",
+            "user": {"mail": "person@example.org", "name": "Person"},
+            "reply_to": {"key": "clouds:express"},
+        },
+        **invocation.kwargs,
+    )
+    # The journal run is the durable invocation identity.
+    context = module.RuntimeEventJournalFactory.create.call_args.kwargs["context"]
+    assert context.run_id == invocation_id
+    events = [call.args[0] for call in invocation.journal.emit.await_args_list]
+    run_start = next(event for event in events if event.type.value == "run_start")
+    agent_start = next(event for event in events if event.type.value == "agent_start")
+    for event in (run_start, agent_start):
+        assert event.data["launch_source"] == "a2a"
+        assert event.data["a2a_task_id"] == "task-9"
+        assert event.data["a2a_conversation_id"] == "conv-9"
+    assert agent_start.data["invocation_id"] == str(invocation_id)
+    # The initiator envelope never enters the runtime journal.
+    assert all("user" not in event.data and "reply_to" not in event.data
+               for event in events if event.type.value in {"run_start", "agent_start"})
+
+
+@pytest.mark.asyncio
 async def test_a2a_checks_launch_mode_and_permissions_for_regular_agent(invocation):
     invocation.agent.agent_type = "regular"
     payload = ShadowAgentRequest(agent="shadow-a", data={"key": 42})

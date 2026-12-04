@@ -6,7 +6,7 @@ import { projectPlan, projectPlanTask, taskStatusLabel, type PlanTaskViewModel, 
 import { projectPlanHistory } from './planHistory';
 
 type TraceCallKind = 'llm' | 'tool' | 'clarify' | 'confirm' | 'error';
-type TraceStageKind = 'iteration' | 'route_policy' | 'turn_preflight' | 'memory_preparation' | 'memory_writeback' | 'synthesis';
+type TraceStageKind = 'agent_execution' | 'iteration' | 'route_policy' | 'turn_preflight' | 'memory_preparation' | 'memory_writeback' | 'synthesis';
 type TraceStepKind = 'planner_decision' | 'task_execution' | 'memory_selection' | 'memory_write' | 'synthesis';
 type TraceExecutorKind = 'planner' | 'preflight' | 'route_policy' | 'agent' | 'memory_selector' | 'fact_extractor' | 'fact_compactor' | 'synthesizer';
 type TraceInspectorTabId = 'info' | 'plan' | 'task' | 'input' | 'route_policy' | 'checkpoint' | 'memory' | 'facts' | 'published' | 'result' | 'prompt' | 'rbac' | 'limits' | 'operations' | 'request' | 'response' | 'error' | 'raw';
@@ -234,7 +234,18 @@ export interface TraceExecutorRun {
   memoryContext?: TraceMemoryContext;
 }
 
+export interface TraceTimerPause {
+  wakeAt: string;
+  reason?: string;
+  message?: string;
+  pausedAt: string;
+  firedAt?: string;
+  resumedAt?: string;
+  cancelledAt?: string;
+}
+
 export interface TraceCheckpointDecision {
+  timer?: TraceTimerPause;
   declaredNext?: string;
   effectiveNext?: string;
   reason?: string;
@@ -475,6 +486,7 @@ export interface TraceStage {
   executorRuns: TraceExecutorRun[];
   metrics: TraceMetrics;
   failure?: TraceStageFailure;
+  timer?: TraceTimerPause;
   routePolicy?: TraceRoutePolicy;
 }
 
@@ -2065,7 +2077,7 @@ function executorResultFor(
       endPayload,
       calls,
       agentTaskResult.source,
-      error ? safeAgentFailureMessage(errorPayload) : undefined,
+      error && (!ended || endPayload.status === 'failed') ? safeAgentFailureMessage(errorPayload) : undefined,
     )
     : undefined;
   const memoryOutput = executorSlug === 'document_memory_extractor'
@@ -2108,7 +2120,7 @@ function executorResultFor(
     : isOrdinaryAgent && (lifecycleStatus === 'completed' || !lifecycleStatus) && agentStatusClaim
       ? agentStatusClaim
       : (outcome ?? resultPayload.status ?? entity.status);
-  const status = resultStatusOf(error ? 'failed' : statusValue);
+  const status = resultStatusOf(error && !ended ? 'failed' : statusValue);
   return {
     name: executorName,
     status,
@@ -2440,6 +2452,32 @@ function plannedTaskExecutorFor(
   return executor;
 }
 
+function timerPauseFor(state: SandboxTraceState, id: string, key: 'checkpoint_id' | 'iteration_id'): TraceTimerPause | undefined {
+  const events = state.eventIdsBySequence.map(eventId => state.eventsById[eventId]);
+  const pause = [...events].reverse().find(event => event?.event_type === 'status'
+    && event.payload.stage === 'timer_paused' && event.payload[key] === id);
+  const wakeAt = asString(pause?.payload.wake_at);
+  if (!pause || !wakeAt) return undefined;
+  const resumed = events.find(event => event?.event_type === 'status' && event.sequence > pause.sequence
+    && event.payload.stage === 'timer_resumed' && event.payload.pause_id === pause.payload.pause_id);
+  const cancelled = events.find(event => event?.event_type === 'status' && event.sequence > pause.sequence
+    && event.payload.stage === 'timer_cancelled' && event.payload.pause_id === pause.payload.pause_id);
+  return {
+    wakeAt,
+    reason: asString(pause.payload.reason) || undefined,
+    message: asString(pause.payload.user_update) || undefined,
+    pausedAt: pause.occurred_at,
+    firedAt: asString(resumed?.payload.actual_wake_at) || undefined,
+    resumedAt: asString(resumed?.payload.segment_started_at) || resumed?.occurred_at,
+    cancelledAt: cancelled?.occurred_at,
+  };
+}
+
+export function timerPauseLabel(timer: TraceTimerPause): string {
+  if (timer.cancelledAt) return 'Отменено во время ожидания';
+  return timer.resumedAt ? 'Продолжено по таймеру' : `Ожидает до ${new Date(timer.wakeAt).toLocaleString('ru-RU')}`;
+}
+
 function checkpointExecutorFor(state: SandboxTraceState, checkpoint: TraceEntity): TraceExecutorRun | null {
   const checkpointEvents = eventsFor(state, checkpoint);
   const start = checkpointEvents.find((event) => event.event_type === 'checkpoint_planned');
@@ -2454,7 +2492,9 @@ function checkpointExecutorFor(state: SandboxTraceState, checkpoint: TraceEntity
     : reason === 'all_tasks_completed' ? 'Все запланированные задачи завершены'
       : reason === 'planner_terminal' ? 'Планировщик завершил план'
         : reason;
-  const status = resultStatusOf(checkpoint.status);
+  const timer = timerPauseFor(state, checkpoint.id, 'checkpoint_id');
+  const checkpointStatus = timer?.cancelledAt ? 'cancelled' : timer && !timer.resumedAt ? 'paused' : checkpoint.status;
+  const status = resultStatusOf(checkpointStatus);
   const result: TraceExecutorResult = {
     name: 'Контрольная точка',
     status,
@@ -2465,9 +2505,9 @@ function checkpointExecutorFor(state: SandboxTraceState, checkpoint: TraceEntity
   const destination = next === 'synthesis' ? 'Синтез ответа'
     : next === 'planner' ? 'Повторное планирование'
       : next || 'не определён';
-  const task = decisionEvent ? `Решение: ${destination}` : `Ожидание решения (планировщик предложил: ${destination})`;
+  const task = timer ? timerPauseLabel(timer) : decisionEvent ? `Решение: ${destination}` : `Ожидание решения (планировщик предложил: ${destination})`;
   const executor: TraceExecutorRun = {
-    entity: checkpoint,
+    entity: { ...checkpoint, status: checkpointStatus },
     inspectorKey: `executor:checkpoint:${checkpoint.key}`,
     start,
     task,
@@ -2481,11 +2521,12 @@ function checkpointExecutorFor(state: SandboxTraceState, checkpoint: TraceEntity
     metrics: metricsFor(state, checkpoint),
   };
   executor.checkpoint = {
+    timer,
     declaredNext,
     effectiveNext,
     reason,
     iterationId: asString(latest.iteration_id) || asString(start.payload.iteration_id) || undefined,
-    decided: Boolean(decisionEvent),
+    decided: Boolean(decisionEvent || timer),
   };
   executor.taskPresentation = projectPlanTask({
     task_id: `checkpoint-${checkpoint.id}`,
@@ -2503,6 +2544,7 @@ function taskPresentationForExecutor(state: SandboxTraceState, executor: TraceEx
   );
   const snapshot = asRecord(contextEvent?.payload.context_snapshot);
   const taskContext = asRecord(snapshot?.inputs);
+  const direct = executor.start.parent_entity_type === 'run' || Boolean(payload.launch_source);
   const taskId = asString(payload.task_id) || asString(taskContext?.task_id);
   const inputs = payload.task_inputs ?? taskContext?.inputs ?? taskContext?.dependency_outputs;
   const instructions = asString(payload.instructions) || asString(taskContext?.instructions);
@@ -2523,9 +2565,9 @@ function taskPresentationForExecutor(state: SandboxTraceState, executor: TraceEx
   return projectPlanTask({
     task_id: taskId || undefined,
     title: executor.task,
-    objective: payload.task_objective ?? taskContext?.goal,
-    instructions,
-    intent,
+    objective: payload.task_objective ?? (direct ? undefined : taskContext?.goal),
+    instructions: direct ? undefined : instructions,
+    intent: direct ? undefined : intent,
     inputs,
     executor: executor.executorSlug,
     status: taskStatusLabel(executor.entity.status),
@@ -2687,6 +2729,7 @@ export function projectTraceStages(state: SandboxTraceState): TraceStage[] {
         executorRuns,
         metrics: aggregateMetrics(metricsFor(state, entity), executorRuns.map((executor) => executor.metrics)),
         failure: failureForIteration(state, entity),
+        timer: timerPauseFor(state, entity.id, 'iteration_id'),
       };
       const plannerSteps: TraceStep[] = plannerExecutor ? [{
         key: `${entity.key}:planner-decision`,
@@ -2861,7 +2904,18 @@ export function projectTraceStages(state: SandboxTraceState): TraceStage[] {
       return stage;
     })
     .filter((stage): stage is TraceStage => stage !== null);
-  return [...plannerStages, ...systemStages].sort((left, right) => left.start.sequence - right.start.sequence);
+  const directStages = Object.values(state.entitiesByKey).flatMap((entity): TraceStage[] => {
+    if (entity.type !== 'agent_execution' || !startFor(state, entity)?.payload.launch_source) return [];
+    const executor = executorFor(state, entity);
+    if (!executor) return [];
+    executor.taskPresentation = taskPresentationForExecutor(state, executor);
+    return [{
+      entity, start: executor.start, kind: 'agent_execution', label: 'Исполнение агента',
+      number: 1, iterationNumber: 0, stepNumber: 0, iterationType: 'agent_execution',
+      task: executor.task, executorRuns: [executor], steps: [], metrics: executor.metrics,
+    }];
+  });
+  return [...plannerStages, ...systemStages, ...directStages].sort((left, right) => left.start.sequence - right.start.sequence);
 }
 
 function runEvents(state: SandboxTraceState): RuntimeJournalEvent[] {

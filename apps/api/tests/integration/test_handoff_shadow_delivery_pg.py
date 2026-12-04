@@ -39,9 +39,11 @@ async def isolated_schema():
                     request_id varchar(255) NOT NULL, idempotency_key varchar(255),
                     request_fingerprint varchar(64), scope_keys jsonb, status varchar(20) NOT NULL,
                     result jsonb, error varchar(255), claim_id uuid, delivered_at timestamptz,
+                    a2a_key varchar(64), a2a_context jsonb,
                     created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now(),
                     CONSTRAINT uq_shadow_invocations_user_tenant_idempotency
-                        UNIQUE (user_id, tenant_id, idempotency_key)
+                        UNIQUE (user_id, tenant_id, idempotency_key),
+                    CONSTRAINT uq_shadow_invocations_a2a_key UNIQUE (a2a_key)
                 )
             """))
             await connection.execute(text("""

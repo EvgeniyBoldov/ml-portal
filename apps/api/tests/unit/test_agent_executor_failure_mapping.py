@@ -220,11 +220,19 @@ async def test_preflight_timeout_uses_dedicated_session(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_cancelled_attempt_persists_one_cancelled_agent_end_and_propagates(monkeypatch) -> None:
+@pytest.mark.parametrize("origin,expected_ends", [("shadow", 1), ("chat", 0)])
+async def test_cancelled_attempt_agent_end_ownership(monkeypatch, origin, expected_ends) -> None:
+    """The executor owns the terminal agent_end only for a standalone journal.
+
+    Chat roots persist agent lifecycles through the orchestrator events, so a
+    cancelled executor attempt must not add a second agent_end there. A shadow
+    (A2A/direct launch) journal still gets exactly one shielded cancelled
+    agent_end from the executor, and cancellation keeps propagating.
+    """
     executor = AgentExecutor(session=SimpleNamespace(scalar=AsyncMock(return_value="full")), llm_client=AsyncMock())
     run_id = uuid4()
     root_logger = RuntimeEventLogger(context=RuntimeLogContext(
-        run_id=run_id, level=RuntimeLoggingLevel.NONE, origin="chat",
+        run_id=run_id, level=RuntimeLoggingLevel.NONE, origin=origin,
     ))
     recorded: list[RuntimeEvent] = []
     terminal_write_finished = asyncio.Event()
@@ -264,8 +272,9 @@ async def test_cancelled_attempt_persists_one_cancelled_agent_end_and_propagates
         await attempt
 
     terminal_events = [event for event in recorded if event.type is RuntimeEventType.AGENT_END]
-    assert len(terminal_events) == 1
-    assert terminal_events[0].data["status"] == "cancelled"
-    assert terminal_events[0].data["outcome"] == "cancelled"
-    assert terminal_write_finished.is_set()
+    assert len(terminal_events) == expected_ends
+    if expected_ends:
+        assert terminal_events[0].data["status"] == "cancelled"
+        assert terminal_events[0].data["outcome"] == "cancelled"
+        assert terminal_write_finished.is_set()
     assert ctx.extra["runtime_event_logger"] is root_logger

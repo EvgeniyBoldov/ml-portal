@@ -26,7 +26,7 @@ def mcp(monkeypatch):
     from app.services import bearer_authentication_service
     auth_session = AsyncMock()
     auth_session.__aenter__.return_value = auth_session
-    auth_session.get.return_value = SimpleNamespace(id=user_id, email="mcp@example.test", is_enabled=True, is_admin=False)
+    auth_session.get.return_value = SimpleNamespace(id=user_id, email="mcp@example.test", is_enabled=True, is_admin=False, auth_provider="local")
     auth_session.execute.return_value.scalars.return_value.all.return_value = []
     monkeypatch.setattr(bearer_authentication_service, "get_session_factory", lambda: lambda: auth_session)
     monkeypatch.setattr(bearer_authentication_service, "ApiTokensRepository", lambda session: SimpleNamespace(active_tenant_ids=AsyncMock(return_value=[str(tenant_id)])))

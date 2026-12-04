@@ -22,7 +22,7 @@ from app.core.exceptions import (
     AgentVersionNotEditableError,
     AppError as AgentError,
 )
-from app.models.agent import Agent, AgentType
+from app.models.agent import Agent, AgentLaunchMode, AgentType
 from app.models.agent_version import AgentVersion, AgentVersionStatus
 from app.services.agent_service import (
     LEGACY_AGENT_SLUG_ALIASES,
@@ -41,6 +41,7 @@ def make_agent(**overrides: Any) -> SimpleNamespace:
         description="agent description",
         tags=["research"],
         agent_type=AgentType.REGULAR.value,
+        launch_modes=[AgentLaunchMode.RUNTIME],
         lifecycle_status="active",
         current_version_id=VERSION_ID,
         logging_level="brief",
