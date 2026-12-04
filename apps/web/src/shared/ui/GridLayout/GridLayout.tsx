@@ -1,7 +1,7 @@
 /**
  * GridLayout — Auto-fill grid system for entity pages
  * Block — Universal block container with width/height control
- * 
+ *
  * Usage:
  *   <GridLayout>
  *     <Block title="Info" icon="info" width="1/2" fields={fields} data={entity} />
@@ -12,7 +12,7 @@
  *       <SomeCustomContent />
  *     </Block>
  *   </GridLayout>
- * 
+ *
  * Width must sum to ~1 per row (e.g. 1/2 + 1/2, or 1/3 + 2/3, or full).
  * Height "stretch" fills the row height, "auto" sizes by content.
  */
@@ -31,7 +31,14 @@ import styles from './GridLayout.module.css';
 
 type BlockWidth = 'full' | '1/2' | '1/3' | '2/3' | '1/4' | '3/4';
 type BlockHeight = 'auto' | 'stretch';
-type IconVariant = 'primary' | 'success' | 'warning' | 'warn' | 'danger' | 'info' | 'neutral';
+type IconVariant =
+  | 'primary'
+  | 'success'
+  | 'warning'
+  | 'warn'
+  | 'danger'
+  | 'info'
+  | 'neutral';
 
 type FieldType =
   | 'text'
@@ -70,7 +77,11 @@ export interface FieldConfig {
   /** Max tags for type='tags' */
   maxTags?: number;
   /** Custom render for type='custom' */
-  render?: (value: any, editable: boolean, onChange: (v: any) => void) => React.ReactNode;
+  render?: (
+    value: any,
+    editable: boolean,
+    onChange: (v: any) => void
+  ) => React.ReactNode;
   step?: number;
   min?: number;
   max?: number;
@@ -131,7 +142,7 @@ export interface BlockProps {
 }
 
 const WIDTH_CLASS: Record<BlockWidth, string> = {
-  'full': styles['w-full'],
+  full: styles['w-full'],
   '1/2': styles['w-1-2'],
   '1/3': styles['w-1-3'],
   '2/3': styles['w-2-3'],
@@ -140,8 +151,8 @@ const WIDTH_CLASS: Record<BlockWidth, string> = {
 };
 
 const HEIGHT_CLASS: Record<BlockHeight, string> = {
-  'auto': styles['h-auto'],
-  'stretch': styles['h-stretch'],
+  auto: styles['h-auto'],
+  stretch: styles['h-stretch'],
 };
 
 export function Block({
@@ -175,7 +186,9 @@ export function Block({
             </div>
           )}
           <h3 className={styles['card-title']}>{title}</h3>
-          {headerLabels && <div className={styles['card-labels']}>{headerLabels}</div>}
+          {headerLabels && (
+            <div className={styles['card-labels']}>{headerLabels}</div>
+          )}
           {tooltip && (
             <Tooltip content={tooltip} position="left" maxWidth={320}>
               <div className={styles['card-tooltip-icon']}>
@@ -184,14 +197,14 @@ export function Block({
             </Tooltip>
           )}
           {headerActions && (
-            <div className={styles['card-actions']}>
-              {headerActions}
-            </div>
+            <div className={styles['card-actions']}>{headerActions}</div>
           )}
         </div>
 
         {/* Body */}
-        <div className={`${styles['card-body']} ${compact ? styles.compact : ''}`}>
+        <div
+          className={`${styles['card-body']} ${compact ? styles.compact : ''}`}
+        >
           {fields && data ? (
             <FieldRows
               fields={fields}
@@ -224,10 +237,19 @@ export interface FieldLabelProps {
  * The single place where field headers are rendered (used by every `Block fields=…`).
  * Keep headers clean: no help text under them — the explanation goes into `tooltip`.
  */
-export function FieldLabel({ label, tooltip, required, className = '' }: FieldLabelProps) {
+export function FieldLabel({
+  label,
+  tooltip,
+  required,
+  className = '',
+}: FieldLabelProps) {
   const text = (
     <div
-      className={[styles['field-label-text'], tooltip ? styles['field-label-tooltip'] : '', className]
+      className={[
+        styles['field-label-text'],
+        tooltip ? styles['field-label-tooltip'] : '',
+        className,
+      ]
         .filter(Boolean)
         .join(' ')}
       tabIndex={tooltip ? -1 : undefined}
@@ -260,16 +282,23 @@ interface FieldRowsProps {
 function FieldRows({ fields, data, editable, onChange }: FieldRowsProps) {
   return (
     <>
-      {fields.map((field) => {
-        const isFieldEditable = editable && field.editable !== false && !field.disabled;
+      {fields.map(field => {
+        const isFieldEditable =
+          editable && field.editable !== false && !field.disabled;
         const value = data[field.key];
 
         return (
           <div key={field.key} className={styles['field-row']}>
             <div className={styles['field-label']}>
-              <FieldLabel label={field.label} tooltip={field.tooltip} required={field.required} />
+              <FieldLabel
+                label={field.label}
+                tooltip={field.tooltip}
+                required={field.required}
+              />
               {field.description && (
-                <div className={styles['field-description']}>{field.description}</div>
+                <div className={styles['field-description']}>
+                  {field.description}
+                </div>
               )}
             </div>
             <div className={styles['field-value']}>
@@ -277,7 +306,7 @@ function FieldRows({ fields, data, editable, onChange }: FieldRowsProps) {
                 field={field}
                 value={value}
                 editable={isFieldEditable}
-                onChange={(v) => onChange?.(field.key, v)}
+                onChange={v => onChange?.(field.key, v)}
               />
             </div>
           </div>
@@ -303,7 +332,12 @@ interface PasswordFieldEditorProps {
   onChange: (value: any) => void;
 }
 
-function PasswordFieldEditor({ value, editable, placeholder, onChange }: PasswordFieldEditorProps) {
+function PasswordFieldEditor({
+  value,
+  editable,
+  placeholder,
+  onChange,
+}: PasswordFieldEditorProps) {
   const [revealed, setRevealed] = useState(false);
   const text = String(value ?? '');
   const passwordStyle = revealed
@@ -313,12 +347,14 @@ function PasswordFieldEditor({ value, editable, placeholder, onChange }: Passwor
   if (!editable) {
     const masked = text ? '*'.repeat(Math.max(text.length, 3)) : '********';
     return (
-      <code style={{
-        fontFamily: 'var(--font-mono, monospace)',
-        fontSize: '0.875rem',
-        color: 'var(--text-secondary)',
-        letterSpacing: '0.05em',
-      }}>
+      <code
+        style={{
+          fontFamily: 'var(--font-mono, monospace)',
+          fontSize: '0.875rem',
+          color: 'var(--text-secondary)',
+          letterSpacing: '0.05em',
+        }}
+      >
         {masked}
       </code>
     );
@@ -329,7 +365,9 @@ function PasswordFieldEditor({ value, editable, placeholder, onChange }: Passwor
       <Input
         type={revealed ? 'text' : 'password'}
         value={text}
-        onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
+        onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+          onChange(e.target.value)
+        }
         placeholder={placeholder}
         autoComplete="off"
         disabled={false}
@@ -337,7 +375,7 @@ function PasswordFieldEditor({ value, editable, placeholder, onChange }: Passwor
       />
       <button
         type="button"
-        onClick={() => setRevealed((prev) => !prev)}
+        onClick={() => setRevealed(prev => !prev)}
         style={{
           border: '1px solid var(--border)',
           borderRadius: '8px',
@@ -366,7 +404,9 @@ function FieldEditor({ field, value, editable, onChange }: FieldEditorProps) {
       return (
         <Input
           value={value ?? ''}
-          onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+            onChange(e.target.value)
+          }
           placeholder={field.placeholder}
           disabled={false}
         />
@@ -385,12 +425,21 @@ function FieldEditor({ field, value, editable, onChange }: FieldEditorProps) {
 
     case 'textarea':
       if (isDisabled) {
-        return <div className={styles['field-empty']} style={{ whiteSpace: 'pre-wrap' }}>{value || '—'}</div>;
+        return (
+          <div
+            className={styles['field-empty']}
+            style={{ whiteSpace: 'pre-wrap' }}
+          >
+            {value || '—'}
+          </div>
+        );
       }
       return (
         <Textarea
           value={value ?? ''}
-          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => onChange(e.target.value)}
+          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+            onChange(e.target.value)
+          }
           placeholder={field.placeholder}
           rows={field.rows || 3}
           disabled={false}
@@ -405,7 +454,9 @@ function FieldEditor({ field, value, editable, onChange }: FieldEditorProps) {
         <Input
           type="number"
           value={value ?? ''}
-          onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(Number(e.target.value) || 0)}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+            onChange(Number(e.target.value) || 0)
+          }
           placeholder={field.placeholder}
           disabled={false}
           step={field.step}
@@ -419,20 +470,21 @@ function FieldEditor({ field, value, editable, onChange }: FieldEditorProps) {
         <Checkbox
           aria-label={field.label}
           checked={!!value}
-          onChange={(checked) => onChange(checked)}
+          onChange={checked => onChange(checked)}
           disabled={isDisabled}
         />
       );
 
     case 'select':
       if (isDisabled) {
-        const selectedLabel = field.options?.find(o => o.value === value)?.label || value || '—';
+        const selectedLabel =
+          field.options?.find(o => o.value === value)?.label || value || '—';
         return <div className={styles['field-empty']}>{selectedLabel}</div>;
       }
       return (
         <Select
           value={value ?? ''}
-          onChange={(val) => onChange(val)}
+          onChange={val => onChange(val)}
           placeholder="Выберите..."
           options={field.options || []}
           disabled={false}
@@ -449,11 +501,13 @@ function FieldEditor({ field, value, editable, onChange }: FieldEditorProps) {
     case 'code':
       if (isDisabled) {
         return (
-          <code style={{
-            fontFamily: 'var(--font-mono, monospace)',
-            fontSize: '0.875rem',
-            color: 'var(--text-secondary)',
-          }}>
+          <code
+            style={{
+              fontFamily: 'var(--font-mono, monospace)',
+              fontSize: '0.875rem',
+              color: 'var(--text-secondary)',
+            }}
+          >
             {value || '—'}
           </code>
         );
@@ -461,7 +515,9 @@ function FieldEditor({ field, value, editable, onChange }: FieldEditorProps) {
       return (
         <Input
           value={value ?? ''}
-          onChange={(e: React.ChangeEvent<HTMLInputElement>) => onChange(e.target.value)}
+          onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+            onChange(e.target.value)
+          }
           placeholder={field.placeholder}
           disabled={false}
           style={{ fontFamily: 'var(--font-mono, monospace)' }}
@@ -469,19 +525,22 @@ function FieldEditor({ field, value, editable, onChange }: FieldEditorProps) {
       );
 
     case 'json': {
-      const jsonValue = typeof value === 'string'
-        ? value
-        : JSON.stringify(value ?? {}, null, 2);
+      const jsonValue =
+        typeof value === 'string'
+          ? value
+          : JSON.stringify(value ?? {}, null, 2);
 
       if (isDisabled) {
         return (
-          <code style={{
-            fontFamily: 'var(--font-mono, monospace)',
-            fontSize: '0.875rem',
-            color: 'var(--text-secondary)',
-            whiteSpace: 'pre-wrap',
-            wordBreak: 'break-word',
-          }}>
+          <code
+            style={{
+              fontFamily: 'var(--font-mono, monospace)',
+              fontSize: '0.875rem',
+              color: 'var(--text-secondary)',
+              whiteSpace: 'pre-wrap',
+              wordBreak: 'break-word',
+            }}
+          >
             {jsonValue || '—'}
           </code>
         );
@@ -508,15 +567,20 @@ function FieldEditor({ field, value, editable, onChange }: FieldEditorProps) {
     case 'date': {
       if (!value) return <div className={styles['field-empty']}>—</div>;
       const formatted = new Date(value).toLocaleString('ru-RU', {
-        day: '2-digit', month: '2-digit', year: 'numeric',
-        hour: '2-digit', minute: '2-digit',
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
       });
       return (
-        <code style={{
-          fontFamily: 'var(--font-mono, monospace)',
-          fontSize: '0.875rem',
-          color: 'var(--text-secondary)',
-        }}>
+        <code
+          style={{
+            fontFamily: 'var(--font-mono, monospace)',
+            fontSize: '0.875rem',
+            color: 'var(--text-secondary)',
+          }}
+        >
           {formatted}
         </code>
       );
@@ -525,7 +589,12 @@ function FieldEditor({ field, value, editable, onChange }: FieldEditorProps) {
     case 'tags': {
       const tags: string[] = Array.isArray(value)
         ? value
-        : (typeof value === 'string' && value ? value.split(',').map((t: string) => t.trim()).filter(Boolean) : []);
+        : typeof value === 'string' && value
+          ? value
+              .split(',')
+              .map((t: string) => t.trim())
+              .filter(Boolean)
+          : [];
       return (
         <Tags
           value={tags}
@@ -547,4 +616,3 @@ function FieldEditor({ field, value, editable, onChange }: FieldEditorProps) {
       return <div className={styles['field-empty']}>{value ?? '—'}</div>;
   }
 }
-

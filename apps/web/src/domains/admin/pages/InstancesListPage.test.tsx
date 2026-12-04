@@ -107,8 +107,12 @@ describe('InstancesListPage', () => {
     fireEvent.change(screen.getByPlaceholderText('Поиск коннекторов...'), {
       target: { value: 'integration' },
     });
-    expect(screen.getByRole('button', { name: 'Clouds Bot' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Billing MCP' })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Clouds Bot' })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Billing MCP' })
+    ).not.toBeInTheDocument();
   });
 
   it('filters connectors by name and navigates to the selected connector', () => {

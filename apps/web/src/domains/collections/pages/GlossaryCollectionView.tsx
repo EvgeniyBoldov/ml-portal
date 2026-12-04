@@ -25,25 +25,36 @@ const GLOSSARY_COLUMNS: DataTableColumn<GlossaryCatalogTerm>[] = [
     label: 'ТЕРМИН',
     width: 220,
     sortable: true,
-    render: (entry) => <strong>{entry.canonical_term}</strong>,
+    render: entry => <strong>{entry.canonical_term}</strong>,
   },
   {
     key: 'aliases',
     label: 'АЛИАСЫ',
     width: 280,
-    render: (entry) => entry.aliases.length > 0
-      ? <div className={styles.aliases}>{entry.aliases.map((alias) => <Badge key={alias} tone="info">{alias}</Badge>)}</div>
-      : <span className={styles.muted}>—</span>,
+    render: entry =>
+      entry.aliases.length > 0 ? (
+        <div className={styles.aliases}>
+          {entry.aliases.map(alias => (
+            <Badge key={alias} tone="info">
+              {alias}
+            </Badge>
+          ))}
+        </div>
+      ) : (
+        <span className={styles.muted}>—</span>
+      ),
   },
   {
     key: 'description',
     label: 'ОПРЕДЕЛЕНИЕ',
-    render: (entry) => <span className={styles.description}>{entry.description}</span>,
+    render: entry => (
+      <span className={styles.description}>{entry.description}</span>
+    ),
   },
   {
     key: 'source_document_title',
     label: 'ДОКУМЕНТ',
-    render: (entry) => entry.source_document_title ?? 'Источник удалён',
+    render: entry => entry.source_document_title ?? 'Источник удалён',
   },
 ];
 
@@ -54,11 +65,20 @@ export default function GlossaryCollectionView() {
   const pageSize = 50;
   const glossaryQuery = useQuery({
     queryKey: qk.collections.glossaryOverview({ query, page, pageSize }),
-    queryFn: () => collectionsApi.getGlossaryOverview({ query: query || undefined, limit: pageSize, offset: (page - 1) * pageSize }),
+    queryFn: () =>
+      collectionsApi.getGlossaryOverview({
+        query: query || undefined,
+        limit: pageSize,
+        offset: (page - 1) * pageSize,
+      }),
   });
 
   if (glossaryQuery.isLoading) {
-    return <div className={styles.loading}><Skeleton width={720} height={260} /></div>;
+    return (
+      <div className={styles.loading}>
+        <Skeleton width={720} height={260} />
+      </div>
+    );
   }
 
   if (glossaryQuery.isError) {
@@ -90,8 +110,23 @@ export default function GlossaryCollectionView() {
       </header>
 
       <main className={styles.content}>
-        <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
-          <Input aria-label="Поиск по глоссарию" placeholder="Поиск термина, алиаса или определения" value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} />
+        <div
+          style={{
+            display: 'flex',
+            gap: '0.75rem',
+            marginBottom: '1rem',
+            flexWrap: 'wrap',
+          }}
+        >
+          <Input
+            aria-label="Поиск по глоссарию"
+            placeholder="Поиск термина, алиаса или определения"
+            value={query}
+            onChange={event => {
+              setQuery(event.target.value);
+              setPage(1);
+            }}
+          />
         </div>
         {entries.length === 0 && !glossaryQuery.data?.total ? (
           <EmptyState

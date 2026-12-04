@@ -18,5 +18,12 @@ export default function Button({
   const cls = [styles.btn, styles[variant], styles[sizeClass], className].join(
     ' '
   );
-  return <button {...rest} className={cls} disabled={rest.disabled || loading} aria-busy={loading || undefined} />;
+  return (
+    <button
+      {...rest}
+      className={cls}
+      disabled={rest.disabled || loading}
+      aria-busy={loading || undefined}
+    />
+  );
 }

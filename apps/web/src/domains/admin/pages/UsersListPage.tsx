@@ -8,8 +8,18 @@ import { useUsers } from '@shared/api/hooks/useAdmin';
 import { useTenants } from '@shared/hooks/useTenants';
 import type { Tenant } from '@shared/api/tenant';
 import { EntityPageV2, Tab } from '@/shared/ui/EntityPage';
-import { DataTable, type DataTableColumn, Badge, Button, Input, LifecycleStatusBadge } from '@/shared/ui';
-import { ADMIN_ACTION_LABELS, ADMIN_ENTITY_LABELS } from '@/shared/constants/adminLabels';
+import {
+  DataTable,
+  type DataTableColumn,
+  Badge,
+  Button,
+  Input,
+  LifecycleStatusBadge,
+} from '@/shared/ui';
+import {
+  ADMIN_ACTION_LABELS,
+  ADMIN_ENTITY_LABELS,
+} from '@/shared/constants/adminLabels';
 
 function UsersListPage() {
   const navigate = useNavigate();
@@ -30,7 +40,14 @@ function UsersListPage() {
     [debouncedQ]
   );
 
-  const { data, isLoading, error, fetchNextPage, hasNextPage, isFetchingNextPage } = useUsers(queryParams);
+  const {
+    data,
+    isLoading,
+    error,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = useUsers(queryParams);
   const { tenants = [] } = useTenants(true);
 
   const users = data?.pages.flatMap(page => page.users) ?? [];
@@ -57,13 +74,24 @@ function UsersListPage() {
       filter: {
         kind: 'text',
         placeholder: 'Логин или email',
-        getValue: (user) => `${user.full_name ?? ''} ${user.login ?? ''} ${user.email ?? ''}`,
+        getValue: user =>
+          `${user.full_name ?? ''} ${user.login ?? ''} ${user.email ?? ''}`,
       },
-      render: (user) => (
+      render: user => (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-          <span style={{ fontWeight: 500 }}>{user.full_name || user.login}</span>
-          {user.full_name && <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>{user.login}</span>}
-          {user.email && <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>{user.email}</span>}
+          <span style={{ fontWeight: 500 }}>
+            {user.full_name || user.login}
+          </span>
+          {user.full_name && (
+            <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
+              {user.login}
+            </span>
+          )}
+          {user.email && (
+            <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
+              {user.email}
+            </span>
+          )}
         </div>
       ),
     },
@@ -79,16 +107,20 @@ function UsersListPage() {
           { value: 'true', label: 'Администратор' },
           { value: 'false', label: 'Пользователь' },
         ],
-        getValue: (user) => String(user.is_admin),
+        getValue: user => String(user.is_admin),
       },
-      render: (user) => <Badge tone={user.is_admin ? 'danger' : 'neutral'}>{user.is_admin ? 'Администратор' : 'Пользователь'}</Badge>,
+      render: user => (
+        <Badge tone={user.is_admin ? 'danger' : 'neutral'}>
+          {user.is_admin ? 'Администратор' : 'Пользователь'}
+        </Badge>
+      ),
     },
     {
       key: 'auth_provider',
       label: 'ТИП',
       width: 100,
       sortable: true,
-      render: (user) => (
+      render: user => (
         <Badge tone={user.auth_provider === 'ldap' ? 'info' : 'neutral'}>
           {user.auth_provider === 'ldap' ? 'LDAP' : 'Локальная'}
         </Badge>
@@ -101,9 +133,9 @@ function UsersListPage() {
       filter: {
         kind: 'text',
         placeholder: 'Рабочая группа',
-        getValue: (user) => getTenantName(user.tenant_id) ?? '',
+        getValue: user => getTenantName(user.tenant_id) ?? '',
       },
-      render: (user) => {
+      render: user => {
         const tenantName = getTenantName(user.tenant_id);
         return tenantName ? (
           <span>{tenantName}</span>
@@ -124,9 +156,9 @@ function UsersListPage() {
           { value: 'true', label: 'Активен' },
           { value: 'false', label: 'Неактивен' },
         ],
-        getValue: (user) => String(user.is_active),
+        getValue: user => String(user.is_active),
       },
-      render: (user) => (
+      render: user => (
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <Badge tone={user.is_active ? 'success' : 'neutral'}>
             {user.is_active ? 'Активен' : 'Неактивен'}
@@ -146,7 +178,7 @@ function UsersListPage() {
       label: 'СОЗДАН',
       width: 120,
       sortable: true,
-      render: (user) => (
+      render: user => (
         <span style={{ color: 'var(--muted)' }}>
           {new Date(user.created_at).toLocaleDateString('ru-RU')}
         </span>
@@ -156,9 +188,11 @@ function UsersListPage() {
       key: 'last_login_at',
       label: 'ПОСЛЕДНИЙ ВХОД',
       width: 150,
-      render: (user) => (
+      render: user => (
         <span style={{ color: 'var(--muted)' }}>
-          {user.last_login_at ? new Date(user.last_login_at).toLocaleString('ru-RU') : '—'}
+          {user.last_login_at
+            ? new Date(user.last_login_at).toLocaleString('ru-RU')
+            : '—'}
         </span>
       ),
     },
@@ -174,7 +208,7 @@ function UsersListPage() {
           <Input
             placeholder="Поиск пользователей..."
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={e => setQ(e.target.value)}
           />
         </div>
       }
@@ -184,12 +218,16 @@ function UsersListPage() {
         </Button>
       }
     >
-      <Tab 
-        title="Пользователи" 
-        layout="full"
-      >
+      <Tab title="Пользователи" layout="full">
         {error && (
-          <div style={{ padding: '16px', background: 'var(--danger-bg)', borderRadius: '8px', marginBottom: '16px' }}>
+          <div
+            style={{
+              padding: '16px',
+              background: 'var(--danger-bg)',
+              borderRadius: '8px',
+              marginBottom: '16px',
+            }}
+          >
             Не удалось загрузить пользователей. Попробуйте снова.
           </div>
         )}
@@ -205,8 +243,14 @@ function UsersListPage() {
           onRowClick={handleRowClick}
         />
         {hasNextPage && (
-          <div style={{ display: 'flex', justifyContent: 'center', padding: 16 }}>
-            <Button variant="outline" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+          <div
+            style={{ display: 'flex', justifyContent: 'center', padding: 16 }}
+          >
+            <Button
+              variant="outline"
+              disabled={isFetchingNextPage}
+              onClick={() => void fetchNextPage()}
+            >
               {isFetchingNextPage ? 'Загрузка…' : 'Загрузить ещё'}
             </Button>
           </div>

@@ -11,8 +11,23 @@ export const qk = {
   sandbox: {
     resultMetadata: (sessionId: string, runId: string, resultId: string) =>
       ['sandbox', 'result', sessionId, runId, resultId, 'metadata'] as const,
-    resultPage: (sessionId: string, runId: string, resultId: string, offset: number, revision: number) =>
-      ['sandbox', 'result', sessionId, runId, resultId, 'page', offset, revision] as const,
+    resultPage: (
+      sessionId: string,
+      runId: string,
+      resultId: string,
+      offset: number,
+      revision: number
+    ) =>
+      [
+        'sandbox',
+        'result',
+        sessionId,
+        runId,
+        resultId,
+        'page',
+        offset,
+        revision,
+      ] as const,
     sessions: {
       all: () => ['sandbox', 'sessions'] as const,
       list: (params?: { status?: string }) =>
@@ -40,8 +55,10 @@ export const qk = {
   },
   admin: {
     all: () => ['admin'] as const,
-    externalRequest: (id: string) => ['admin', 'external-requests', id] as const,
-    externalRequests: (limit: number, offset: number) => ['admin', 'external-requests', limit, offset] as const,
+    externalRequest: (id: string) =>
+      ['admin', 'external-requests', id] as const,
+    externalRequests: (limit: number, offset: number) =>
+      ['admin', 'external-requests', limit, offset] as const,
     dashboard: (days: 1 | 7 | 30) => ['admin', 'dashboard', days] as const,
     glossary: {
       all: () => ['admin', 'glossary'] as const,
@@ -86,8 +103,13 @@ export const qk = {
     },
     tenants: {
       all: () => ['admin', 'tenants'] as const,
-      list: (params?: { page?: number; size?: number; search?: string; include_deprecated?: boolean; is_active?: boolean }) =>
-        ['admin', 'tenants', 'list', params] as const,
+      list: (params?: {
+        page?: number;
+        size?: number;
+        search?: string;
+        include_deprecated?: boolean;
+        is_active?: boolean;
+      }) => ['admin', 'tenants', 'list', params] as const,
       detail: (id: string) => ['admin', 'tenants', id] as const,
       facts: (id: string) => ['admin', 'tenants', id, 'facts'] as const,
     },
@@ -135,7 +157,8 @@ export const qk = {
   },
   agents: {
     all: () => ['agents'] as const,
-    list: (params?: { q?: string; limit?: number }) => ['agents', 'list', params] as const,
+    list: (params?: { q?: string; limit?: number }) =>
+      ['agents', 'list', params] as const,
     detail: (slug: string) => ['agents', 'detail', slug] as const,
     versions: (slug: string) => ['agents', 'versions', slug] as const,
     version: (slug: string, version: number) =>
@@ -196,7 +219,8 @@ export const qk = {
     credentials: (level: 'user' | 'tenant') =>
       ['profile', 'credentials', level] as const,
     credentialInstances: () => ['profile', 'credential-instances'] as const,
-    tenantManagement: (tenantId: string) => ['profile', 'tenant-management', tenantId] as const,
+    tenantManagement: (tenantId: string) =>
+      ['profile', 'tenant-management', tenantId] as const,
   },
   rbac: {
     all: () => ['rbac'] as const,
@@ -213,7 +237,8 @@ export const qk = {
   periodicTasks: {
     all: () => ['periodic-tasks'] as const,
     detail: (slug: string) => ['periodic-tasks', 'detail', slug] as const,
-    run: (slug: string, id: string) => ['periodic-tasks', 'run', slug, id] as const,
+    run: (slug: string, id: string) =>
+      ['periodic-tasks', 'run', slug, id] as const,
     list: (params?: { category?: string; is_enabled?: boolean }) =>
       ['periodic-tasks', 'list', params] as const,
   },
@@ -267,20 +292,38 @@ export const qk = {
     documentsRoot: (id: string) => ['collections', 'documents', id] as const,
     documents: (
       id: string,
-      params?: { page?: number; size?: number; status?: string; query?: string; tenant_id?: string }
+      params?: {
+        page?: number;
+        size?: number;
+        status?: string;
+        query?: string;
+        tenant_id?: string;
+      }
     ) => ['collections', 'documents', id, params] as const,
     templates: (
       id: string,
-      params?: { page?: number; size?: number; query?: string; tenant_id?: string }
+      params?: {
+        page?: number;
+        size?: number;
+        query?: string;
+        tenant_id?: string;
+      }
     ) => ['collections', 'templates', id, params] as const,
     templatesRoot: (id: string) => ['collections', 'templates', id] as const,
     documentStatus: (id: string, tenantId?: string) =>
       ['collections', 'doc-status', id, tenantId ?? 'default'] as const,
     documentGraph: (collectionId: string, documentId: string) =>
       ['collections', 'document-graph', collectionId, documentId] as const,
-    documentUploadPolicy: () => ['collections', 'document-upload-policy'] as const,
+    documentUploadPolicy: () =>
+      ['collections', 'document-upload-policy'] as const,
     templateStatus: (collectionId: string, rowId: string, tenantId?: string) =>
-      ['collections', 'template-status', collectionId, rowId, tenantId ?? 'default'] as const,
+      [
+        'collections',
+        'template-status',
+        collectionId,
+        rowId,
+        tenantId ?? 'default',
+      ] as const,
     glossaryAll: () => ['collections', 'glossary', 'overview'] as const,
     glossaryOverview: (params?: Record<string, unknown>) =>
       ['collections', 'glossary', 'overview', params] as const,

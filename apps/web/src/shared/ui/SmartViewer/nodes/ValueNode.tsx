@@ -12,9 +12,18 @@ interface ValueNodeProps {
   skipBrace?: boolean;
 }
 
-function ObjectNodeInner({ name, node, depth }: { name?: string; node: ObjectParsedNode; depth: number }) {
+function ObjectNodeInner({
+  name,
+  node,
+  depth,
+}: {
+  name?: string;
+  node: ObjectParsedNode;
+  depth: number;
+}) {
   const [folded, setFolded] = useState(false);
-  const nameSpan = name !== undefined ? <span className={styles.key}>{name}: </span> : null;
+  const nameSpan =
+    name !== undefined ? <span className={styles.key}>{name}: </span> : null;
 
   if (node.entries.length === 0) {
     return (
@@ -27,7 +36,12 @@ function ObjectNodeInner({ name, node, depth }: { name?: string; node: ObjectPar
 
   if (folded) {
     return (
-      <GutterRow depth={depth} foldable onToggle={() => setFolded(false)} folded>
+      <GutterRow
+        depth={depth}
+        foldable
+        onToggle={() => setFolded(false)}
+        folded
+      >
         {nameSpan}
         <span className={styles.bracket}>{'{…}'}</span>
         <span className={styles.badge}>{node.entries.length} keys</span>
@@ -37,7 +51,12 @@ function ObjectNodeInner({ name, node, depth }: { name?: string; node: ObjectPar
 
   return (
     <>
-      <GutterRow depth={depth} foldable onToggle={() => setFolded(true)} folded={false}>
+      <GutterRow
+        depth={depth}
+        foldable
+        onToggle={() => setFolded(true)}
+        folded={false}
+      >
         {nameSpan}
         <span className={styles.bracket}>{'{'}</span>
       </GutterRow>
@@ -51,9 +70,18 @@ function ObjectNodeInner({ name, node, depth }: { name?: string; node: ObjectPar
   );
 }
 
-function ArrayNodeInner({ name, node, depth }: { name?: string; node: ArrayParsedNode; depth: number }) {
+function ArrayNodeInner({
+  name,
+  node,
+  depth,
+}: {
+  name?: string;
+  node: ArrayParsedNode;
+  depth: number;
+}) {
   const [folded, setFolded] = useState(false);
-  const nameSpan = name !== undefined ? <span className={styles.key}>{name}: </span> : null;
+  const nameSpan =
+    name !== undefined ? <span className={styles.key}>{name}: </span> : null;
 
   if (node.items.length === 0) {
     return (
@@ -66,7 +94,12 @@ function ArrayNodeInner({ name, node, depth }: { name?: string; node: ArrayParse
 
   if (folded) {
     return (
-      <GutterRow depth={depth} foldable onToggle={() => setFolded(false)} folded>
+      <GutterRow
+        depth={depth}
+        foldable
+        onToggle={() => setFolded(false)}
+        folded
+      >
         {nameSpan}
         <span className={styles.bracket}>{'[…]'}</span>
         <span className={styles.badge}>{node.items.length} items</span>
@@ -76,7 +109,12 @@ function ArrayNodeInner({ name, node, depth }: { name?: string; node: ArrayParse
 
   return (
     <>
-      <GutterRow depth={depth} foldable onToggle={() => setFolded(true)} folded={false}>
+      <GutterRow
+        depth={depth}
+        foldable
+        onToggle={() => setFolded(true)}
+        folded={false}
+      >
         {nameSpan}
         <span className={styles.bracket}>{'['}</span>
       </GutterRow>
@@ -90,7 +128,12 @@ function ArrayNodeInner({ name, node, depth }: { name?: string; node: ArrayParse
   );
 }
 
-export function ValueNode({ name, node, depth, skipBrace = false }: ValueNodeProps) {
+export function ValueNode({
+  name,
+  node,
+  depth,
+  skipBrace = false,
+}: ValueNodeProps) {
   if (node.type === 'object') {
     if (skipBrace) {
       return (

@@ -407,7 +407,9 @@ export default function ProfilePage() {
                       </span>
                     </div>
                     <div className={styles.profileItem}>
-                      <span className={styles.profileLabel}>Дата регистрации</span>
+                      <span className={styles.profileLabel}>
+                        Дата регистрации
+                      </span>
                       <span className={styles.profileValue}>
                         {formatDate(profile.created_at)}
                       </span>
@@ -460,178 +462,174 @@ export default function ProfilePage() {
       {/* API Tokens Section */}
       {activeTab === 'credentials' && (
         <section className={`${styles.section} ${styles.tokensSection}`}>
-            <div className={styles.sectionHeader}>
-              <div className={styles.sectionTitleWithCount}>
-                <h2 className={styles.sectionTitle}>
-                  <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  >
-                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                  </svg>
-                  API-токены
-                </h2>
-                {tokenCount !== null && (
-                  <span
-                    className={styles.tokenCountBadge}
-                    aria-label={`API-токенов: ${tokenCount}`}
-                  >
-                    {tokenCount}
-                  </span>
-                )}
-              </div>
-              <Button
-                variant="primary"
-                onClick={() => setShowCreateModal(true)}
-              >
-                Создать токен
+          <div className={styles.sectionHeader}>
+            <div className={styles.sectionTitleWithCount}>
+              <h2 className={styles.sectionTitle}>
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                </svg>
+                API-токены
+              </h2>
+              {tokenCount !== null && (
+                <span
+                  className={styles.tokenCountBadge}
+                  aria-label={`API-токенов: ${tokenCount}`}
+                >
+                  {tokenCount}
+                </span>
+              )}
+            </div>
+            <Button variant="primary" onClick={() => setShowCreateModal(true)}>
+              Создать токен
+            </Button>
+          </div>
+
+          <p className={styles.sectionDescription}>
+            Персональные токены дают API-доступ от вашего имени. Полный токен
+            показывается только при создании; удаление сразу прекращает его
+            действие.
+          </p>
+
+          {tokensLoading ? (
+            <div className={styles.loading}>Загрузка токенов...</div>
+          ) : tokensError ? (
+            <div className={styles.emptyState} role="alert">
+              <h3>Не удалось загрузить API-токены</h3>
+              <p>Попробуйте обновить список.</p>
+              <Button variant="outline" onClick={() => void refetchTokens()}>
+                Повторить
               </Button>
             </div>
+          ) : (
+            <>
+              {tokens.length === 0 ? (
+                <div className={styles.emptyState}>
+                  <h3>Персональных токенов пока нет</h3>
+                  <p>
+                    Создайте токен, чтобы подключать внешние приложения к API.
+                  </p>
+                </div>
+              ) : (
+                <div className={styles.tokensList}>
+                  {tokens.map(token => {
+                    const expiresLabel = formatRelativeDate(token.expires_at);
+                    const expirationDate = token.expires_at
+                      ? new Date(token.expires_at)
+                      : null;
+                    const hasValidExpiration =
+                      expirationDate &&
+                      Number.isFinite(expirationDate.getTime());
+                    const isExpired =
+                      hasValidExpiration &&
+                      expirationDate.getTime() <= Date.now();
+                    const tokenStatus = !token.is_active
+                      ? 'Отключён'
+                      : isExpired
+                        ? 'Истёк'
+                        : token.expires_at && !hasValidExpiration
+                          ? 'Срок неизвестен'
+                          : expiresLabel
+                            ? `Истекает: ${expiresLabel}`
+                            : 'Действует';
+                    const tokenStatusClass = !token.is_active
+                      ? styles.inactive
+                      : isExpired
+                        ? styles.expired
+                        : styles.active;
 
-            <p className={styles.sectionDescription}>
-              Персональные токены дают API-доступ от вашего имени. Полный токен
-              показывается только при создании; удаление сразу прекращает его
-              действие.
-            </p>
-
-            {tokensLoading ? (
-              <div className={styles.loading}>Загрузка токенов...</div>
-            ) : tokensError ? (
-              <div className={styles.emptyState} role="alert">
-                <h3>Не удалось загрузить API-токены</h3>
-                <p>Попробуйте обновить список.</p>
-                <Button variant="outline" onClick={() => void refetchTokens()}>
-                  Повторить
-                </Button>
-              </div>
-            ) : (
-              <>
-                {tokens.length === 0 ? (
-                  <div className={styles.emptyState}>
-                    <h3>Персональных токенов пока нет</h3>
-                    <p>
-                      Создайте токен, чтобы подключать внешние приложения к API.
-                    </p>
-                  </div>
-                ) : (
-                  <div className={styles.tokensList}>
-                    {tokens.map(token => {
-                      const expiresLabel = formatRelativeDate(token.expires_at);
-                      const expirationDate = token.expires_at
-                        ? new Date(token.expires_at)
-                        : null;
-                      const hasValidExpiration =
-                        expirationDate &&
-                        Number.isFinite(expirationDate.getTime());
-                      const isExpired =
-                        hasValidExpiration && expirationDate.getTime() <= Date.now();
-                      const tokenStatus = !token.is_active
-                        ? 'Отключён'
-                        : isExpired
-                          ? 'Истёк'
-                          : token.expires_at && !hasValidExpiration
-                            ? 'Срок неизвестен'
-                            : expiresLabel
-                              ? `Истекает: ${expiresLabel}`
-                              : 'Действует';
-                      const tokenStatusClass = !token.is_active
-                        ? styles.inactive
-                        : isExpired
-                          ? styles.expired
-                          : styles.active;
-
-                      return (
-                        <div key={token.id} className={styles.tokenCard}>
-                          <div className={styles.tokenInfo}>
-                            <div className={styles.tokenHeader}>
-                              <span className={styles.tokenName}>{token.name}</span>
-                              <span
-                                className={`${styles.tokenBadge} ${tokenStatusClass}`}
-                              >
-                                {tokenStatus}
-                              </span>
-                            </div>
-                            <div className={styles.tokenMeta}>
-                              <span className={styles.tokenPrefix}>
-                                {token.token_prefix}...
-                              </span>
-                              <span className={styles.tokenDate}>
-                                Создан: {formatDate(token.created_at)}
-                              </span>
-                              {token.last_used_at && (
-                                <span className={styles.tokenDate}>
-                                  Использован: {formatDate(token.last_used_at)}
-                                </span>
-                              )}
-                              {token.expires_at && (
-                                <span className={styles.tokenDate}>
-                                  Срок: {formatDate(token.expires_at)}
-                                </span>
-                              )}
-                            </div>
+                    return (
+                      <div key={token.id} className={styles.tokenCard}>
+                        <div className={styles.tokenInfo}>
+                          <div className={styles.tokenHeader}>
+                            <span className={styles.tokenName}>
+                              {token.name}
+                            </span>
+                            <span
+                              className={`${styles.tokenBadge} ${tokenStatusClass}`}
+                            >
+                              {tokenStatus}
+                            </span>
                           </div>
-                          <Button
-                            variant="danger"
-                            onClick={() => setTokenToDelete(token)}
-                            disabled={deleteToken.isPending}
-                          >
-                            Удалить
-                          </Button>
+                          <div className={styles.tokenMeta}>
+                            <span className={styles.tokenPrefix}>
+                              {token.token_prefix}...
+                            </span>
+                            <span className={styles.tokenDate}>
+                              Создан: {formatDate(token.created_at)}
+                            </span>
+                            {token.last_used_at && (
+                              <span className={styles.tokenDate}>
+                                Использован: {formatDate(token.last_used_at)}
+                              </span>
+                            )}
+                            {token.expires_at && (
+                              <span className={styles.tokenDate}>
+                                Срок: {formatDate(token.expires_at)}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </>
-            )}
+                        <Button
+                          variant="danger"
+                          onClick={() => setTokenToDelete(token)}
+                          disabled={deleteToken.isPending}
+                        >
+                          Удалить
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
 
-            {/* Usage Instructions */}
-            <details className={styles.usageSection}>
-              <summary className={styles.usageSummary}>
-                Как использовать токен
-              </summary>
-              <div className={styles.usageContent}>
-                <p className={styles.usageHint}>Вызов shadow-агента</p>
-                <div className={styles.usageCode}>
-                  <pre>
-                    <code>{shadowExample}</code>
-                  </pre>
-                </div>
-                <p className={styles.usageHint}>Проверка подключения к MCP</p>
-                <div className={styles.usageCode}>
-                  <pre>
-                    <code>{mcpExample}</code>
-                  </pre>
-                </div>
-                <p className={styles.usageHint}>
-                  Замените <code>YOUR_TOKEN</code> на созданный токен, а{' '}
-                  <code>YOUR_SHADOW_AGENT</code> — на slug доступного вам
-                  shadow-агента. Передавайте токен в заголовке{' '}
-                  <code>Authorization: Bearer YOUR_TOKEN</code>. Тот же заголовок
-                  используется для JWT access token.
-                </p>
+          {/* Usage Instructions */}
+          <details className={styles.usageSection}>
+            <summary className={styles.usageSummary}>
+              Как использовать токен
+            </summary>
+            <div className={styles.usageContent}>
+              <p className={styles.usageHint}>Вызов shadow-агента</p>
+              <div className={styles.usageCode}>
+                <pre>
+                  <code>{shadowExample}</code>
+                </pre>
               </div>
-            </details>
-          </section>
+              <p className={styles.usageHint}>Проверка подключения к MCP</p>
+              <div className={styles.usageCode}>
+                <pre>
+                  <code>{mcpExample}</code>
+                </pre>
+              </div>
+              <p className={styles.usageHint}>
+                Замените <code>YOUR_TOKEN</code> на созданный токен, а{' '}
+                <code>YOUR_SHADOW_AGENT</code> — на slug доступного вам
+                shadow-агента. Передавайте токен в заголовке{' '}
+                <code>Authorization: Bearer YOUR_TOKEN</code>. Тот же заголовок
+                используется для JWT access token.
+              </p>
+            </div>
+          </details>
+        </section>
       )}
 
       {activeTab === 'tenant-management' &&
         profile?.is_tenant_admin &&
         profile.tenants?.[0] && (
-          <ProfileTenantManagement
-            tenantId={profile.tenants[0]}
-          />
+          <ProfileTenantManagement tenantId={profile.tenants[0]} />
         )}
 
       {/* Facts Section */}
       {activeTab === 'facts' && (
         <section className={`${styles.section} ${styles.factsSection}`}>
-          <FactsPanel
-            mode="profile"
-          />
+          <FactsPanel mode="profile" />
         </section>
       )}
 

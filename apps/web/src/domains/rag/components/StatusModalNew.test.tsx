@@ -4,10 +4,16 @@ import { StatusModalNew } from './StatusModalNew';
 
 const apiRequestMock = vi.fn();
 const showToastMock = vi.fn();
-let mockedSelection = { nodeKey: 'upload', laneKey: null, itemKey: null } as { nodeKey: string | null; laneKey: string | null; itemKey: string | null };
+let mockedSelection = { nodeKey: 'upload', laneKey: null, itemKey: null } as {
+  nodeKey: string | null;
+  laneKey: string | null;
+  itemKey: string | null;
+};
 
 vi.mock('@shared/ui/Modal', () => ({
-  default: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+  default: ({ children }: { children: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
 }));
 
 vi.mock('@shared/ui/Toast', () => ({
@@ -43,7 +49,7 @@ vi.mock('@shared/components/statusFlow', () => ({
     actions?: Array<{ label: string; onClick: () => void }>;
   }) => (
     <div>
-      {actions.map((action) => (
+      {actions.map(action => (
         <button key={action.label} type="button" onClick={action.onClick}>
           {action.label}
         </button>
@@ -63,7 +69,9 @@ vi.mock('@shared/components/statusFlow', () => ({
   }),
 }));
 
-function renderModal(props?: Partial<React.ComponentProps<typeof StatusModalNew>>) {
+function renderModal(
+  props?: Partial<React.ComponentProps<typeof StatusModalNew>>
+) {
   const client = new QueryClient();
   return render(
     <QueryClientProvider client={client}>
@@ -80,14 +88,25 @@ describe('StatusModalNew download behavior', () => {
 
   it('uses API download_url when downloadUrlPrefix is provided', async () => {
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
-    apiRequestMock.mockResolvedValueOnce({ download_url: '/api/v1/files/ragdoc_doc-123_original/download' });
+    apiRequestMock.mockResolvedValueOnce({
+      download_url: '/api/v1/files/ragdoc_doc-123_original/download',
+    });
 
-    renderModal({ downloadUrlPrefix: '/collections/1/docs/doc-123/download', tenantId: 'tenant-7' });
+    renderModal({
+      downloadUrlPrefix: '/collections/1/docs/doc-123/download',
+      tenantId: 'tenant-7',
+    });
     fireEvent.click(screen.getByRole('button', { name: /скачать оригинал/i }));
 
     await waitFor(() => {
-      expect(apiRequestMock).toHaveBeenCalledWith('/collections/1/docs/doc-123/download?kind=original&tenant_id=tenant-7');
-      expect(openSpy).toHaveBeenCalledWith('/api/v1/files/ragdoc_doc-123_original/download', '_blank', 'noopener,noreferrer');
+      expect(apiRequestMock).toHaveBeenCalledWith(
+        '/collections/1/docs/doc-123/download?kind=original&tenant_id=tenant-7'
+      );
+      expect(openSpy).toHaveBeenCalledWith(
+        '/api/v1/files/ragdoc_doc-123_original/download',
+        '_blank',
+        'noopener,noreferrer'
+      );
     });
   });
 

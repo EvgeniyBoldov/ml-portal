@@ -91,7 +91,9 @@ describe('CredentialsPanel presentation', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Не удалось загрузить учётные данные'
     );
-    expect(screen.queryByLabelText('Учётных данных: 0')).not.toBeInTheDocument();
+    expect(
+      screen.queryByLabelText('Учётных данных: 0')
+    ).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Повторить' }));
     await screen.findByLabelText('Учётных данных: 1');
   });

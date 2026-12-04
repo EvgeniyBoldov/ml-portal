@@ -98,7 +98,7 @@ function setup(
   type: Collection['collection_type'],
   detailError?: Error,
   detailData?: Collection,
-  tenantId?: string,
+  tenantId?: string
 ) {
   const detail = vi.spyOn(collectionsApi, 'getBySlug');
   if (detailError) detail.mockRejectedValue(detailError);
@@ -109,7 +109,9 @@ function setup(
   const view = render(
     <QueryClientProvider client={client}>
       <MemoryRouter
-        initialEntries={[`/gpt/collections/orders${tenantId ? `?tenant_id=${tenantId}` : ''}`]}
+        initialEntries={[
+          `/gpt/collections/orders${tenantId ? `?tenant_id=${tenantId}` : ''}`,
+        ]}
         future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
       >
         <Routes>
@@ -186,9 +188,15 @@ it('shows read-only collection UI to tenant readers while retaining exports', as
 
   expect(await screen.findByText('Только просмотр')).toBeInTheDocument();
   expect(getBySlug).toHaveBeenCalledWith('orders', 'tenant-id');
-  expect(screen.getByRole('button', { name: 'Экспорт CSV' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Шаблон CSV' })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Загрузить CSV' })).not.toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: 'Экспорт CSV' })
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole('button', { name: 'Шаблон CSV' })
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Загрузить CSV' })
+  ).not.toBeInTheDocument();
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
 });
 
@@ -529,7 +537,11 @@ it('shows separate RAG and LongMemory readiness, project membership, and bulk de
   );
   fireEvent.click(screen.getByRole('button', { name: 'Удалить документы' }));
   await waitFor(() =>
-    expect(remove).toHaveBeenCalledWith('collection-id', ['network-guide'], 'tenant-id')
+    expect(remove).toHaveBeenCalledWith(
+      'collection-id',
+      ['network-guide'],
+      'tenant-id'
+    )
   );
 });
 
@@ -632,7 +644,9 @@ it('distinguishes queued, extracting, ready, and failed LongMemory states', asyn
 // проходить и `it.fails` подсветит его красным: тогда убрать `.fails`
 // и влить кейс в тест состояний выше.
 it.fails('distinguishes a disabled LongMemory from a ready one', async () => {
-  const memory = (enabled: boolean): NonNullable<CollectionDocument['memory']> => ({
+  const memory = (
+    enabled: boolean
+  ): NonNullable<CollectionDocument['memory']> => ({
     policy: 'explicit',
     enabled,
     effective_enabled: enabled,

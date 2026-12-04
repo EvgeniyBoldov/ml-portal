@@ -79,7 +79,10 @@ export function useChatStreaming({
   const flushRef = useRef<(() => void) | null>(null);
   const currentChatRef = useRef<string | null>(null);
   const restoreGenerationRef = useRef(0);
-  const getRestoreGeneration = useCallback(() => restoreGenerationRef.current, []);
+  const getRestoreGeneration = useCallback(
+    () => restoreGenerationRef.current,
+    []
+  );
   const queryClient = useQueryClient();
   useEffect(
     () => () => {
@@ -258,7 +261,9 @@ export function useChatStreaming({
               refreshTitle(chatId);
             } else if (event.type === 'run_started') {
               setActiveRun(current =>
-                current ? { ...current, runId: event.runId, status: 'running' } : current
+                current
+                  ? { ...current, runId: event.runId, status: 'running' }
+                  : current
               );
             } else if (event.type === 'state') {
               const activeStatus = event.status;
@@ -269,19 +274,28 @@ export function useChatStreaming({
                 activeStatus === 'waiting_input' ||
                 activeStatus === 'waiting_confirmation'
               ) {
-                setActiveRun(current => current ? {
-                  ...current,
-                  runId: event.runId,
-                  status: activeStatus,
-                  progress: event.activity
-                    ? appendRuntimeProgress(current.progress, event.activity)
-                    : current.progress,
-                } : current);
+                setActiveRun(current =>
+                  current
+                    ? {
+                        ...current,
+                        runId: event.runId,
+                        status: activeStatus,
+                        progress: event.activity
+                          ? appendRuntimeProgress(
+                              current.progress,
+                              event.activity
+                            )
+                          : current.progress,
+                      }
+                    : current
+                );
               } else {
                 setActiveRun(null);
               }
             } else if (event.type === 'cancelled') {
-              updateMessage(chatId, currentAssistantId, { outcome: 'cancelled' });
+              updateMessage(chatId, currentAssistantId, {
+                outcome: 'cancelled',
+              });
               await loadMessages(chatId);
             } else if (event.type === 'user_message' && userId) {
               updateMessage(chatId, userId, {
@@ -359,7 +373,10 @@ export function useChatStreaming({
         return true;
       } catch (error: unknown) {
         if (controllerRef.current !== controller) return false;
-        if (error instanceof ApiError && error.code === 'CHAT_RUNTIME_START_FAILED') {
+        if (
+          error instanceof ApiError &&
+          error.code === 'CHAT_RUNTIME_START_FAILED'
+        ) {
           // The backend committed a terminal failed turn during startup
           // compensation. This pause cannot be retried, so clear HITL state and
           // reconcile the persisted outcome instead of restoring previousRun.
@@ -515,19 +532,26 @@ export function useChatStreaming({
       streamTargetRef.current = { chatId, assistantId };
       if (action !== 'cancel') {
         setMessagesByChat(prev => {
-          const current = prev[chatId] || { items: [], loading: false, loaded: true };
+          const current = prev[chatId] || {
+            items: [],
+            loading: false,
+            loaded: true,
+          };
           if (current.items.some(item => item.id === assistantId)) return prev;
           return {
             ...prev,
             [chatId]: {
               ...current,
-              items: [...current.items, {
-                id: assistantId,
-                role: 'assistant',
-                content: '',
-                createdAt: new Date().toISOString(),
-                isOptimistic: true,
-              }],
+              items: [
+                ...current.items,
+                {
+                  id: assistantId,
+                  role: 'assistant',
+                  content: '',
+                  createdAt: new Date().toISOString(),
+                  isOptimistic: true,
+                },
+              ],
             },
           };
         });
@@ -588,9 +612,11 @@ export function useChatStreaming({
       expectedGeneration?: number
     ) => {
       if (
-        (expectedGeneration !== undefined && expectedGeneration !== restoreGenerationRef.current) ||
+        (expectedGeneration !== undefined &&
+          expectedGeneration !== restoreGenerationRef.current) ||
         currentChatRef.current !== chatId
-      ) return false;
+      )
+        return false;
       restoreGenerationRef.current += 1;
       if (controllerRef.current) abortStream();
       currentChatRef.current = chatId;
@@ -612,8 +638,14 @@ export function useChatStreaming({
         assistantMessageId: assistantId,
         runId,
         progress: activity
-          ? [{ ...activity, outcome: activity.outcome || undefined,
-              id: createIdempotencyKey(), createdAt: new Date().toISOString() }]
+          ? [
+              {
+                ...activity,
+                outcome: activity.outcome || undefined,
+                id: createIdempotencyKey(),
+                createdAt: new Date().toISOString(),
+              },
+            ]
           : [],
         status: 'running',
       });
@@ -625,18 +657,23 @@ export function useChatStreaming({
         controller,
         () => attachChatRun(chatId, runId, controller.signal),
         () => {},
-        () => {},
+        () => {}
       );
     },
     [abortStream, addMessages, executeStream, setActiveRun, setIsStreaming]
   );
 
-  const stopRun = useCallback(
-    async (chatId: string, runId: string) => {
-      await stopChatRun(chatId, runId);
-    },
-    []
-  );
+  const stopRun = useCallback(async (chatId: string, runId: string) => {
+    await stopChatRun(chatId, runId);
+  }, []);
 
-  return { abortStream, setCurrentChat, getRestoreGeneration, sendMessageStream, resumeStream, attachRun, stopRun };
+  return {
+    abortStream,
+    setCurrentChat,
+    getRestoreGeneration,
+    sendMessageStream,
+    resumeStream,
+    attachRun,
+    stopRun,
+  };
 }

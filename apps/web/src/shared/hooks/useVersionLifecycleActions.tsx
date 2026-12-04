@@ -27,7 +27,9 @@ export interface UseVersionLifecycleActionsOptions {
   loading?: VersionLifecycleLoadingState;
 }
 
-function normalizeVersionStatus(status: string | undefined): UnifiedVersionStatus | null {
+function normalizeVersionStatus(
+  status: string | undefined
+): UnifiedVersionStatus | null {
   if (!status) return null;
   if (status === 'draft') return 'draft';
   if (status === 'published' || status === 'active') return 'published';
@@ -35,9 +37,15 @@ function normalizeVersionStatus(status: string | undefined): UnifiedVersionStatu
   return null;
 }
 
-export function canDeleteVersion(status: string | undefined, isPrimary: boolean): boolean {
+export function canDeleteVersion(
+  status: string | undefined,
+  isPrimary: boolean
+): boolean {
   const normalizedStatus = normalizeVersionStatus(status);
-  return !isPrimary && (normalizedStatus === 'archived' || normalizedStatus === 'published');
+  return (
+    !isPrimary &&
+    (normalizedStatus === 'archived' || normalizedStatus === 'published')
+  );
 }
 
 export function getVersionStatusPresentation(status: string | undefined): {
@@ -71,13 +79,9 @@ export function useVersionLifecycleActions({
   if (normalizedStatus === 'draft') {
     if (callbacks.onEdit) {
       buttons.push(
-        <Button
-          key="edit"
-          variant="outline"
-          onClick={callbacks.onEdit}
-        >
+        <Button key="edit" variant="outline" onClick={callbacks.onEdit}>
           Редактировать
-        </Button>,
+        </Button>
       );
     }
     if (callbacks.onPublish) {
@@ -90,7 +94,7 @@ export function useVersionLifecycleActions({
           loading={loading.publish}
         >
           Опубликовать
-        </Button>,
+        </Button>
       );
     }
   }
@@ -106,7 +110,7 @@ export function useVersionLifecycleActions({
           loading={loading.primary}
         >
           Сделать основной
-        </Button>,
+        </Button>
       );
     }
     if (!isPrimary && callbacks.onArchive) {
@@ -119,7 +123,7 @@ export function useVersionLifecycleActions({
           loading={loading.archive}
         >
           В архив
-        </Button>,
+        </Button>
       );
     }
   }
@@ -134,7 +138,7 @@ export function useVersionLifecycleActions({
         loading={loading.delete}
       >
         Удалить
-      </Button>,
+      </Button>
     );
   }
 
@@ -142,10 +146,9 @@ export function useVersionLifecycleActions({
     buttons.push(
       <Button key="clone" variant="outline" onClick={callbacks.onClone}>
         Clone
-      </Button>,
+      </Button>
     );
   }
 
   return <>{buttons}</>;
 }
-

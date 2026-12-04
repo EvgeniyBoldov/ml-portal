@@ -24,7 +24,10 @@ describe('presentToolData', () => {
   });
 
   it('uses payload length for availability instead of a stored result row count', () => {
-    const preview = presentToolData([{ title: 'sample' }], { returnedCount: 500, sourceTotal: 1200 });
+    const preview = presentToolData([{ title: 'sample' }], {
+      returnedCount: 500,
+      sourceTotal: 1200,
+    });
     expect(preview.kind).toBe('records');
     if (preview.kind === 'records') {
       expect(preview.shown).toBe(1);

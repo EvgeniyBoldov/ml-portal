@@ -103,7 +103,6 @@ export default function ExternalCollectionOverview({
             предусмотрен.
           </p>
         </section>
-
       </div>
     </div>
   );

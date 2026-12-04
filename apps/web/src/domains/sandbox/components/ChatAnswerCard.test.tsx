@@ -13,6 +13,8 @@ describe('ChatAnswerCard', () => {
     );
 
     expect(screen.getByText('Частичный ответ готов.')).toBeInTheDocument();
-    expect(screen.getByText('Планировщик завершился с ошибкой.')).toBeInTheDocument();
+    expect(
+      screen.getByText('Планировщик завершился с ошибкой.')
+    ).toBeInTheDocument();
   });
 });

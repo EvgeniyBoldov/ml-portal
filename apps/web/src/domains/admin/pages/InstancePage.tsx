@@ -17,12 +17,20 @@ import {
 import { qk } from '@/shared/api/keys';
 import { useEntityEditor } from '@/shared/hooks/useEntityEditor';
 import { useErrorToast, useSuccessToast } from '@/shared/ui/Toast';
-import { ADMIN_ACTION_LABELS, ADMIN_ENTITY_LABELS } from '@/shared/constants/adminLabels';
+import {
+  ADMIN_ACTION_LABELS,
+  ADMIN_ENTITY_LABELS,
+} from '@/shared/constants/adminLabels';
 import { EntityPageV2, Tab } from '@/shared/ui/EntityPage';
-import { buildEntityCrudActions, composeEntityActions } from '@/shared/ui/EntityPage/entityCrudActions';
+import {
+  buildEntityCrudActions,
+  composeEntityActions,
+} from '@/shared/ui/EntityPage/entityCrudActions';
 import { Block, type FieldConfig } from '@/shared/ui/GridLayout';
 import { Button, ConfirmDialog, Badge, HealthIndicator } from '@/shared/ui';
-import DataTable, { type DataTableColumn } from '@/shared/ui/DataTable/DataTable';
+import DataTable, {
+  type DataTableColumn,
+} from '@/shared/ui/DataTable/DataTable';
 import { type Credential } from '@/shared/api/credentials';
 import { TOOLS_PATH } from '../shared/toolCatalog';
 
@@ -181,14 +189,18 @@ const credentialColumns: DataTableColumn<Credential>[] = [
     key: 'auth_type',
     label: 'Тип',
     render: (c: Credential) => (
-      <Badge tone="neutral">{AUTH_TYPE_LABELS[c.auth_type] || c.auth_type}</Badge>
+      <Badge tone="neutral">
+        {AUTH_TYPE_LABELS[c.auth_type] || c.auth_type}
+      </Badge>
     ),
   },
   {
     key: 'is_active',
     label: 'Статус',
     render: (c: Credential) => (
-      <Badge tone={c.is_active ? 'success' : 'warn'}>{c.is_active ? 'Активен' : 'Отключен'}</Badge>
+      <Badge tone={c.is_active ? 'success' : 'warn'}>
+        {c.is_active ? 'Активен' : 'Отключен'}
+      </Badge>
     ),
   },
   {
@@ -203,20 +215,22 @@ const credentialColumns: DataTableColumn<Credential>[] = [
   {
     key: 'created_at',
     label: 'Создан',
-    render: (c: Credential) => new Date(c.created_at).toLocaleDateString('ru-RU'),
+    render: (c: Credential) =>
+      new Date(c.created_at).toLocaleDateString('ru-RU'),
   },
 ];
 
 function isSystemRuntimeInstance(instance: ToolInstance): boolean {
-  const providerKind = typeof instance.provider_kind === 'string'
-    ? instance.provider_kind.toLowerCase()
-    : typeof instance.config?.provider_kind === 'string'
-      ? String(instance.config.provider_kind).toLowerCase()
-      : '';
+  const providerKind =
+    typeof instance.provider_kind === 'string'
+      ? instance.provider_kind.toLowerCase()
+      : typeof instance.config?.provider_kind === 'string'
+        ? String(instance.config.provider_kind).toLowerCase()
+        : '';
   return (
-    providerKind === 'local_documents'
-    || providerKind === 'local_tables'
-    || providerKind === 'local_runtime'
+    providerKind === 'local_documents' ||
+    providerKind === 'local_tables' ||
+    providerKind === 'local_runtime'
   );
 }
 
@@ -248,23 +262,29 @@ export function InstancePage() {
     handleCancel,
     handleDelete,
     handleDeleteConfirm,
-  } = useEntityEditor<ToolInstanceDetail, ToolInstanceCreate, ToolInstanceUpdate>({
+  } = useEntityEditor<
+    ToolInstanceDetail,
+    ToolInstanceCreate,
+    ToolInstanceUpdate
+  >({
     entityType: 'instance',
     entityNameLabel: 'Коннекторы',
     entityTypeLabel: 'коннектор',
     basePath: '/admin/connectors',
     listPath: '/admin/connectors',
     api: {
-      get: (entityId) => toolInstancesApi.get(entityId),
-      create: (data) => toolInstancesApi.create(data) as Promise<ToolInstanceDetail>,
-      update: (entityId, data) => toolInstancesApi.update(entityId, data) as Promise<ToolInstanceDetail>,
-      delete: (entityId) => toolInstancesApi.delete(entityId),
+      get: entityId => toolInstancesApi.get(entityId),
+      create: data =>
+        toolInstancesApi.create(data) as Promise<ToolInstanceDetail>,
+      update: (entityId, data) =>
+        toolInstancesApi.update(entityId, data) as Promise<ToolInstanceDetail>,
+      delete: entityId => toolInstancesApi.delete(entityId),
     },
     queryKeys: {
       list: qk.toolInstances.list({ placement: 'remote' }),
-      detail: (entityId) => qk.toolInstances.detail(entityId),
+      detail: entityId => qk.toolInstances.detail(entityId),
     },
-    getInitialFormData: (inst) => ({
+    getInitialFormData: inst => ({
       slug: inst?.slug ?? '',
       name: inst?.name ?? '',
       description: inst?.description ?? '',
@@ -279,60 +299,68 @@ export function InstancePage() {
       base_path: String(inst?.config?.base_path ?? ''),
       timeout_seconds: Number(inst?.config?.timeout_seconds ?? 30),
     }),
-    validateCreate: (data) => {
+    validateCreate: data => {
       if (!data.name?.trim()) return 'Введите название';
       if (data.connector_type === 'data' && !data.connector_subtype) {
         return 'Выберите подтип data-коннектора';
       }
-      if (data.connector_type === 'data' && data.connector_subtype === 'sql' && !String(data.database_name ?? '').trim()) {
+      if (
+        data.connector_type === 'data' &&
+        data.connector_subtype === 'sql' &&
+        !String(data.database_name ?? '').trim()
+      ) {
         return 'Для SQL-коннектора укажите database_name';
       }
       return null;
     },
-    transformCreate: (data) => {
-      const config = data.connector_type === 'data'
-        ? (
-            data.connector_subtype === 'sql'
-              ? {
-                  database_name: String(data.database_name ?? '').trim(),
-                  schema_name: String(data.schema_name ?? '').trim() || undefined,
-                }
-              : {
-                  base_path: String(data.base_path ?? '').trim() || undefined,
-                  timeout_seconds: Number(data.timeout_seconds ?? 30),
-                }
-          )
-        : undefined;
+    transformCreate: data => {
+      const config =
+        data.connector_type === 'data'
+          ? data.connector_subtype === 'sql'
+            ? {
+                database_name: String(data.database_name ?? '').trim(),
+                schema_name: String(data.schema_name ?? '').trim() || undefined,
+              }
+            : {
+                base_path: String(data.base_path ?? '').trim() || undefined,
+                timeout_seconds: Number(data.timeout_seconds ?? 30),
+              }
+          : undefined;
       return {
         slug: data.slug || undefined,
         name: data.name,
         description: data.description || undefined,
         connector_type: data.connector_type || 'data',
-        connector_subtype: data.connector_type === 'data' ? (data.connector_subtype || 'api') : undefined,
+        connector_subtype:
+          data.connector_type === 'data'
+            ? data.connector_subtype || 'api'
+            : undefined,
         url: data.url || undefined,
         access_via_instance_id: data.access_via_instance_id || undefined,
         config,
       };
     },
-    transformUpdate: (data) => {
-      const config = data.connector_type === 'data'
-        ? (
-            data.connector_subtype === 'sql'
-              ? {
-                  database_name: String(data.database_name ?? '').trim(),
-                  schema_name: String(data.schema_name ?? '').trim() || undefined,
-                }
-              : {
-                  base_path: String(data.base_path ?? '').trim() || undefined,
-                  timeout_seconds: Number(data.timeout_seconds ?? 30),
-                }
-          )
-        : undefined;
+    transformUpdate: data => {
+      const config =
+        data.connector_type === 'data'
+          ? data.connector_subtype === 'sql'
+            ? {
+                database_name: String(data.database_name ?? '').trim(),
+                schema_name: String(data.schema_name ?? '').trim() || undefined,
+              }
+            : {
+                base_path: String(data.base_path ?? '').trim() || undefined,
+                timeout_seconds: Number(data.timeout_seconds ?? 30),
+              }
+          : undefined;
       return {
         name: data.name,
         description: data.description,
         connector_type: data.connector_type,
-        connector_subtype: data.connector_type === 'data' ? (data.connector_subtype || 'api') : null,
+        connector_subtype:
+          data.connector_type === 'data'
+            ? data.connector_subtype || 'api'
+            : null,
         url: data.url || undefined,
         access_via_instance_id: data.access_via_instance_id || null,
         config,
@@ -349,8 +377,12 @@ export function InstancePage() {
   // ─── Queries ───
 
   const { data: allInstances = [] } = useQuery({
-    queryKey: qk.toolInstances.list({ connector_type: 'mcp', placement: 'remote' }),
-    queryFn: () => toolInstancesApi.list({ connector_type: 'mcp', placement: 'remote' }),
+    queryKey: qk.toolInstances.list({
+      connector_type: 'mcp',
+      placement: 'remote',
+    }),
+    queryFn: () =>
+      toolInstancesApi.list({ connector_type: 'mcp', placement: 'remote' }),
     staleTime: 300_000,
   });
 
@@ -364,7 +396,7 @@ export function InstancePage() {
 
   const healthCheckMutation = useMutation({
     mutationFn: () => toolInstancesApi.healthCheck(id!),
-    onSuccess: (result) => {
+    onSuccess: result => {
       showSuccess(`Health: ${result.status}`);
       queryClient.invalidateQueries({ queryKey: qk.toolInstances.detail(id!) });
     },
@@ -373,8 +405,11 @@ export function InstancePage() {
 
   // ─── Derived ───
 
-  const isDataInstance = (isEditable ? formData.connector_type : instance?.connector_type) === 'data';
-  const isRemote = (isEditable ? formData.placement : instance?.placement) === 'remote';
+  const isDataInstance =
+    (isEditable ? formData.connector_type : instance?.connector_type) ===
+    'data';
+  const isRemote =
+    (isEditable ? formData.placement : instance?.placement) === 'remote';
   const isSystemInstance = instance ? isSystemRuntimeInstance(instance) : false;
 
   const serviceInstanceOptions = allInstances
@@ -405,7 +440,7 @@ export function InstancePage() {
 
   // Slug editable only on create
   const infoFieldsForMode = isNew
-    ? INFO_FIELDS.map(f => f.key === 'slug' ? { ...f, editable: true } : f)
+    ? INFO_FIELDS.map(f => (f.key === 'slug' ? { ...f, editable: true } : f))
     : INFO_FIELDS;
 
   const classificationFieldsForMode = useMemo(() => {
@@ -414,18 +449,22 @@ export function InstancePage() {
       ...serviceInstanceOptions,
     ];
 
-    let fields = CLASSIFICATION_FIELDS.map((field) =>
+    let fields = CLASSIFICATION_FIELDS.map(field =>
       field.key === 'access_via_instance_id'
         ? { ...field, options: connectorOptions }
         : field
     );
 
     if (isEditable) {
-      fields = fields.filter((field) => field.key !== 'placement');
+      fields = fields.filter(field => field.key !== 'placement');
     }
 
     if (!isDataInstance) {
-      return fields.filter((field) => field.key !== 'access_via_instance_id' && field.key !== 'connector_subtype');
+      return fields.filter(
+        field =>
+          field.key !== 'access_via_instance_id' &&
+          field.key !== 'connector_subtype'
+      );
     }
 
     return fields;
@@ -435,7 +474,9 @@ export function InstancePage() {
     () => (isRemote ? CONNECTION_FIELDS : []),
     [isRemote]
   );
-  const dataSubtype = (isEditable ? formData.connector_subtype : viewData.connector_subtype) || 'api';
+  const dataSubtype =
+    (isEditable ? formData.connector_subtype : viewData.connector_subtype) ||
+    'api';
   const connectorConfigFields = useMemo(() => {
     if (!isDataInstance) return [];
     return dataSubtype === 'sql' ? SQL_CONFIG_FIELDS : API_CONFIG_FIELDS;
@@ -513,19 +554,26 @@ export function InstancePage() {
 
   // ─── View / Edit mode ───
 
-  const placementLabel = instance?.placement === 'local' ? 'локальный' : 'удалённый';
+  const placementLabel =
+    instance?.placement === 'local' ? 'локальный' : 'удалённый';
   const kindLabel = instance?.connector_type ?? 'data';
 
   return (
     <>
       <EntityPageV2
-        title={instance ? `${instance.name} (${kindLabel} · ${placementLabel})` : 'Коннектор'}
+        title={
+          instance
+            ? `${instance.name} (${kindLabel} · ${placementLabel})`
+            : 'Коннектор'
+        }
         mode={mode}
         loading={isLoading}
         saving={saving}
         breadcrumbs={breadcrumbs}
         headerActions={
-          isSystemInstance ? <Badge tone="warn">system managed</Badge> : undefined
+          isSystemInstance ? (
+            <Badge tone="warn">system managed</Badge>
+          ) : undefined
         }
       >
         {/* ── Tab 1: Обзор ── */}
@@ -533,42 +581,53 @@ export function InstancePage() {
           title="Обзор"
           layout="grid"
           id="overview"
-        actions={composeEntityActions({
-          crud: buildEntityCrudActions({
-            mode,
-            saving,
-            tone: 'default',
-            onEdit: isSystemInstance ? undefined : handleEdit,
-            onSave: handleSave,
-            onCancel: handleCancel,
-            onDelete: isSystemInstance ? undefined : handleDelete,
-            showDeleteInView: !isSystemInstance,
-          }),
-          extra: mode === 'view'
-            ? [
-                ...(instance?.connector_type === 'mcp' ? [
-                  <Button
-                    key="tools"
-                    variant="outline"
-                    onClick={() => navigate(`${TOOLS_PATH}?${new URLSearchParams({ provider: instance.id })}`)}
-                  >
-                    Инструменты
-                  </Button>,
-                ] : []),
-                ...(instance?.connector_type !== 'integration' ? [
-                  <Button
-                    key="health"
-                    variant="success"
-                    onClick={() => healthCheckMutation.mutate()}
-                    disabled={healthCheckMutation.isPending}
-                  >
-                    {healthCheckMutation.isPending ? 'Проверка...' : ADMIN_ACTION_LABELS.check}
-                  </Button>,
-                ] : []),
-              ]
-            : [],
-          extraPosition: 'beforeCrud',
-        })}
+          actions={composeEntityActions({
+            crud: buildEntityCrudActions({
+              mode,
+              saving,
+              tone: 'default',
+              onEdit: isSystemInstance ? undefined : handleEdit,
+              onSave: handleSave,
+              onCancel: handleCancel,
+              onDelete: isSystemInstance ? undefined : handleDelete,
+              showDeleteInView: !isSystemInstance,
+            }),
+            extra:
+              mode === 'view'
+                ? [
+                    ...(instance?.connector_type === 'mcp'
+                      ? [
+                          <Button
+                            key="tools"
+                            variant="outline"
+                            onClick={() =>
+                              navigate(
+                                `${TOOLS_PATH}?${new URLSearchParams({ provider: instance.id })}`
+                              )
+                            }
+                          >
+                            Инструменты
+                          </Button>,
+                        ]
+                      : []),
+                    ...(instance?.connector_type !== 'integration'
+                      ? [
+                          <Button
+                            key="health"
+                            variant="success"
+                            onClick={() => healthCheckMutation.mutate()}
+                            disabled={healthCheckMutation.isPending}
+                          >
+                            {healthCheckMutation.isPending
+                              ? 'Проверка...'
+                              : ADMIN_ACTION_LABELS.check}
+                          </Button>,
+                        ]
+                      : []),
+                  ]
+                : [],
+            extraPosition: 'beforeCrud',
+          })}
         >
           <Block
             title="Основная информация"
@@ -641,7 +700,12 @@ export function InstancePage() {
           id="credentials"
           badge={credentials.length}
           actions={[
-            <Button key="add" onClick={() => navigate(`/admin/credentials/new?instance_id=${id}`)}>
+            <Button
+              key="add"
+              onClick={() =>
+                navigate(`/admin/credentials/new?instance_id=${id}`)
+              }
+            >
               {`${ADMIN_ACTION_LABELS.add} ${ADMIN_ENTITY_LABELS.access}`}
             </Button>,
           ]}
@@ -651,7 +715,7 @@ export function InstancePage() {
             data={credentials}
             keyField="id"
             emptyText="Нет доступов. Нажмите «Добавить доступ»."
-            onRowClick={(c) => navigate(`/admin/credentials/${c.id}`)}
+            onRowClick={c => navigate(`/admin/credentials/${c.id}`)}
           />
         </Tab>
       </EntityPageV2>
@@ -669,4 +733,3 @@ export function InstancePage() {
     </>
   );
 }
-

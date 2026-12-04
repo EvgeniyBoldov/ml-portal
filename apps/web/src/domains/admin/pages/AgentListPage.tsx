@@ -56,11 +56,16 @@ export function AgentListPage() {
         ],
         getValue: agent => agentLaunchModes(agent).join(','),
       },
-      render: agent => agentLaunchModes(agent).map((mode) => (
-        <Badge key={mode} tone={mode === 'a2a' ? 'info' : 'neutral'} size="small">
-          {mode === 'a2a' ? 'A2A' : 'Runtime'}
-        </Badge>
-      )),
+      render: agent =>
+        agentLaunchModes(agent).map(mode => (
+          <Badge
+            key={mode}
+            tone={mode === 'a2a' ? 'info' : 'neutral'}
+            size="small"
+          >
+            {mode === 'a2a' ? 'A2A' : 'Runtime'}
+          </Badge>
+        )),
     },
     {
       key: 'lifecycle_status',

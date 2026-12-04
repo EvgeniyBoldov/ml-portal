@@ -26,8 +26,13 @@ import { Block, type FieldConfig } from '@/shared/ui/GridLayout';
 import { VersionsBlock } from '@/shared/ui/VersionsBlock';
 import { Button, LifecycleDeleteDialog } from '@/shared/ui';
 import LifecycleRestoreDialog from '@/shared/ui/LifecycleRestoreDialog';
-import { buildEntityCrudActions, composeEntityActions } from '@/shared/ui/EntityPage/entityCrudActions';
-import DataTable, { type DataTableColumn } from '@/shared/ui/DataTable/DataTable';
+import {
+  buildEntityCrudActions,
+  composeEntityActions,
+} from '@/shared/ui/EntityPage/entityCrudActions';
+import DataTable, {
+  type DataTableColumn,
+} from '@/shared/ui/DataTable/DataTable';
 import { SqlCatalogDataTable } from './collection/SqlCatalogDataTable';
 import { SqlDiscoveryModal } from './collection/SqlDiscoveryModal';
 import { useSqlCollectionCatalog } from './collection/useSqlCollectionCatalog';
@@ -71,57 +76,77 @@ type EditableBackendField = BackendCollectionField & {
   type: NonNullable<CollectionField['type']>;
 };
 
-function normalizeEditableFields(fields: CollectionField[]): EditableBackendField[] {
+function normalizeEditableFields(
+  fields: CollectionField[]
+): EditableBackendField[] {
   return fields
-    .filter((field) => field.category !== 'specific' && field.category !== 'system')
-    .map((field) => ({
+    .filter(
+      field => field.category !== 'specific' && field.category !== 'system'
+    )
+    .map(field => ({
       name: field.name,
       category: field.category ?? 'user',
       data_type: field.data_type ?? field.type ?? 'text',
       required: field.required,
       description: field.description ?? '',
-      filterable: field.filterable ?? (field.search_modes.includes('exact') || field.search_modes.includes('like')),
+      filterable:
+        field.filterable ??
+        (field.search_modes.includes('exact') ||
+          field.search_modes.includes('like')),
       sortable: field.sortable ?? field.search_modes.includes('range'),
-      used_in_retrieval: field.used_in_retrieval ?? field.search_modes.includes('vector'),
+      used_in_retrieval:
+        field.used_in_retrieval ?? field.search_modes.includes('vector'),
       used_in_prompt_context: field.used_in_prompt_context ?? false,
       search_modes: [...field.search_modes],
       type: field.type ?? 'text',
     }));
 }
 
-function sameFieldShape(a: EditableBackendField, b: EditableBackendField): boolean {
+function sameFieldShape(
+  a: EditableBackendField,
+  b: EditableBackendField
+): boolean {
   return (
-    a.name === b.name
-    && (a.category ?? 'user') === (b.category ?? 'user')
-    && (a.data_type ?? a.type ?? 'text') === (b.data_type ?? b.type ?? 'text')
-    && Boolean(a.required) === Boolean(b.required)
-    && String(a.description ?? '') === String(b.description ?? '')
-    && Boolean(a.filterable ?? (a.search_modes.includes('exact') || a.search_modes.includes('like')))
-      === Boolean(b.filterable ?? (b.search_modes.includes('exact') || b.search_modes.includes('like')))
-    && Boolean(a.sortable ?? a.search_modes.includes('range'))
-      === Boolean(b.sortable ?? b.search_modes.includes('range'))
-    && Boolean(a.used_in_retrieval ?? a.search_modes.includes('vector'))
-      === Boolean(b.used_in_retrieval ?? b.search_modes.includes('vector'))
-    && Boolean(a.used_in_prompt_context)
-      === Boolean(b.used_in_prompt_context)
+    a.name === b.name &&
+    (a.category ?? 'user') === (b.category ?? 'user') &&
+    (a.data_type ?? a.type ?? 'text') === (b.data_type ?? b.type ?? 'text') &&
+    Boolean(a.required) === Boolean(b.required) &&
+    String(a.description ?? '') === String(b.description ?? '') &&
+    Boolean(
+      a.filterable ??
+        (a.search_modes.includes('exact') || a.search_modes.includes('like'))
+    ) ===
+      Boolean(
+        b.filterable ??
+          (b.search_modes.includes('exact') || b.search_modes.includes('like'))
+      ) &&
+    Boolean(a.sortable ?? a.search_modes.includes('range')) ===
+      Boolean(b.sortable ?? b.search_modes.includes('range')) &&
+    Boolean(a.used_in_retrieval ?? a.search_modes.includes('vector')) ===
+      Boolean(b.used_in_retrieval ?? b.search_modes.includes('vector')) &&
+    Boolean(a.used_in_prompt_context) === Boolean(b.used_in_prompt_context)
   );
 }
 
 function buildSchemaOps(
   originalFields: CollectionField[],
-  currentFields: CollectionField[],
+  currentFields: CollectionField[]
 ): NonNullable<UpdateCollectionRequest['schema_ops']> {
   const original = normalizeEditableFields(originalFields);
   const current = normalizeEditableFields(currentFields);
-  const originalByName = new Map(original.map((field) => [field.name, field]));
-  const currentByName = new Map(current.map((field) => [field.name, field]));
-  const removed = original.filter((field) => !currentByName.has(field.name));
-  const added = current.filter((field) => !originalByName.has(field.name));
+  const originalByName = new Map(original.map(field => [field.name, field]));
+  const currentByName = new Map(current.map(field => [field.name, field]));
+  const removed = original.filter(field => !currentByName.has(field.name));
+  const added = current.filter(field => !originalByName.has(field.name));
   const ops: NonNullable<UpdateCollectionRequest['schema_ops']> = [];
   const consumedAdded = new Set<string>();
   const consumedRemoved = new Set<string>();
 
-  for (let index = 0; index < Math.min(removed.length, added.length); index += 1) {
+  for (
+    let index = 0;
+    index < Math.min(removed.length, added.length);
+    index += 1
+  ) {
     const oldField = removed[index];
     const newField = added[index];
     if (sameFieldShape({ ...oldField, name: newField.name }, newField)) {
@@ -195,17 +220,31 @@ const ACTIVE_VERSION_CONTENT_FIELDS: FieldConfig[] = [
 
 const ACTIVE_VERSION_META_FIELDS: FieldConfig[] = [
   { key: 'version', type: 'code', label: 'Версия', editable: false },
-  { key: 'status', type: 'badge', label: 'Статус', badgeTone: 'neutral', editable: false },
+  {
+    key: 'status',
+    type: 'badge',
+    label: 'Статус',
+    badgeTone: 'neutral',
+    editable: false,
+  },
   { key: 'created_at', type: 'date', label: 'Создана', editable: false },
   { key: 'updated_at', type: 'date', label: 'Обновлена', editable: false },
 ];
 
 const TOOL_COLUMNS: DataTableColumn<RuntimeOperationRow>[] = [
-  { key: 'operation', label: 'Operation', render: (row) => <code>{row.operation}</code> },
-  { key: 'title', label: 'Название', render: (row) => row.title || '—' },
-  { key: 'description', label: 'Описание', render: (row) => row.description || '—' },
-  { key: 'source', label: 'Source', render: (row) => row.source || '—' },
-  { key: 'provider', label: 'Provider', render: (row) => row.provider || '—' },
+  {
+    key: 'operation',
+    label: 'Operation',
+    render: row => <code>{row.operation}</code>,
+  },
+  { key: 'title', label: 'Название', render: row => row.title || '—' },
+  {
+    key: 'description',
+    label: 'Описание',
+    render: row => row.description || '—',
+  },
+  { key: 'source', label: 'Source', render: row => row.source || '—' },
+  { key: 'provider', label: 'Provider', render: row => row.provider || '—' },
 ];
 
 /* ─── Component ─── */
@@ -217,7 +256,10 @@ function CollectionPage() {
     queryFn: () => adminApi.getTenants(),
     staleTime: 60_000,
   });
-  const tenantOptions = (tenantsData?.items ?? []).map((t) => ({ value: t.id, label: t.name }));
+  const tenantOptions = (tenantsData?.items ?? []).map(t => ({
+    value: t.id,
+    label: t.name,
+  }));
 
   const { data: dataConnectors = [] } = useQuery({
     queryKey: ['connectors', 'data-list'],
@@ -241,23 +283,27 @@ function CollectionPage() {
     handleEdit,
     handleCancel,
     handleDelete,
-  } = useEntityEditor<Collection, CreateCollectionRequest, UpdateCollectionRequest>({
+  } = useEntityEditor<
+    Collection,
+    CreateCollectionRequest,
+    UpdateCollectionRequest
+  >({
     entityType: 'collection',
     entityNameLabel: 'Коллекции',
     entityTypeLabel: 'коллекция',
     basePath: '/admin/collections',
     listPath: '/admin/collections',
     api: {
-      get: (id) => collectionsApi.getById(id),
-      create: (data) => collectionsApi.create(data),
+      get: id => collectionsApi.getById(id),
+      create: data => collectionsApi.create(data),
       update: (id, data) => collectionsApi.update(id, data),
-      delete: (id) => collectionsApi.delete(id),
+      delete: id => collectionsApi.delete(id),
     },
     queryKeys: {
       list: qk.collections.all(),
-      detail: (id) => qk.collections.detail(id),
+      detail: id => qk.collections.detail(id),
     },
-    getInitialFormData: (col) => ({
+    getInitialFormData: col => ({
       slug: col?.slug ?? '',
       name: col?.name ?? '',
       collection_type: (col?.collection_type ?? 'table') as CollectionType,
@@ -270,13 +316,11 @@ function CollectionPage() {
       chunk_strategy: col?.vector_config?.chunk_strategy ?? 'by_paragraphs',
       chunk_size: col?.vector_config?.chunk_size ?? 512,
       overlap: col?.vector_config?.overlap ?? 50,
-      fields: (
-        col?.collection_type === 'sql'
-          ? ensureSqlPresetFields((col?.fields ?? []) as CollectionField[])
-          : (col?.fields ?? [])
-      ) as CollectionField[],
+      fields: (col?.collection_type === 'sql'
+        ? ensureSqlPresetFields((col?.fields ?? []) as CollectionField[])
+        : (col?.fields ?? [])) as CollectionField[],
     }),
-    validateCreate: (data) => {
+    validateCreate: data => {
       if (!data.name?.trim() || !data.tenant_id) {
         return 'Заполните название и рабочую группу';
       }
@@ -285,12 +329,15 @@ function CollectionPage() {
       if (isRemoteType && !data.data_instance_id) {
         return 'Нужно выбрать коннектор данных';
       }
-      if (createType === 'template' && (!data.fields || data.fields.length === 0)) {
+      if (
+        createType === 'template' &&
+        (!data.fields || data.fields.length === 0)
+      ) {
         return 'Добавьте хотя бы одно поле в коллекцию шаблонов';
       }
       return null;
     },
-    transformCreate: (data) => {
+    transformCreate: data => {
       const isDocument = data.collection_type === 'document';
       const isTemplate = data.collection_type === 'template';
       const isApi = data.collection_type === 'api';
@@ -301,11 +348,16 @@ function CollectionPage() {
           : isSql
             ? ensureSqlPresetFields((data.fields ?? []) as CollectionField[])
             : isDocument || isTemplate
-              ? (data.fields ?? []).filter((f: CollectionField) => f.category !== 'specific')
+              ? (data.fields ?? []).filter(
+                  (f: CollectionField) => f.category !== 'specific'
+                )
               : (data.fields ?? [])
       ) as CollectionField[];
-      const hasVectorFields = fields.some((f: CollectionField) => f.search_modes?.includes('vector'));
-      const needsVectorConfig = data.has_vector_search || isDocument || hasVectorFields;
+      const hasVectorFields = fields.some((f: CollectionField) =>
+        f.search_modes?.includes('vector')
+      );
+      const needsVectorConfig =
+        data.has_vector_search || isDocument || hasVectorFields;
 
       return {
         tenant_id: data.tenant_id,
@@ -314,26 +366,36 @@ function CollectionPage() {
         name: data.name,
         fields,
         data_instance_id: data.data_instance_id || undefined,
-        memory_enabled: isDocument ? data.memory_enabled ?? false : false,
-        vector_config: needsVectorConfig ? {
-          chunk_strategy: data.chunk_strategy ?? 'by_paragraphs',
-          chunk_size: data.chunk_size ?? 512,
-          overlap: data.overlap ?? 50,
-        } : undefined,
+        memory_enabled: isDocument ? (data.memory_enabled ?? false) : false,
+        vector_config: needsVectorConfig
+          ? {
+              chunk_strategy: data.chunk_strategy ?? 'by_paragraphs',
+              chunk_size: data.chunk_size ?? 512,
+              overlap: data.overlap ?? 50,
+            }
+          : undefined,
       };
     },
     transformUpdate: (data: CollectionEditorForm) => {
-      const schemaOps = buildSchemaOps(collection?.fields ?? [], (data.fields ?? []) as CollectionField[]);
+      const schemaOps = buildSchemaOps(
+        collection?.fields ?? [],
+        (data.fields ?? []) as CollectionField[]
+      );
       return {
         tenant_id: data.tenant_id || undefined,
         name: data.name,
         is_active: data.is_active,
-        memory_enabled: data.collection_type === 'document' ? data.memory_enabled : undefined,
-        vector_config: data.collection_type === 'document' ? {
-          chunk_strategy: data.chunk_strategy as VectorConfig['chunk_strategy'],
-          chunk_size: data.chunk_size,
-          overlap: data.overlap,
-        } : undefined,
+        memory_enabled:
+          data.collection_type === 'document' ? data.memory_enabled : undefined,
+        vector_config:
+          data.collection_type === 'document'
+            ? {
+                chunk_strategy:
+                  data.chunk_strategy as VectorConfig['chunk_strategy'],
+                chunk_size: data.chunk_size,
+                overlap: data.overlap,
+              }
+            : undefined,
         table_name: data.table_name || undefined,
         schema_ops: schemaOps,
       };
@@ -377,7 +439,8 @@ function CollectionPage() {
     is_active: collection?.is_active ?? true,
     memory_enabled: collection?.memory_enabled ?? false,
     has_vector_search: collection?.has_vector_search ?? false,
-    chunk_strategy: collection?.vector_config?.chunk_strategy ?? 'by_paragraphs',
+    chunk_strategy:
+      collection?.vector_config?.chunk_strategy ?? 'by_paragraphs',
     chunk_size: collection?.vector_config?.chunk_size ?? 512,
     overlap: collection?.vector_config?.overlap ?? 50,
     status: collection?.status ?? '',
@@ -395,33 +458,39 @@ function CollectionPage() {
   };
 
   const blockData = isEditable ? formData : viewData;
-  const activeCollectionType = (String(blockData.collection_type || 'table') as CollectionType);
+  const activeCollectionType = String(
+    blockData.collection_type || 'table'
+  ) as CollectionType;
   const isApiType = activeCollectionType === 'api';
   const isDocumentType = activeCollectionType === 'document';
 
-  const connectorSubtypeFilter = activeCollectionType === 'sql'
-    ? 'sql'
-    : activeCollectionType === 'api'
-      ? 'api'
-      : '';
+  const connectorSubtypeFilter =
+    activeCollectionType === 'sql'
+      ? 'sql'
+      : activeCollectionType === 'api'
+        ? 'api'
+        : '';
 
   const connectorOptions = useMemo(() => {
-    const filtered = dataConnectors.filter((connector) => {
+    const filtered = dataConnectors.filter(connector => {
       if (connector.connector_type !== 'data') return false;
       if (!connectorSubtypeFilter) return true;
-      return String(connector.connector_subtype || '').toLowerCase() === String(connectorSubtypeFilter);
+      return (
+        String(connector.connector_subtype || '').toLowerCase() ===
+        String(connectorSubtypeFilter)
+      );
     });
 
-    const options = filtered.map((connector) => ({
+    const options = filtered.map(connector => ({
       value: connector.id,
       label: `${connector.name} (${connector.slug})`,
     }));
 
     const selectedId = String(blockData.data_instance_id || '');
     if (
-      selectedId
-      && dataConnector
-      && !options.some((opt) => opt.value === selectedId)
+      selectedId &&
+      dataConnector &&
+      !options.some(opt => opt.value === selectedId)
     ) {
       options.unshift({
         value: dataConnector.id,
@@ -429,49 +498,65 @@ function CollectionPage() {
       });
     }
     return options;
-  }, [blockData.data_instance_id, connectorSubtypeFilter, dataConnector, dataConnectors]);
+  }, [
+    blockData.data_instance_id,
+    connectorSubtypeFilter,
+    dataConnector,
+    dataConnectors,
+  ]);
 
   const infoFieldsWithOptions = useMemo(
-    () => INFO_FIELDS.map((field) => (
-      field.key === 'tenant_id' ? { ...field, options: tenantOptions } : field
-    )),
-    [tenantOptions],
+    () =>
+      INFO_FIELDS.map(field =>
+        field.key === 'tenant_id' ? { ...field, options: tenantOptions } : field
+      ),
+    [tenantOptions]
   );
 
   const infoFieldsCreate = useMemo(
-    () => infoFieldsWithOptions.map((field) => (
-      (field.key === 'slug' || field.key === 'tenant_id') ? { ...field, editable: true } : field
-    )),
-    [infoFieldsWithOptions],
+    () =>
+      infoFieldsWithOptions.map(field =>
+        field.key === 'slug' || field.key === 'tenant_id'
+          ? { ...field, editable: true }
+          : field
+      ),
+    [infoFieldsWithOptions]
   );
   const infoFieldsViewEdit = useMemo(
-    () => infoFieldsWithOptions.map((field) => (
-      field.key === 'tenant_id' ? { ...field, editable: true } : field
-    )),
-    [infoFieldsWithOptions],
+    () =>
+      infoFieldsWithOptions.map(field =>
+        field.key === 'tenant_id' ? { ...field, editable: true } : field
+      ),
+    [infoFieldsWithOptions]
   );
 
   const configFieldsCreate = buildConfigFieldsByType(
     (formData.collection_type ?? 'table') as CollectionType,
-    { editableCollectionType: true, editableDataInstance: true, connectorOptions },
+    {
+      editableCollectionType: true,
+      editableDataInstance: true,
+      connectorOptions,
+    }
   );
-  const configFieldsViewEdit = buildConfigFieldsByType(
-    activeCollectionType,
-    { editableCollectionType: false, editableDataInstance: false, connectorOptions },
-  ).map((field) => {
+  const configFieldsViewEdit = buildConfigFieldsByType(activeCollectionType, {
+    editableCollectionType: false,
+    editableDataInstance: false,
+    connectorOptions,
+  }).map(field => {
     if (field.key !== 'data_instance_id') return field;
     return {
       ...field,
       type: 'custom' as const,
       render: (value: string) => {
         const connectorId = String(value || collection?.data_instance_id || '');
-        const connectorName = collection?.data_instance?.name ?? dataConnector?.name ?? '—';
+        const connectorName =
+          collection?.data_instance?.name ?? dataConnector?.name ?? '—';
         if (!connectorId || connectorName === '—') return <span>—</span>;
 
         return (
           <a
             href={`/admin/instances/${connectorId}`}
-            onClick={(e) => {
+            onClick={e => {
               e.preventDefault();
               navigate(`/admin/instances/${connectorId}`);
             }}
@@ -489,13 +574,15 @@ function CollectionPage() {
       if (!op?.operation) continue;
       if (!bySlug.has(op.operation)) bySlug.set(op.operation, op);
     }
-    return Array.from(bySlug.values()).sort((a, b) => a.operation.localeCompare(b.operation));
+    return Array.from(bySlug.values()).sort((a, b) =>
+      a.operation.localeCompare(b.operation)
+    );
   }, [collectionCapabilities?.tools]);
   const activeVersion =
-    collection?.current_version
-    ?? versions.find((v) => v.status === 'published')
-    ?? versions[0]
-    ?? null;
+    collection?.current_version ??
+    versions.find(v => v.status === 'published') ??
+    versions[0] ??
+    null;
   const activeVersionData = {
     version: activeVersion?.version ? `v${activeVersion.version}` : '—',
     status: activeVersion?.status ?? '—',
@@ -522,22 +609,52 @@ function CollectionPage() {
         handleFieldChange('memory_enabled', false);
       }
       if (nextType === 'document') {
-        handleFieldChange('fields', applyCollectionTypeFieldPreset(nextType, (formData.fields ?? []) as CollectionField[]));
+        handleFieldChange(
+          'fields',
+          applyCollectionTypeFieldPreset(
+            nextType,
+            (formData.fields ?? []) as CollectionField[]
+          )
+        );
         handleFieldChange('has_vector_search', true);
         handleFieldChange('chunk_strategy', 'by_paragraphs');
         handleFieldChange('chunk_size', 512);
         handleFieldChange('overlap', 50);
       } else if (nextType === 'table') {
-        handleFieldChange('fields', applyCollectionTypeFieldPreset(nextType, (formData.fields ?? []) as CollectionField[]));
+        handleFieldChange(
+          'fields',
+          applyCollectionTypeFieldPreset(
+            nextType,
+            (formData.fields ?? []) as CollectionField[]
+          )
+        );
         handleFieldChange('has_vector_search', false);
       } else if (nextType === 'api') {
-        handleFieldChange('fields', applyCollectionTypeFieldPreset(nextType, (formData.fields ?? []) as CollectionField[]));
+        handleFieldChange(
+          'fields',
+          applyCollectionTypeFieldPreset(
+            nextType,
+            (formData.fields ?? []) as CollectionField[]
+          )
+        );
         handleFieldChange('has_vector_search', false);
       } else if (nextType === 'sql') {
-        handleFieldChange('fields', applyCollectionTypeFieldPreset(nextType, (formData.fields ?? []) as CollectionField[]));
+        handleFieldChange(
+          'fields',
+          applyCollectionTypeFieldPreset(
+            nextType,
+            (formData.fields ?? []) as CollectionField[]
+          )
+        );
         handleFieldChange('has_vector_search', false);
       } else if (nextType === 'template') {
-        handleFieldChange('fields', applyCollectionTypeFieldPreset(nextType, (formData.fields ?? []) as CollectionField[]));
+        handleFieldChange(
+          'fields',
+          applyCollectionTypeFieldPreset(
+            nextType,
+            (formData.fields ?? []) as CollectionField[]
+          )
+        );
         handleFieldChange('has_vector_search', false);
       }
     }
@@ -570,7 +687,9 @@ function CollectionPage() {
   const reindexMutation = useMutation({
     mutationFn: () => collectionsApi.reindexDocuments(collection!.id),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: qk.collections.detail(collection!.id) });
+      queryClient.invalidateQueries({
+        queryKey: qk.collections.detail(collection!.id),
+      });
     },
   });
 
@@ -622,8 +741,10 @@ function CollectionPage() {
             >
               <FieldsEditor
                 fields={formData.fields ?? []}
-                onChange={(fields) => handleFieldChange('fields', fields)}
-                collectionType={(formData.collection_type ?? 'table') as CollectionType}
+                onChange={fields => handleFieldChange('fields', fields)}
+                collectionType={
+                  (formData.collection_type ?? 'table') as CollectionType
+                }
               />
             </Block>
           )}
@@ -646,7 +767,10 @@ function CollectionPage() {
         onCancel={handleCancel}
         headerActions={
           mode === 'view' && collection?.lifecycle_status === 'deprecated' ? (
-            <Button variant="outline" onClick={() => setShowRestoreConfirm(true)}>
+            <Button
+              variant="outline"
+              onClick={() => setShowRestoreConfirm(true)}
+            >
               Восстановить
             </Button>
           ) : undefined
@@ -671,18 +795,21 @@ function CollectionPage() {
               onCancel: handleCancel,
               onDelete: handleDelete,
             }),
-            extra: mode === 'view' && collection?.collection_type === 'document'
-              ? [
-                  <Button
-                    key="reindex"
-                    variant="primary"
-                    onClick={handleReindexClick}
-                    disabled={reindexMutation.isPending}
-                  >
-                    {reindexMutation.isPending ? 'Запуск...' : 'Переиндексировать'}
-                  </Button>,
-                ]
-              : [],
+            extra:
+              mode === 'view' && collection?.collection_type === 'document'
+                ? [
+                    <Button
+                      key="reindex"
+                      variant="primary"
+                      onClick={handleReindexClick}
+                      disabled={reindexMutation.isPending}
+                    >
+                      {reindexMutation.isPending
+                        ? 'Запуск...'
+                        : 'Переиндексировать'}
+                    </Button>,
+                  ]
+                : [],
             extraPosition: 'beforeCrud',
           })}
         >
@@ -750,18 +877,14 @@ function CollectionPage() {
         </Tab>
 
         {!isNew && (
-          <Tab
-            title="Описание данных"
-            layout="grid"
-            id="active-version"
-          >
+          <Tab title="Описание данных" layout="grid" id="active-version">
             <Block
-            title="Семантика версии"
-            icon="file-text"
-            iconVariant="info"
-            width="2/3"
-            fields={ACTIVE_VERSION_CONTENT_FIELDS}
-            data={activeVersionData}
+              title="Семантика версии"
+              icon="file-text"
+              iconVariant="info"
+              width="2/3"
+              fields={ACTIVE_VERSION_CONTENT_FIELDS}
+              data={activeVersionData}
               editable={false}
             />
             <Block
@@ -800,14 +923,18 @@ function CollectionPage() {
           actions={
             mode === 'view'
               ? [
-                  <Button key="sql-discover" onClick={openSqlDiscoveryModal}>Добавить</Button>,
+                  <Button key="sql-discover" onClick={openSqlDiscoveryModal}>
+                    Добавить
+                  </Button>,
                   <Button
                     key="sql-delete-selected"
                     variant="danger"
                     onClick={deleteSelectedSqlTables}
                     disabled={sqlDeleting || sqlSelectedRowIds.size === 0}
                   >
-                    {sqlDeleting ? 'Удаление...' : `Удалить (${sqlSelectedRowIds.size})`}
+                    {sqlDeleting
+                      ? 'Удаление...'
+                      : `Удалить (${sqlSelectedRowIds.size})`}
                   </Button>,
                 ]
               : []
@@ -848,7 +975,11 @@ function CollectionPage() {
                 ? [
                     <Button
                       key="create-version"
-                      onClick={() => navigate(`/admin/collections/${collection?.id}/versions/new`)}
+                      onClick={() =>
+                        navigate(
+                          `/admin/collections/${collection?.id}/versions/new`
+                        )
+                      }
                     >
                       Создать версию
                     </Button>,
@@ -860,8 +991,10 @@ function CollectionPage() {
               entityType="collection"
               versions={versions}
               recommendedVersionId={collection?.current_version_id ?? undefined}
-              onSelectVersion={(version) =>
-                navigate(`/admin/collections/${collection?.id}/versions/${version.version}`)
+              onSelectVersion={version =>
+                navigate(
+                  `/admin/collections/${collection?.id}/versions/${version.version}`
+                )
               }
             />
           </Tab>
@@ -887,9 +1020,13 @@ function CollectionPage() {
         entityLabel={collection?.name || 'Коллекция'}
         onCancel={() => setShowDeleteConfirm(false)}
         onSuccess={() => {
-          queryClient.invalidateQueries({ queryKey: qk.collections.adminList() });
+          queryClient.invalidateQueries({
+            queryKey: qk.collections.adminList(),
+          });
           if (collection?.id) {
-            queryClient.invalidateQueries({ queryKey: qk.collections.detail(collection.id) });
+            queryClient.invalidateQueries({
+              queryKey: qk.collections.detail(collection.id),
+            });
           }
           setShowDeleteConfirm(false);
           navigate('/admin/collections');
@@ -903,8 +1040,12 @@ function CollectionPage() {
         entityLabel={collection?.name || 'Коллекция'}
         onCancel={() => setShowRestoreConfirm(false)}
         onSuccess={() => {
-          queryClient.invalidateQueries({ queryKey: qk.collections.adminList() });
-          queryClient.invalidateQueries({ queryKey: qk.collections.detail(String(collection?.id || '')) });
+          queryClient.invalidateQueries({
+            queryKey: qk.collections.adminList(),
+          });
+          queryClient.invalidateQueries({
+            queryKey: qk.collections.detail(String(collection?.id || '')),
+          });
           setShowRestoreConfirm(false);
         }}
       />

@@ -28,7 +28,10 @@ export default function MarkdownRenderer({
   };
 
   const isFileLink = (href: string) => {
-    return /\/api\/v1\/files\/[^/]+\/download/i.test(href) || /\/files\/[^/]+\/download/i.test(href);
+    return (
+      /\/api\/v1\/files\/[^/]+\/download/i.test(href) ||
+      /\/files\/[^/]+\/download/i.test(href)
+    );
   };
 
   const renderCode = ({
@@ -51,7 +54,12 @@ export default function MarkdownRenderer({
             language={language || 'text'}
             PreTag="div"
             className={styles.preBlock}
-            customStyle={{ margin: 0, borderRadius: 0, border: 'none', background: 'transparent' }}
+            customStyle={{
+              margin: 0,
+              borderRadius: 0,
+              border: 'none',
+              background: 'transparent',
+            }}
             codeTagProps={{ style: { fontFamily: 'inherit' } }}
             {...props}
           >
@@ -71,8 +79,10 @@ export default function MarkdownRenderer({
   return (
     <div className={styles.markdown}>
       <ReactMarkdown
-        remarkPlugins={enableLineBreaks ? [remarkGfm, remarkBreaks] : [remarkGfm]}
-        urlTransform={(url) => (isSafeHref(url) ? url : '')}
+        remarkPlugins={
+          enableLineBreaks ? [remarkGfm, remarkBreaks] : [remarkGfm]
+        }
+        urlTransform={url => (isSafeHref(url) ? url : '')}
         components={{
           code: renderCode,
           img({ src, alt, ...props }) {

@@ -2,13 +2,8 @@ export { StatusFlowView } from './StatusFlowView';
 export { StatusFlowDetails } from './StatusFlowDetails';
 export { useStatusFlowSelection } from './useStatusFlowSelection';
 export { adaptDocumentStatusToFlowModel } from './documentFlowAdapter';
-export { adaptTemplateStatusGraphToFlowModel, buildTemplateFallbackGraph } from './templateFlowAdapter';
-export type {
-  
-  FlowNode,
-  
-  
-  
-  FlowDetailAction,
-  FlowDetailItem,
-} from './types';
+export {
+  adaptTemplateStatusGraphToFlowModel,
+  buildTemplateFallbackGraph,
+} from './templateFlowAdapter';
+export type { FlowNode, FlowDetailAction, FlowDetailItem } from './types';

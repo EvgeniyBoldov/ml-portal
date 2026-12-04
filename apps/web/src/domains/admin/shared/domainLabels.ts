@@ -14,12 +14,15 @@ export function formatDomainLabel(domain: string): string {
   return DOMAIN_LABELS[domain] ?? domain.replace(/\./g, ' · ');
 }
 
-export function formatDomainTone(domain: string): 'neutral' | 'info' | 'success' | 'warn' | 'danger' {
+export function formatDomainTone(
+  domain: string
+): 'neutral' | 'info' | 'success' | 'warn' | 'danger' {
   if (domain === 'mcp') return 'info';
   if (domain === 'sql') return 'info';
   if (domain === 'llm') return 'neutral';
   if (domain.startsWith('collection.')) return 'success';
   if (domain === 'rag') return 'warn';
-  if (domain === 'jira' || domain === 'netbox' || domain === 'dcbox') return 'info';
+  if (domain === 'jira' || domain === 'netbox' || domain === 'dcbox')
+    return 'info';
   return 'neutral';
 }

@@ -47,10 +47,21 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 const lifecycleStatuses = new Set<ChatLifecycleStatus>([
-  'queued', 'running', 'waiting_input', 'waiting_confirmation', 'waiting_timer', 'completed', 'failed', 'cancelled',
+  'queued',
+  'running',
+  'waiting_input',
+  'waiting_confirmation',
+  'waiting_timer',
+  'completed',
+  'failed',
+  'cancelled',
 ]);
 const executionStages = new Set<ChatRuntimeProgress['stage']>([
-  'preparing', 'planning', 'executing', 'synthesizing', 'finalizing',
+  'preparing',
+  'planning',
+  'executing',
+  'synthesizing',
+  'finalizing',
 ]);
 
 function progressFrom(value: unknown): ChatRuntimeProgress | null {
@@ -108,9 +119,18 @@ export async function consumeChatStream(
       return;
     }
     if (
-      !['state', 'stage', 'status', 'run_started', 'cancelled', 'user_message', 'final', 'pause', 'cached', 'error'].includes(
-        event
-      )
+      ![
+        'state',
+        'stage',
+        'status',
+        'run_started',
+        'cancelled',
+        'user_message',
+        'final',
+        'pause',
+        'cached',
+        'error',
+      ].includes(event)
     )
       return;
     let payload: Record<string, unknown>;
@@ -123,17 +143,25 @@ export async function consumeChatStream(
       throw new Error(`Некорректное событие чата: ${event}`);
     }
     if (event === 'state') {
-      if (typeof payload.run_id === 'string' && lifecycleStatuses.has(payload.status as ChatLifecycleStatus)) {
+      if (
+        typeof payload.run_id === 'string' &&
+        lifecycleStatuses.has(payload.status as ChatLifecycleStatus)
+      ) {
         const activity = progressFrom(payload.activity);
         await onEvent({
           type: 'state',
           runId: payload.run_id,
           status: payload.status as ChatLifecycleStatus,
-          stage: executionStages.has(payload.stage as ChatRuntimeProgress['stage'])
-            ? payload.stage as ChatRuntimeProgress['stage']
+          stage: executionStages.has(
+            payload.stage as ChatRuntimeProgress['stage']
+          )
+            ? (payload.stage as ChatRuntimeProgress['stage'])
             : activity?.stage,
           activity: activity || undefined,
-          pauseReason: typeof payload.pause_reason === 'string' ? payload.pause_reason : undefined,
+          pauseReason:
+            typeof payload.pause_reason === 'string'
+              ? payload.pause_reason
+              : undefined,
         });
       }
     } else if (event === 'stage') {
@@ -145,9 +173,14 @@ export async function consumeChatStream(
         const old = record(payload.progress);
         const activity = progressFrom({
           run_id: old.run_id,
-          stage: old.phase === 'planner' || old.phase === 'preflight' ? 'planning'
-            : old.phase === 'agent' || old.phase === 'execution' ? 'executing'
-              : old.phase === 'synthesis' ? 'synthesizing' : 'preparing',
+          stage:
+            old.phase === 'planner' || old.phase === 'preflight'
+              ? 'planning'
+              : old.phase === 'agent' || old.phase === 'execution'
+                ? 'executing'
+                : old.phase === 'synthesis'
+                  ? 'synthesizing'
+                  : 'preparing',
           action: old.kind,
           description: old.description,
           outcome: old.status,
@@ -155,9 +188,15 @@ export async function consumeChatStream(
         if (activity) await onEvent({ type: 'stage', activity });
       }
     } else if (event === 'run_started') {
-      if (typeof payload.run_id === 'string' && lifecycleStatuses.has((payload.status || 'running') as ChatLifecycleStatus))
+      if (
+        typeof payload.run_id === 'string' &&
+        lifecycleStatuses.has(
+          (payload.status || 'running') as ChatLifecycleStatus
+        )
+      )
         await onEvent({
-          type: 'run_started', runId: payload.run_id,
+          type: 'run_started',
+          runId: payload.run_id,
           status: (payload.status || 'running') as ChatLifecycleStatus,
         });
     } else if (event === 'cancelled') {
@@ -197,8 +236,10 @@ export async function consumeChatStream(
               ? payload.stop_reason
               : undefined,
           status: lifecycleStatuses.has(payload.status as ChatLifecycleStatus)
-            ? payload.status as ChatLifecycleStatus
-            : (payload.stop_reason === 'failed' ? 'failed' : 'completed'),
+            ? (payload.status as ChatLifecycleStatus)
+            : payload.stop_reason === 'failed'
+              ? 'failed'
+              : 'completed',
         },
       });
     } else if (event === 'pause') {
@@ -217,7 +258,8 @@ export async function consumeChatStream(
         pause: {
           runId: payload.run_id,
           reason: payload.reason,
-          wakeAt: typeof context.wake_at === 'string' ? context.wake_at : undefined,
+          wakeAt:
+            typeof context.wake_at === 'string' ? context.wake_at : undefined,
           action: record(payload.action),
           interaction:
             typeof record(context.interaction).id === 'string'
@@ -239,7 +281,7 @@ export async function consumeChatStream(
         typeof payload.code === 'string' && payload.code
           ? `${payload.code}: ${message}`
           : message,
-        typeof payload.code === 'string' ? payload.code : undefined,
+        typeof payload.code === 'string' ? payload.code : undefined
       );
     }
     if (terminal) return false;
@@ -253,7 +295,10 @@ export async function consumeChatStream(
 }
 
 export class ChatStreamFailure extends Error {
-  constructor(message: string, readonly code?: string) {
+  constructor(
+    message: string,
+    readonly code?: string
+  ) {
     super(message);
     this.name = 'ChatStreamFailure';
   }

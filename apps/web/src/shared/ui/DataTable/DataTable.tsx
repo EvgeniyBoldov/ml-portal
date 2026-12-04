@@ -1,6 +1,6 @@
 /**
  * DataTable - Reusable table component with selection, search, pagination
- * 
+ *
  * Features:
  * - Row selection (single/multiple)
  * - Search/filter
@@ -8,7 +8,7 @@
  * - Pagination
  * - Custom cell renderers
  * - Bulk actions
- * 
+ *
  * Usage:
  * ```tsx
  * <DataTable
@@ -71,12 +71,12 @@ export interface DataTableProps<T = any> {
   keyField?: string;
   headerActions?: React.ReactNode | ActionItem[];
   beforeTableContent?: React.ReactNode;
-  
+
   // Selection
   selectable?: boolean;
   selectedKeys?: Set<string | number>;
   onSelectionChange?: (keys: Set<string | number>) => void;
-  
+
   // Search
   searchable?: boolean;
   searchControl?: 'internal' | 'external';
@@ -85,8 +85,10 @@ export interface DataTableProps<T = any> {
   onSearchChange?: (value: string) => void;
   searchFilter?: (row: T, query: string) => boolean;
   columnFilters?: Record<string, DataTableFilterValue>;
-  onColumnFiltersChange?: (filters: Record<string, DataTableFilterValue>) => void;
-  
+  onColumnFiltersChange?: (
+    filters: Record<string, DataTableFilterValue>
+  ) => void;
+
   // Pagination
   paginated?: boolean;
   serverPaginated?: boolean;
@@ -96,22 +98,22 @@ export interface DataTableProps<T = any> {
   onPageChange?: (page: number) => void;
   onPageSizeChange?: (size: number) => void;
   pageSizeOptions?: number[];
-  
+
   // Bulk actions
   bulkActions?: React.ReactNode;
   selectedCountLabel?: (count: number) => React.ReactNode;
-  
+
   // Empty state
   emptyState?: React.ReactNode;
   emptyText?: string;
-  
+
   // Loading
   loading?: boolean;
-  
+
   // Styling
   className?: string;
   rowClassName?: (row: T, index: number) => string | undefined;
-  
+
   // Events
   onRowClick?: (row: T, index: number) => void;
 }
@@ -153,21 +155,27 @@ export default function DataTable<T = any>({
   const rowKeyField = keyField || 'id';
   const normalizedColumns = useMemo(
     () =>
-      columns.map((column) => ({
+      columns.map(column => ({
         ...column,
         label: column.label ?? column.key,
       })),
-    [columns],
+    [columns]
   );
 
   // Internal state for uncontrolled mode
-  const [internalSelectedKeys, setInternalSelectedKeys] = useState<Set<string | number>>(new Set());
+  const [internalSelectedKeys, setInternalSelectedKeys] = useState<
+    Set<string | number>
+  >(new Set());
   const [internalSearchValue, setInternalSearchValue] = useState('');
   const [internalCurrentPage, setInternalCurrentPage] = useState(1);
-  const [internalPageSize, setInternalPageSize] = useState(controlledPageSize ?? 50);
+  const [internalPageSize, setInternalPageSize] = useState(
+    controlledPageSize ?? 50
+  );
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
-  const [internalColumnFilters, setInternalColumnFilters] = useState<Record<string, DataTableFilterValue>>({});
+  const [internalColumnFilters, setInternalColumnFilters] = useState<
+    Record<string, DataTableFilterValue>
+  >({});
 
   // Use controlled or internal state
   const selectedKeys = controlledSelectedKeys ?? internalSelectedKeys;
@@ -177,56 +185,75 @@ export default function DataTable<T = any>({
   const pageSize = controlledPageSize ?? internalPageSize;
 
   // Handlers
-  const handleSelectionChange = useCallback((keys: Set<string | number>) => {
-    if (onSelectionChange) {
-      onSelectionChange(keys);
-    } else {
-      setInternalSelectedKeys(keys);
-    }
-  }, [onSelectionChange]);
+  const handleSelectionChange = useCallback(
+    (keys: Set<string | number>) => {
+      if (onSelectionChange) {
+        onSelectionChange(keys);
+      } else {
+        setInternalSelectedKeys(keys);
+      }
+    },
+    [onSelectionChange]
+  );
 
-  const handleSearchChange = useCallback((value: string) => {
-    if (onSearchChange) {
-      onSearchChange(value);
-    } else {
-      setInternalSearchValue(value);
-      setInternalCurrentPage(1);
-    }
-  }, [onSearchChange]);
+  const handleSearchChange = useCallback(
+    (value: string) => {
+      if (onSearchChange) {
+        onSearchChange(value);
+      } else {
+        setInternalSearchValue(value);
+        setInternalCurrentPage(1);
+      }
+    },
+    [onSearchChange]
+  );
 
-  const handlePageChange = useCallback((page: number) => {
-    if (onPageChange) {
-      onPageChange(page);
-    } else {
-      setInternalCurrentPage(page);
-    }
-  }, [onPageChange]);
+  const handlePageChange = useCallback(
+    (page: number) => {
+      if (onPageChange) {
+        onPageChange(page);
+      } else {
+        setInternalCurrentPage(page);
+      }
+    },
+    [onPageChange]
+  );
 
-  const handlePageSizeChange = useCallback((size: number) => {
-    if (onPageSizeChange) {
-      onPageSizeChange(size);
-    } else {
-      setInternalPageSize(size);
-      setInternalCurrentPage(1);
-    }
-  }, [onPageSizeChange]);
+  const handlePageSizeChange = useCallback(
+    (size: number) => {
+      if (onPageSizeChange) {
+        onPageSizeChange(size);
+      } else {
+        setInternalPageSize(size);
+        setInternalCurrentPage(1);
+      }
+    },
+    [onPageSizeChange]
+  );
 
   // Handle sort
-  const handleSort = useCallback((key: string) => {
-    if (sortKey === key) {
-      setSortOrder(prev => prev === 'asc' ? 'desc' : 'asc');
-    } else {
-      setSortKey(key);
-      setSortOrder('asc');
-    }
-  }, [sortKey]);
+  const handleSort = useCallback(
+    (key: string) => {
+      if (sortKey === key) {
+        setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
+      } else {
+        setSortKey(key);
+        setSortOrder('asc');
+      }
+    },
+    [sortKey]
+  );
 
-  const updateColumnFilter = useCallback((key: string, value: DataTableFilterValue) => {
-    const nextFilters = { ...columnFilters, [key]: value };
-    if (controlledColumnFilters === undefined) setInternalColumnFilters(nextFilters);
-    onColumnFiltersChange?.(nextFilters);
-    setInternalCurrentPage(1);
-  }, [columnFilters, controlledColumnFilters, onColumnFiltersChange]);
+  const updateColumnFilter = useCallback(
+    (key: string, value: DataTableFilterValue) => {
+      const nextFilters = { ...columnFilters, [key]: value };
+      if (controlledColumnFilters === undefined)
+        setInternalColumnFilters(nextFilters);
+      onColumnFiltersChange?.(nextFilters);
+      setInternalCurrentPage(1);
+    },
+    [columnFilters, controlledColumnFilters, onColumnFiltersChange]
+  );
 
   const resetColumnFilters = useCallback(() => {
     if (controlledColumnFilters === undefined) setInternalColumnFilters({});
@@ -259,7 +286,9 @@ export default function DataTable<T = any>({
               return String(value).includes(query);
             }
             if (Array.isArray(value)) {
-              return value.some(item => String(item).toLowerCase().includes(query));
+              return value.some(item =>
+                String(item).toLowerCase().includes(query)
+              );
             }
             return false;
           });
@@ -268,29 +297,40 @@ export default function DataTable<T = any>({
     }
 
     if (activeColumnFilters.length > 0) {
-      result = result.filter((row) =>
-        activeColumnFilters.every((column) =>
-          matchesColumnFilter(row, column, columnFilters[column.key]),
-        ),
+      result = result.filter(row =>
+        activeColumnFilters.every(column =>
+          matchesColumnFilter(row, column, columnFilters[column.key])
+        )
       );
     }
 
     return result;
-  }, [normalizedColumns, columnFilters, data, searchValue, searchable, searchFilter]);
+  }, [
+    normalizedColumns,
+    columnFilters,
+    data,
+    searchValue,
+    searchable,
+    searchFilter,
+  ]);
 
   // Sort data
   const sortedData = useMemo(() => {
     if (!sortKey) return filteredData;
-    
+
     return [...filteredData].sort((a, b) => {
       const column = normalizedColumns.find(col => col.key === sortKey);
-      const aVal = column?.sortValue ? column.sortValue(a) : getRowValue(a, sortKey);
-      const bVal = column?.sortValue ? column.sortValue(b) : getRowValue(b, sortKey);
-      
+      const aVal = column?.sortValue
+        ? column.sortValue(a)
+        : getRowValue(a, sortKey);
+      const bVal = column?.sortValue
+        ? column.sortValue(b)
+        : getRowValue(b, sortKey);
+
       if (aVal == null && bVal == null) return 0;
       if (aVal == null) return 1;
       if (bVal == null) return -1;
-      
+
       let cmp = 0;
       if (typeof aVal === 'string' && typeof bVal === 'string') {
         cmp = aVal.localeCompare(bVal);
@@ -299,7 +339,7 @@ export default function DataTable<T = any>({
       } else {
         cmp = String(aVal).localeCompare(String(bVal));
       }
-      
+
       return sortOrder === 'asc' ? cmp : -cmp;
     });
   }, [filteredData, normalizedColumns, sortKey, sortOrder]);
@@ -315,8 +355,10 @@ export default function DataTable<T = any>({
   const totalPages = Math.ceil(total / pageSize);
   const offset = (currentPage - 1) * pageSize;
   const showSearchInput = searchable && searchControl === 'internal';
-  const hasActiveColumnFilters = normalizedColumns.some(column =>
-    column.filter && !isEmptyFilterValue(columnFilters[column.key], column.filter.kind),
+  const hasActiveColumnFilters = normalizedColumns.some(
+    column =>
+      column.filter &&
+      !isEmptyFilterValue(columnFilters[column.key], column.filter.kind)
   );
 
   // Selection handlers
@@ -326,12 +368,12 @@ export default function DataTable<T = any>({
         .map(row => getRowSelectionKey(row, rowKeyField))
         .filter((key): key is string | number => key !== undefined)
     );
-    
+
     // Check if all current page items are selected
-    const allSelected = paginatedData.every(row => 
+    const allSelected = paginatedData.every(row =>
       hasSelectedKey(selectedKeys, row, rowKeyField)
     );
-    
+
     if (allSelected) {
       // Deselect all from current page
       const newKeys = new Set(selectedKeys);
@@ -345,20 +387,23 @@ export default function DataTable<T = any>({
     }
   }, [paginatedData, selectedKeys, rowKeyField, handleSelectionChange]);
 
-  const handleSelectRow = useCallback((key: string | number) => {
-    const newKeys = new Set(selectedKeys);
-    if (newKeys.has(key)) {
-      newKeys.delete(key);
-    } else {
-      newKeys.add(key);
-    }
-    handleSelectionChange(newKeys);
-  }, [selectedKeys, handleSelectionChange]);
+  const handleSelectRow = useCallback(
+    (key: string | number) => {
+      const newKeys = new Set(selectedKeys);
+      if (newKeys.has(key)) {
+        newKeys.delete(key);
+      } else {
+        newKeys.add(key);
+      }
+      handleSelectionChange(newKeys);
+    },
+    [selectedKeys, handleSelectionChange]
+  );
 
   // Check if all current page items are selected
-  const allCurrentPageSelected = paginatedData.length > 0 && paginatedData.every(row =>
-    hasSelectedKey(selectedKeys, row, rowKeyField)
-  );
+  const allCurrentPageSelected =
+    paginatedData.length > 0 &&
+    paginatedData.every(row => hasSelectedKey(selectedKeys, row, rowKeyField));
 
   const someCurrentPageSelected = paginatedData.some(row =>
     hasSelectedKey(selectedKeys, row, rowKeyField)
@@ -367,19 +412,29 @@ export default function DataTable<T = any>({
   return (
     <div className={`${styles.container} ${className || ''}`}>
       {headerActions && (
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
-          {Array.isArray(headerActions) ? <ActionsButton actions={headerActions} /> : headerActions}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'flex-end',
+            marginBottom: 12,
+          }}
+        >
+          {Array.isArray(headerActions) ? (
+            <ActionsButton actions={headerActions} />
+          ) : (
+            headerActions
+          )}
         </div>
       )}
 
       {beforeTableContent && (
-        <div style={{ marginBottom: 12 }}>
-          {beforeTableContent}
-        </div>
+        <div style={{ marginBottom: 12 }}>{beforeTableContent}</div>
       )}
 
       {/* Toolbar */}
-      {(showSearchInput || selectable || (searchControl === 'external' && hasActiveColumnFilters)) && (
+      {(showSearchInput ||
+        selectable ||
+        (searchControl === 'external' && hasActiveColumnFilters)) && (
         <div className={styles.toolbar}>
           <div className={styles.toolbarLeft}>
             {selectable && (
@@ -390,7 +445,8 @@ export default function DataTable<T = any>({
                     checked={allCurrentPageSelected}
                     ref={input => {
                       if (input) {
-                        input.indeterminate = someCurrentPageSelected && !allCurrentPageSelected;
+                        input.indeterminate =
+                          someCurrentPageSelected && !allCurrentPageSelected;
                       }
                     }}
                     onChange={handleSelectAll}
@@ -400,7 +456,9 @@ export default function DataTable<T = any>({
                 {selectedKeys.size > 0 && (
                   <>
                     <span className={styles.selectedCount}>
-                      {selectedCountLabel ? selectedCountLabel(selectedKeys.size) : `Выбрано: ${selectedKeys.size}`}
+                      {selectedCountLabel
+                        ? selectedCountLabel(selectedKeys.size)
+                        : `Выбрано: ${selectedKeys.size}`}
                     </span>
                     {bulkActions && (
                       <div className={styles.bulkActions}>{bulkActions}</div>
@@ -447,7 +505,8 @@ export default function DataTable<T = any>({
                       checked={allCurrentPageSelected}
                       ref={input => {
                         if (input) {
-                          input.indeterminate = someCurrentPageSelected && !allCurrentPageSelected;
+                          input.indeterminate =
+                            someCurrentPageSelected && !allCurrentPageSelected;
                         }
                       }}
                       onChange={handleSelectAll}
@@ -463,9 +522,26 @@ export default function DataTable<T = any>({
                     sortable={col.sortable}
                     sortActive={sortKey === col.key}
                     sortOrder={sortKey === col.key ? sortOrder : undefined}
-                    onSort={col.sortable ? () => handleSort(col.key) : undefined}
-                    filter={col.filter ? renderColumnFilter(col, columnFilters[col.key], updateColumnFilter) : undefined}
-                    filterActive={col.filter ? !isEmptyFilterValue(columnFilters[col.key], col.filter.kind) : false}
+                    onSort={
+                      col.sortable ? () => handleSort(col.key) : undefined
+                    }
+                    filter={
+                      col.filter
+                        ? renderColumnFilter(
+                            col,
+                            columnFilters[col.key],
+                            updateColumnFilter
+                          )
+                        : undefined
+                    }
+                    filterActive={
+                      col.filter
+                        ? !isEmptyFilterValue(
+                            columnFilters[col.key],
+                            col.filter.kind
+                          )
+                        : false
+                    }
                     className={col.className}
                   />
                 ))}
@@ -482,50 +558,56 @@ export default function DataTable<T = any>({
                       {emptyState || (
                         <>
                           <Icon name="inbox" size={48} />
-                          <p>{searchValue || hasActiveColumnFilters ? 'Ничего не найдено' : emptyText}</p>
+                          <p>
+                            {searchValue || hasActiveColumnFilters
+                              ? 'Ничего не найдено'
+                              : emptyText}
+                          </p>
                         </>
                       )}
                     </div>
                   </td>
                 </tr>
-              ) : paginatedData.map((row, index) => {
-                const rowKey = getRowSelectionKey(row, rowKeyField) ?? index;
-                const isSelected = selectedKeys.has(rowKey);
-                const customRowClass = rowClassName?.(row, index);
-                
-                return (
-                  <tr
-                    key={rowKey}
-                    className={`${isSelected ? styles.selected : ''} ${customRowClass || ''}`}
-                    onClick={() => onRowClick?.(row, index)}
-                  >
-                    {selectable && (
-                      <td className={styles.checkboxCol}>
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          onChange={e => {
-                            e.stopPropagation();
-                            handleSelectRow(rowKey);
-                          }}
-                          onClick={e => e.stopPropagation()}
-                        />
-                      </td>
-                    )}
-                    {normalizedColumns.map(col => (
-                      <td
-                        key={col.key}
-                        style={{ textAlign: col.align || 'left' }}
-                        className={col.className}
-                      >
-                        {col.render
-                          ? col.render(row, index)
-                          : String(getRowValue(row, col.key) ?? '—')}
-                      </td>
-                    ))}
-                  </tr>
-                );
-              })}
+              ) : (
+                paginatedData.map((row, index) => {
+                  const rowKey = getRowSelectionKey(row, rowKeyField) ?? index;
+                  const isSelected = selectedKeys.has(rowKey);
+                  const customRowClass = rowClassName?.(row, index);
+
+                  return (
+                    <tr
+                      key={rowKey}
+                      className={`${isSelected ? styles.selected : ''} ${customRowClass || ''}`}
+                      onClick={() => onRowClick?.(row, index)}
+                    >
+                      {selectable && (
+                        <td className={styles.checkboxCol}>
+                          <input
+                            type="checkbox"
+                            checked={isSelected}
+                            onChange={e => {
+                              e.stopPropagation();
+                              handleSelectRow(rowKey);
+                            }}
+                            onClick={e => e.stopPropagation()}
+                          />
+                        </td>
+                      )}
+                      {normalizedColumns.map(col => (
+                        <td
+                          key={col.key}
+                          style={{ textAlign: col.align || 'left' }}
+                          className={col.className}
+                        >
+                          {col.render
+                            ? col.render(row, index)
+                            : String(getRowValue(row, col.key) ?? '—')}
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         )}
@@ -560,7 +642,9 @@ export default function DataTable<T = any>({
             </span>
             <button
               className={styles.paginationBtn}
-              onClick={() => handlePageChange(Math.min(totalPages, currentPage + 1))}
+              onClick={() =>
+                handlePageChange(Math.min(totalPages, currentPage + 1))
+              }
               disabled={currentPage === totalPages}
               title="Следующая страница"
             >
@@ -594,7 +678,10 @@ export default function DataTable<T = any>({
   );
 }
 
-function isEmptyFilterValue(value: DataTableFilterValue, kind: DataTableFilterKind): boolean {
+function isEmptyFilterValue(
+  value: DataTableFilterValue,
+  kind: DataTableFilterKind
+): boolean {
   if (value == null) return true;
   if (kind === 'text' || kind === 'select') {
     return String(value).trim().length === 0;
@@ -620,7 +707,10 @@ function getRowValue<T>(row: T, key: string): unknown {
   return toRecord(row)[key];
 }
 
-function getRowSelectionKey<T>(row: T, rowKeyField: string): string | number | undefined {
+function getRowSelectionKey<T>(
+  row: T,
+  rowKeyField: string
+): string | number | undefined {
   const key = getRowValue(row, rowKeyField);
   if (typeof key === 'string' || typeof key === 'number') {
     return key;
@@ -628,7 +718,11 @@ function getRowSelectionKey<T>(row: T, rowKeyField: string): string | number | u
   return undefined;
 }
 
-function hasSelectedKey<T>(selectedKeys: Set<string | number>, row: T, rowKeyField: string): boolean {
+function hasSelectedKey<T>(
+  selectedKeys: Set<string | number>,
+  row: T,
+  rowKeyField: string
+): boolean {
   const key = getRowSelectionKey(row, rowKeyField);
   return key !== undefined && selectedKeys.has(key);
 }
@@ -653,9 +747,10 @@ function normalizeCellValues(value: unknown): string[] {
 function matchesColumnFilter<T>(
   row: T,
   column: DataTableColumn<T>,
-  value: DataTableFilterValue,
+  value: DataTableFilterValue
 ): boolean {
-  if (!column.filter || isEmptyFilterValue(value, column.filter.kind)) return true;
+  if (!column.filter || isEmptyFilterValue(value, column.filter.kind))
+    return true;
 
   const cellValue = column.filter.getValue
     ? column.filter.getValue(row, column.key)
@@ -664,7 +759,9 @@ function matchesColumnFilter<T>(
 
   switch (filter.kind) {
     case 'text': {
-      const query = String(value ?? '').trim().toLowerCase();
+      const query = String(value ?? '')
+        .trim()
+        .toLowerCase();
       if (!query) return true;
       const haystack = normalizeCellValues(cellValue).join(' ').toLowerCase();
       return haystack.includes(query);
@@ -678,7 +775,9 @@ function matchesColumnFilter<T>(
       return String(cellValue ?? '') === selected;
     }
     case 'tags': {
-      const selectedTags = Array.isArray(value) ? value.map(v => String(v).trim()).filter(Boolean) : [];
+      const selectedTags = Array.isArray(value)
+        ? value.map(v => String(v).trim()).filter(Boolean)
+        : [];
       if (selectedTags.length === 0) return true;
       const rowTags = normalizeCellValues(cellValue)
         .flatMap(v => v.split(/[,\s]+/g))
@@ -719,7 +818,7 @@ function matchesColumnFilter<T>(
 function renderColumnFilter<T>(
   column: DataTableColumn<T>,
   value: DataTableFilterValue,
-  onChange: (key: string, value: DataTableFilterValue) => void,
+  onChange: (key: string, value: DataTableFilterValue) => void
 ) {
   const filter = column.filter!;
 
@@ -740,10 +839,7 @@ function renderColumnFilter<T>(
           value={typeof value === 'string' ? value : ''}
           onChange={v => onChange(column.key, v)}
           placeholder={filter.placeholder || 'Все'}
-          options={[
-            { value: '', label: 'Все' },
-            ...(filter.options || []),
-          ]}
+          options={[{ value: '', label: 'Все' }, ...(filter.options || [])]}
           className={styles.columnFilterSelect}
         />
       );
@@ -752,26 +848,39 @@ function renderColumnFilter<T>(
       return (
         <Tags
           value={Array.isArray(value) ? value : []}
-          onChange={(tags) => onChange(column.key, tags)}
+          onChange={tags => onChange(column.key, tags)}
           placeholder={filter.placeholder || 'Теги...'}
         />
       );
 
     case 'date-range': {
-      const range = (value && typeof value === 'object' ? value : {}) as { from?: string; to?: string };
+      const range = (value && typeof value === 'object' ? value : {}) as {
+        from?: string;
+        to?: string;
+      };
       return (
         <div className={styles.dateRangeFilter}>
           <Input
             type="date"
             value={range.from || ''}
-            onChange={e => onChange(column.key, { ...range, from: e.target.value || undefined })}
+            onChange={e =>
+              onChange(column.key, {
+                ...range,
+                from: e.target.value || undefined,
+              })
+            }
             className={styles.dateRangeInput}
             placeholder={filter.fromPlaceholder || 'От'}
           />
           <Input
             type="date"
             value={range.to || ''}
-            onChange={e => onChange(column.key, { ...range, to: e.target.value || undefined })}
+            onChange={e =>
+              onChange(column.key, {
+                ...range,
+                to: e.target.value || undefined,
+              })
+            }
             className={styles.dateRangeInput}
             placeholder={filter.toPlaceholder || 'До'}
           />

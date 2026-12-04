@@ -178,10 +178,8 @@ export const useAppStore = create<AppStore>(set => ({
         ? state.selectedTenantIds.filter(d => d !== id)
         : [...state.selectedTenantIds, id],
     })),
-
 }));
 
 // Selectors for better performance
-
 
 // Admin selectors

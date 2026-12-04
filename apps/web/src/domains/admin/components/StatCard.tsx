@@ -12,7 +12,13 @@ interface StatCardProps {
   color?: 'primary' | 'success' | 'warning' | 'danger' | 'info';
 }
 
-export function StatCard({ title, value, icon, trend, color = 'primary' }: StatCardProps) {
+export function StatCard({
+  title,
+  value,
+  icon,
+  trend,
+  color = 'primary',
+}: StatCardProps) {
   return (
     <div className={`${styles.card} ${styles[color]}`}>
       <div className={styles.iconWrap}>
@@ -22,9 +28,16 @@ export function StatCard({ title, value, icon, trend, color = 'primary' }: StatC
         <div className={styles.value}>{value}</div>
         <div className={styles.title}>{title}</div>
         {trend && (
-          <div className={`${styles.trend} ${trend.value >= 0 ? styles.trendUp : styles.trendDown}`}>
-            <Icon name={trend.value >= 0 ? 'chevron-up' : 'chevron-down'} size={14} />
-            <span>{Math.abs(trend.value)}% {trend.label}</span>
+          <div
+            className={`${styles.trend} ${trend.value >= 0 ? styles.trendUp : styles.trendDown}`}
+          >
+            <Icon
+              name={trend.value >= 0 ? 'chevron-up' : 'chevron-down'}
+              size={14}
+            />
+            <span>
+              {Math.abs(trend.value)}% {trend.label}
+            </span>
           </div>
         )}
       </div>

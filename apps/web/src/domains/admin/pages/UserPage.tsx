@@ -1,6 +1,6 @@
 /**
  * UserPage - Admin page for managing Users
- * 
+ *
  * Uses Block + GridLayout system for structured layout.
  * Data flows: API types → formData state → Block fields.
  * No mappers, no intermediate interfaces.
@@ -8,12 +8,25 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { useUser, useUpdateUser, useCreateUser, useSetUserPassword } from '@shared/api/hooks/useAdmin';
+import {
+  useUser,
+  useUpdateUser,
+  useCreateUser,
+  useSetUserPassword,
+} from '@shared/api/hooks/useAdmin';
 import { useTenants } from '@shared/hooks/useTenants';
 import { qk } from '@shared/api/keys';
 import { useErrorToast, useSuccessToast } from '@/shared/ui/Toast';
-import { EntityPageV2, Tab, type BreadcrumbItem, type EntityPageMode } from '@/shared/ui/EntityPage';
-import { buildEntityCrudActions, composeEntityActions } from '@/shared/ui/EntityPage/entityCrudActions';
+import {
+  EntityPageV2,
+  Tab,
+  type BreadcrumbItem,
+  type EntityPageMode,
+} from '@/shared/ui/EntityPage';
+import {
+  buildEntityCrudActions,
+  composeEntityActions,
+} from '@/shared/ui/EntityPage/entityCrudActions';
 import { Block, type FieldConfig } from '@/shared/ui/GridLayout';
 import { Badge, Button, LifecycleDeleteDialog, Modal } from '@/shared/ui';
 import LifecycleRestoreDialog from '@/shared/ui/LifecycleRestoreDialog';
@@ -41,12 +54,23 @@ function SetPasswordModal({
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (open) { setPassword(''); setConfirm(''); setError(''); setRevealed(false); }
+    if (open) {
+      setPassword('');
+      setConfirm('');
+      setError('');
+      setRevealed(false);
+    }
   }, [open]);
 
   const handleSubmit = () => {
-    if (password.length < 8) { setError('Минимум 8 символов'); return; }
-    if (password !== confirm) { setError('Пароли не совпадают'); return; }
+    if (password.length < 8) {
+      setError('Минимум 8 символов');
+      return;
+    }
+    if (password !== confirm) {
+      setError('Пароли не совпадают');
+      return;
+    }
     setError('');
     onConfirm(password);
   };
@@ -61,38 +85,76 @@ function SetPasswordModal({
           <Button onClick={handleSubmit} disabled={saving}>
             {saving ? 'Сохранение...' : 'Установить'}
           </Button>
-          <Button variant="outline" onClick={onClose} disabled={saving}>Отмена</Button>
+          <Button variant="outline" onClick={onClose} disabled={saving}>
+            Отмена
+          </Button>
         </>
       }
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         <div>
-          <label style={{ display: 'block', marginBottom: '0.375rem', fontSize: '0.875rem', fontWeight: 500, color: 'var(--text-primary)' }}>Новый пароль</label>
+          <label
+            style={{
+              display: 'block',
+              marginBottom: '0.375rem',
+              fontSize: '0.875rem',
+              fontWeight: 500,
+              color: 'var(--text-primary)',
+            }}
+          >
+            Новый пароль
+          </label>
           <div style={{ display: 'flex', gap: '0.5rem' }}>
             <Input
               type={revealed ? 'text' : 'password'}
               value={password}
-              onChange={(e: React.ChangeEvent<HTMLInputElement>) => setPassword(e.target.value)}
+              onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                setPassword(e.target.value)
+              }
               placeholder="Минимум 8 символов"
               autoComplete="new-password"
             />
-            <Button size="sm" variant="ghost" onClick={() => setRevealed(v => !v)} type="button">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setRevealed(v => !v)}
+              type="button"
+            >
               {revealed ? '🙈' : '👁'}
             </Button>
           </div>
         </div>
         <div>
-          <label style={{ display: 'block', marginBottom: '0.375rem', fontSize: '0.875rem', fontWeight: 500, color: 'var(--text-primary)' }}>Повторите пароль</label>
+          <label
+            style={{
+              display: 'block',
+              marginBottom: '0.375rem',
+              fontSize: '0.875rem',
+              fontWeight: 500,
+              color: 'var(--text-primary)',
+            }}
+          >
+            Повторите пароль
+          </label>
           <Input
             type={revealed ? 'text' : 'password'}
             value={confirm}
-            onChange={(e: React.ChangeEvent<HTMLInputElement>) => setConfirm(e.target.value)}
+            onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+              setConfirm(e.target.value)
+            }
             placeholder="Повторите пароль"
             autoComplete="new-password"
           />
         </div>
         {error && (
-          <div style={{ color: 'var(--color-danger, #e74c3c)', fontSize: '0.875rem' }}>{error}</div>
+          <div
+            style={{
+              color: 'var(--color-danger, #e74c3c)',
+              fontSize: '0.875rem',
+            }}
+          >
+            {error}
+          </div>
         )}
       </div>
     </Modal>
@@ -108,7 +170,8 @@ const BASE_INFO_FIELDS: Omit<FieldConfig, 'options'>[] = [
     key: 'full_name',
     type: 'text',
     label: 'Имя',
-    tooltip: 'ФИО или отображаемое имя пользователя в интерфейсе платформы. Рекомендуется указывать в формате «Фамилия Имя».',
+    tooltip:
+      'ФИО или отображаемое имя пользователя в интерфейсе платформы. Рекомендуется указывать в формате «Фамилия Имя».',
     editable: false,
   },
   {
@@ -143,7 +206,8 @@ const BASE_INFO_FIELDS_CREATE: Omit<FieldConfig, 'options'>[] = [
     key: 'full_name',
     type: 'text',
     label: 'Имя',
-    tooltip: 'ФИО или отображаемое имя пользователя в интерфейсе платформы. Рекомендуется указывать в формате «Фамилия Имя».',
+    tooltip:
+      'ФИО или отображаемое имя пользователя в интерфейсе платформы. Рекомендуется указывать в формате «Фамилия Имя».',
     placeholder: 'Введите имя пользователя',
   },
   {
@@ -189,9 +253,13 @@ const STATUS_FIELDS: FieldConfig[] = [
     tooltip:
       'Источник аутентификации: локальная учётная запись платформы или LDAP. Определяет, где хранится пароль и как выполняется вход. Изменяется автоматически при создании.',
     editable: false,
-    render: (value) => {
+    render: value => {
       const accountType = typeof value === 'string' ? value : '—';
-      return <Badge tone={accountType === 'LDAP' ? 'info' : 'success'}>{accountType}</Badge>;
+      return (
+        <Badge tone={accountType === 'LDAP' ? 'info' : 'success'}>
+          {accountType}
+        </Badge>
+      );
     },
   },
   {
@@ -252,7 +320,9 @@ function UserPage() {
 
   const isNew = !id || id === 'new';
   const modeParam = searchParams.get('mode');
-  const mode: EntityPageMode = isNew ? 'create' : (modeParam as EntityPageMode) || 'view';
+  const mode: EntityPageMode = isNew
+    ? 'create'
+    : (modeParam as EntityPageMode) || 'view';
 
   const [formData, setFormData] = useState({
     login: '',
@@ -295,7 +365,13 @@ function UserPage() {
 
   // ─── Handlers ───
   const handleFieldChange = (key: string, value: unknown) => {
-    if (key === 'login' || key === 'full_name' || key === 'email' || key === 'password' || key === 'tenant_id') {
+    if (
+      key === 'login' ||
+      key === 'full_name' ||
+      key === 'email' ||
+      key === 'password' ||
+      key === 'tenant_id'
+    ) {
       setFormData(prev => ({ ...prev, [key]: String(value ?? '') }));
     } else if (key === 'is_admin' && typeof value === 'boolean') {
       setFormData(prev => ({ ...prev, is_admin: value }));
@@ -308,8 +384,14 @@ function UserPage() {
     setSaving(true);
     try {
       if (isNew) {
-        if (!formData.login.trim()) { showError('Логин обязателен'); return; }
-        if (!formData.password.trim()) { showError('Пароль обязателен'); return; }
+        if (!formData.login.trim()) {
+          showError('Логин обязателен');
+          return;
+        }
+        if (!formData.password.trim()) {
+          showError('Пароль обязателен');
+          return;
+        }
         await createMutation.mutateAsync({
           login: formData.login,
           full_name: formData.full_name.trim() || null,
@@ -326,11 +408,13 @@ function UserPage() {
         await updateMutation.mutateAsync({
           id: id!,
           data: {
-            ...(isLocalAccount ? {
-              login: formData.login.trim(),
-              full_name: formData.full_name.trim() || null,
-              email: formData.email || null,
-            } : {}),
+            ...(isLocalAccount
+              ? {
+                  login: formData.login.trim(),
+                  full_name: formData.full_name.trim() || null,
+                  email: formData.email || null,
+                }
+              : {}),
             is_admin: formData.is_admin,
             is_active: formData.is_active,
             tenant_id: formData.tenant_id || null,
@@ -392,30 +476,32 @@ function UserPage() {
   // ─── Derived data for blocks ───
   const isLocalAccount = isNew || (user?.auth_provider ?? 'local') === 'local';
   const accountType = isLocalAccount ? 'Локальная' : 'LDAP';
-  const infoData = (mode === 'edit' || isNew)
-    ? formData
-    : {
-        login: user?.login || '',
-        full_name: user?.full_name || '',
-        email: user?.email || '',
-        password: '',
-        tenant_id: user?.tenant_id || '',
-      };
+  const infoData =
+    mode === 'edit' || isNew
+      ? formData
+      : {
+          login: user?.login || '',
+          full_name: user?.full_name || '',
+          email: user?.email || '',
+          password: '',
+          tenant_id: user?.tenant_id || '',
+        };
 
-  const statusData = mode === 'edit'
-    ? {
-        ...formData,
-        account_type: accountType,
-        deactivated_reason: user?.deactivated_reason || '',
-        lifecycle_status: user?.lifecycle_status || 'active',
-      }
-    : {
-        is_active: user?.is_active || false,
-        is_admin: Boolean(user?.is_admin),
-        account_type: accountType,
-        deactivated_reason: user?.deactivated_reason || '',
-        lifecycle_status: user?.lifecycle_status || 'active',
-      };
+  const statusData =
+    mode === 'edit'
+      ? {
+          ...formData,
+          account_type: accountType,
+          deactivated_reason: user?.deactivated_reason || '',
+          lifecycle_status: user?.lifecycle_status || 'active',
+        }
+      : {
+          is_active: user?.is_active || false,
+          is_admin: Boolean(user?.is_admin),
+          account_type: accountType,
+          deactivated_reason: user?.deactivated_reason || '',
+          lifecycle_status: user?.lifecycle_status || 'active',
+        };
 
   const metaData = {
     id: user?.id || '',
@@ -438,13 +524,13 @@ function UserPage() {
       ? { ...f, options: tenantOptions }
       : ['full_name', 'login', 'email'].includes(f.key)
         ? { ...f, editable: isLocalAccount }
-        : f as FieldConfig
+        : (f as FieldConfig)
   );
 
   const infoFieldsCreate: FieldConfig[] = BASE_INFO_FIELDS_CREATE.map(f =>
     f.key === 'tenant_id'
       ? { ...f, options: tenantOptions }
-      : f as FieldConfig
+      : (f as FieldConfig)
   );
 
   // ─── Create mode ───
@@ -477,7 +563,11 @@ function UserPage() {
               iconVariant="warning"
               width="full"
               fields={STATUS_FIELDS}
-              data={{ ...formData, account_type: 'Локальная', deactivated_reason: '' }}
+              data={{
+                ...formData,
+                account_type: 'Локальная',
+                deactivated_reason: '',
+              }}
               editable={true}
               onChange={handleFieldChange}
             />
@@ -517,13 +607,18 @@ function UserPage() {
               onRestore: () => setShowRestoreConfirm(true),
               restorePending: showRestoreConfirm,
             }),
-            extra: mode === 'view' && isLocalAccount
-              ? [
-                  <Button key="set-pwd" variant="success" onClick={() => setShowSetPassword(true)}>
-                    Установить пароль
-                  </Button>,
-                ]
-              : [],
+            extra:
+              mode === 'view' && isLocalAccount
+                ? [
+                    <Button
+                      key="set-pwd"
+                      variant="success"
+                      onClick={() => setShowSetPassword(true)}
+                    >
+                      Установить пароль
+                    </Button>,
+                  ]
+                : [],
             extraPosition: 'beforeCrud',
           })}
         >
@@ -561,25 +656,21 @@ function UserPage() {
         </Tab>
 
         {!isNew && (
-        <Tab title="Credentials" layout="full" id="credentials">
-          <CredentialsPanel mode="readonly-owner" ownerUserId={id} />
-        </Tab>
+          <Tab title="Credentials" layout="full" id="credentials">
+            <CredentialsPanel mode="readonly-owner" ownerUserId={id} />
+          </Tab>
         )}
 
         {!isNew && (
-        <Tab title="Факты" layout="full" id="facts">
-          <FactsPanel mode="admin-user" ownerId={id} />
-        </Tab>
+          <Tab title="Факты" layout="full" id="facts">
+            <FactsPanel mode="admin-user" ownerId={id} />
+          </Tab>
         )}
 
         {!isNew && (
-        <Tab 
-          title="RBAC правила" 
-          layout="full"
-          id="rbac"
-        >
+          <Tab title="RBAC правила" layout="full" id="rbac">
             <RBACRulesTable mode="user" ownerId={id} />
-        </Tab>
+          </Tab>
         )}
       </EntityPageV2>
 
@@ -598,7 +689,9 @@ function UserPage() {
         onCancel={() => setShowDeleteConfirm(false)}
         onSuccess={() => {
           queryClient.invalidateQueries({ queryKey: qk.admin.users.all() });
-          queryClient.invalidateQueries({ queryKey: qk.admin.users.detail(id || '') });
+          queryClient.invalidateQueries({
+            queryKey: qk.admin.users.detail(id || ''),
+          });
           showSuccess('Операция удаления выполнена');
           setShowDeleteConfirm(false);
           navigate('/admin/users');
@@ -613,7 +706,9 @@ function UserPage() {
         onCancel={() => setShowRestoreConfirm(false)}
         onSuccess={() => {
           queryClient.invalidateQueries({ queryKey: qk.admin.users.all() });
-          queryClient.invalidateQueries({ queryKey: qk.admin.users.detail(id || '') });
+          queryClient.invalidateQueries({
+            queryKey: qk.admin.users.detail(id || ''),
+          });
           showSuccess('Пользователь восстановлен');
           setShowRestoreConfirm(false);
         }}

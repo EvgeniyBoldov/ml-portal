@@ -41,12 +41,21 @@ export interface ExternalRequestDetail extends ExternalRequestSummary {
   agent_execution_ids?: string[];
 }
 
-export function listExternalRequests(limit: number, offset: number, filters?: { integration_id?: string; task_id?: string }) {
-  return apiRequest<{ items: ExternalRequestListItem[]; total: number }>('/admin/agent-runs/external-requests', {
-    query: { limit, offset, ...filters },
-  });
+export function listExternalRequests(
+  limit: number,
+  offset: number,
+  filters?: { integration_id?: string; task_id?: string }
+) {
+  return apiRequest<{ items: ExternalRequestListItem[]; total: number }>(
+    '/admin/agent-runs/external-requests',
+    {
+      query: { limit, offset, ...filters },
+    }
+  );
 }
 
 export function getExternalRequest(id: string) {
-  return apiRequest<ExternalRequestDetail>(`/admin/agent-runs/external-requests/${encodeURIComponent(id)}`);
+  return apiRequest<ExternalRequestDetail>(
+    `/admin/agent-runs/external-requests/${encodeURIComponent(id)}`
+  );
 }

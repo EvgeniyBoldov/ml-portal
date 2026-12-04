@@ -1,6 +1,6 @@
 /**
  * EntityPageV2 - Universal page component with declarative tabs
- * 
+ *
  * Architecture:
  *   <EntityPageV2>
  *     <Tab title="Обзор" layout="grid" actions={[...]}>
@@ -10,7 +10,7 @@
  *       <VersionsBlock />
  *     </Tab>
  *   </EntityPageV2>
- * 
+ *
  * Header renders action buttons from the ACTIVE tab.
  */
 import React, { useState, Children, isValidElement } from 'react';
@@ -24,11 +24,11 @@ import pageStyles from './EntityPage.module.css';
 export type EntityPageMode = 'view' | 'edit' | 'create';
 
 /* ─── Tab layout types ─── */
-type TabLayout = 
-  | 'grid'       // CSS grid with configurable columns (default 1fr 1fr)
-  | 'full'       // full width, for tables
-  | 'single'     // single centered column (max-width 800px), for create forms
-  | 'custom';    // no wrapper, children render as-is
+type TabLayout =
+  | 'grid' // CSS grid with configurable columns (default 1fr 1fr)
+  | 'full' // full width, for tables
+  | 'single' // single centered column (max-width 800px), for create forms
+  | 'custom'; // no wrapper, children render as-is
 
 /* ─── Tab component (declarative) ─── */
 export interface TabProps {
@@ -129,13 +129,18 @@ export function EntityPageV2({
   });
 
   const hasTabs = tabs.length > 1;
-  const [activeTabId, setActiveTabId] = useState(defaultTab || tabs[0]?.id || 'tab-0');
+  const [activeTabId, setActiveTabId] = useState(
+    defaultTab || tabs[0]?.id || 'tab-0'
+  );
   const activeTab = tabs.find(t => t.id === activeTabId) || tabs[0];
-  const hasDeclarativeTabActions = tabs.some((tab) => tab.actions !== undefined);
+  const hasDeclarativeTabActions = tabs.some(tab => tab.actions !== undefined);
 
   const isCreate = mode === 'create';
   const isEdit = mode === 'edit';
-  const parentBreadcrumb = breadcrumbs?.slice(0, -1).reverse().find((item) => item.href);
+  const parentBreadcrumb = breadcrumbs
+    ?.slice(0, -1)
+    .reverse()
+    .find(item => item.href);
 
   // ─── Action buttons ───
   const renderActionButtons = () => {
@@ -152,28 +157,37 @@ export function EntityPageV2({
     // Mode-based default buttons
     if (isCreate) {
       buttons.push(
-        <Button key="cancel" variant="outline" onClick={() => backPath ? navigate(backPath) : onCancel?.()}>
+        <Button
+          key="cancel"
+          variant="outline"
+          onClick={() => (backPath ? navigate(backPath) : onCancel?.())}
+        >
           Отмена
         </Button>,
         <Button key="save" variant="primary" onClick={onSave} disabled={saving}>
           {saving ? 'Создание...' : 'Создать'}
-        </Button>,
+        </Button>
       );
     } else if (isEdit) {
       buttons.push(
-        <Button key="cancel" variant="outline" onClick={onCancel} disabled={saving}>
+        <Button
+          key="cancel"
+          variant="outline"
+          onClick={onCancel}
+          disabled={saving}
+        >
           Отмена
         </Button>,
         <Button key="save" variant="primary" onClick={onSave} disabled={saving}>
           {saving ? 'Сохранение...' : 'Сохранить'}
-        </Button>,
+        </Button>
       );
     } else {
       if (onEdit) {
         buttons.push(
           <Button key="edit" variant="primary" onClick={onEdit}>
             Редактировать
-          </Button>,
+          </Button>
         );
       }
     }
@@ -182,7 +196,7 @@ export function EntityPageV2({
       buttons.push(
         <Button key="delete" variant="danger" onClick={onDelete}>
           Удалить
-        </Button>,
+        </Button>
       );
     }
 
@@ -201,7 +215,10 @@ export function EntityPageV2({
           <button
             key={tab.id}
             className={`${pageStyles.tab} ${tab.id === activeTabId ? pageStyles.active : ''}`}
-            onClick={() => { setActiveTabId(tab.id!); onTabChange?.(tab.id!); }}
+            onClick={() => {
+              setActiveTabId(tab.id!);
+              onTabChange?.(tab.id!);
+            }}
             type="button"
           >
             {tab.title}
@@ -224,25 +241,17 @@ export function EntityPageV2({
       case 'grid':
         return (
           <div className={pageStyles.overviewTab}>
-            <GridLayout>
-              {activeTab.children}
-            </GridLayout>
+            <GridLayout>{activeTab.children}</GridLayout>
           </div>
         );
 
       case 'full':
         return (
-          <div className={pageStyles.versionsTab}>
-            {activeTab.children}
-          </div>
+          <div className={pageStyles.versionsTab}>{activeTab.children}</div>
         );
 
       case 'single':
-        return (
-          <div className={pageStyles.createTab}>
-            {activeTab.children}
-          </div>
-        );
+        return <div className={pageStyles.createTab}>{activeTab.children}</div>;
 
       case 'custom':
         return activeTab.children;
@@ -275,7 +284,12 @@ export function EntityPageV2({
               <Icon name="chevron-left" size={18} />
             </button>
           )}
-          <div className={pageStyles.titleGroup}><h1 className={pageStyles.title}>{title}</h1>{subtitle ? <div className={pageStyles.subtitle}>{subtitle}</div> : null}</div>
+          <div className={pageStyles.titleGroup}>
+            <h1 className={pageStyles.title}>{title}</h1>
+            {subtitle ? (
+              <div className={pageStyles.subtitle}>{subtitle}</div>
+            ) : null}
+          </div>
           {isEdit && (
             <span className={pageStyles.editBadge}>Редактирование</span>
           )}
@@ -302,4 +316,3 @@ export function EntityPageV2({
     </div>
   );
 }
-

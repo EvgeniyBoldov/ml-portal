@@ -193,7 +193,11 @@ export class SSEClient {
         // ignore
       },
       error: e => {
-        try { console.warn('SSE server error event:', JSON.parse(e.data)); } catch { /* malformed payload */ }
+        try {
+          console.warn('SSE server error event:', JSON.parse(e.data));
+        } catch {
+          /* malformed payload */
+        }
       },
     };
 
@@ -266,7 +270,10 @@ export class SSEClient {
       if (!EventSourceCtorLocal) {
         return;
       }
-      if (this.eventSource && this.eventSource.readyState === EventSourceCtorLocal.CLOSED) {
+      if (
+        this.eventSource &&
+        this.eventSource.readyState === EventSourceCtorLocal.CLOSED
+      ) {
         this.eventSource.close();
         this.eventSource = null;
         await this.connect();
@@ -281,7 +288,7 @@ export class SSEClient {
 
 export const openSSE = (
   url: string,
-  onBatch: (events: SSEMessage[]) => void,
+  onBatch: (events: SSEMessage[]) => void
 ): SSEClient => {
   const client = new SSEClient(url, onBatch);
   void client.connect();

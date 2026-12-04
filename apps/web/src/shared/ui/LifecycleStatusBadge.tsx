@@ -6,7 +6,10 @@ type Props = {
   retentionDays?: number | null;
 };
 
-function getDaysUntilDeletion(deprecatedAt?: string | null, retentionDays?: number | null): number | null {
+function getDaysUntilDeletion(
+  deprecatedAt?: string | null,
+  retentionDays?: number | null
+): number | null {
   if (!deprecatedAt || retentionDays == null) return null;
   const deprecatedTime = new Date(deprecatedAt).getTime();
   if (Number.isNaN(deprecatedTime)) return null;

@@ -69,7 +69,11 @@ it('fetches the server status graph while showing a fallback graph', async () =>
   );
 
   await waitFor(() =>
-    expect(getGraph).toHaveBeenCalledWith('collection-1', 'template-1', undefined)
+    expect(getGraph).toHaveBeenCalledWith(
+      'collection-1',
+      'template-1',
+      undefined
+    )
   );
   queryClient.clear();
 });
@@ -103,7 +107,11 @@ it('shows template fields as a structured review instead of leaking raw schema J
         collectionId="collection-1"
         collection={readOnlyCollection}
         onPermissionDenied={async () => null}
-        row={{ id: 'template-1', title: 'Шаблон', runtime_status: 'approval_required' }}
+        row={{
+          id: 'template-1',
+          title: 'Шаблон',
+          runtime_status: 'approval_required',
+        }}
         onClose={() => undefined}
       />
     </QueryClientProvider>
@@ -119,9 +127,9 @@ it('shows template fields as a structured review instead of leaking raw schema J
 
 it('keeps the edited description when the server revokes template access with 403', async () => {
   const onPermissionDenied = vi.fn().mockResolvedValue(null);
-  const update = vi.spyOn(collectionsApi, 'updateTemplate').mockRejectedValue(
-    new ApiError(403, 'Forbidden', 'Forbidden')
-  );
+  const update = vi
+    .spyOn(collectionsApi, 'updateTemplate')
+    .mockRejectedValue(new ApiError(403, 'Forbidden', 'Forbidden'));
   vi.spyOn(collectionsApi, 'getTemplateStatusGraph').mockResolvedValue({
     row_id: 'template-1',
     collection_id: 'collection-1',
@@ -148,7 +156,12 @@ it('keeps the edited description when the server revokes template access with 40
         collectionId="collection-1"
         collection={editableCollection}
         onPermissionDenied={onPermissionDenied}
-        row={{ id: 'template-1', title: 'Шаблон', runtime_status: 'approval_required', description: 'Старое описание' }}
+        row={{
+          id: 'template-1',
+          title: 'Шаблон',
+          runtime_status: 'approval_required',
+          description: 'Старое описание',
+        }}
         onClose={() => undefined}
       />
     </QueryClientProvider>
@@ -161,9 +174,18 @@ it('keeps the edited description when the server revokes template access with 40
   expect(await screen.findByText('Права изменились')).toBeInTheDocument();
   expect(description).toHaveValue('Мой черновик');
   expect(description).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Сохранить описание' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Согласовать шаблон' })).toBeDisabled();
-  expect(update).toHaveBeenCalledWith('collection-1', 'template-1', { description: 'Мой черновик' }, undefined);
+  expect(
+    screen.getByRole('button', { name: 'Сохранить описание' })
+  ).toBeDisabled();
+  expect(
+    screen.getByRole('button', { name: 'Согласовать шаблон' })
+  ).toBeDisabled();
+  expect(update).toHaveBeenCalledWith(
+    'collection-1',
+    'template-1',
+    { description: 'Мой черновик' },
+    undefined
+  );
   expect(onPermissionDenied).toHaveBeenCalledOnce();
   queryClient.clear();
 });

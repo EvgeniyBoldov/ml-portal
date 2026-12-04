@@ -11,8 +11,15 @@
 import { useEffect, useRef, useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { credentialsApi, type Credential, type CredentialInstance } from '@/shared/api/credentials';
-import { toolInstancesApi, type ToolInstance } from '@/shared/api/toolInstances';
+import {
+  credentialsApi,
+  type Credential,
+  type CredentialInstance,
+} from '@/shared/api/credentials';
+import {
+  toolInstancesApi,
+  type ToolInstance,
+} from '@/shared/api/toolInstances';
 import { qk } from '@/shared/api/keys';
 import Button from '../Button';
 import Badge from '../Badge';
@@ -24,7 +31,11 @@ import { Select } from '../Select';
 import { useErrorToast, useSuccessToast } from '../Toast';
 import styles from './CredentialsPanel.module.css';
 
-type CredentialsPanelMode = 'platform' | 'user' | 'tenant-admin' | 'readonly-owner';
+type CredentialsPanelMode =
+  | 'platform'
+  | 'user'
+  | 'tenant-admin'
+  | 'readonly-owner';
 
 export interface CredentialsPanelProps {
   mode: CredentialsPanelMode;
@@ -56,7 +67,17 @@ const PAYLOAD_FIELD_LABELS: Record<string, string> = {
   client_secret: 'Секрет клиента',
 };
 
-export function CredentialsPanel({ mode, userId, tenantId, ownerUserId, ownerTenantId, title, description, createRequest, hideCreateButton = false }: CredentialsPanelProps) {
+export function CredentialsPanel({
+  mode,
+  userId,
+  tenantId,
+  ownerUserId,
+  ownerTenantId,
+  title,
+  description,
+  createRequest,
+  hideCreateButton = false,
+}: CredentialsPanelProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const showError = useErrorToast();
@@ -85,38 +106,58 @@ export function CredentialsPanel({ mode, userId, tenantId, ownerUserId, ownerTen
     return {};
   }, [mode, userId, tenantId]);
 
-  const { data: credentials = [], isLoading, isError, refetch } = useQuery({
-    queryKey: mode === 'readonly-owner'
-      ? qk.credentials.list({ owner_user_id: ownerUserId, owner_tenant_id: ownerTenantId, summary: true })
-      : (mode === 'user' || mode === 'tenant-admin')
-        ? qk.profile.credentials(mode === 'tenant-admin' ? 'tenant' : 'user')
-        : qk.credentials.list(listParams),
-    queryFn: () => mode === 'readonly-owner'
-      ? credentialsApi.listSummary({ owner_user_id: ownerUserId, owner_tenant_id: ownerTenantId })
-      : (mode === 'user' || mode === 'tenant-admin')
-        ? credentialsApi.listProfile(mode === 'tenant-admin' ? 'tenant' : 'user')
-        : credentialsApi.list(listParams),
+  const {
+    data: credentials = [],
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
+    queryKey:
+      mode === 'readonly-owner'
+        ? qk.credentials.list({
+            owner_user_id: ownerUserId,
+            owner_tenant_id: ownerTenantId,
+            summary: true,
+          })
+        : mode === 'user' || mode === 'tenant-admin'
+          ? qk.profile.credentials(mode === 'tenant-admin' ? 'tenant' : 'user')
+          : qk.credentials.list(listParams),
+    queryFn: () =>
+      mode === 'readonly-owner'
+        ? credentialsApi.listSummary({
+            owner_user_id: ownerUserId,
+            owner_tenant_id: ownerTenantId,
+          })
+        : mode === 'user' || mode === 'tenant-admin'
+          ? credentialsApi.listProfile(
+              mode === 'tenant-admin' ? 'tenant' : 'user'
+            )
+          : credentialsApi.list(listParams),
     enabled: mode !== 'readonly-owner' || Boolean(ownerUserId || ownerTenantId),
   });
 
   const { data: allInstances = [] } = useQuery({
-    queryKey: (mode === 'user' || mode === 'tenant-admin') ? qk.profile.credentialInstances() : qk.toolInstances.list(),
-    queryFn: (): Promise<ToolInstance[] | CredentialInstance[]> => (mode === 'user' || mode === 'tenant-admin')
-      ? credentialsApi.listProfileInstances()
-      : toolInstancesApi.list(),
+    queryKey:
+      mode === 'user' || mode === 'tenant-admin'
+        ? qk.profile.credentialInstances()
+        : qk.toolInstances.list(),
+    queryFn: (): Promise<ToolInstance[] | CredentialInstance[]> =>
+      mode === 'user' || mode === 'tenant-admin'
+        ? credentialsApi.listProfileInstances()
+        : toolInstancesApi.list(),
   });
 
   // ─── Helpers ───────────────────────────────────────────────────────
 
   const instanceMap = useMemo(() => {
     const map = new Map<string, ToolInstance>();
-    allInstances.forEach((i) => map.set(i.id, i as ToolInstance));
+    allInstances.forEach(i => map.set(i.id, i as ToolInstance));
     return map;
   }, [allInstances]);
 
   const instanceOptions = useMemo(
-    () => allInstances.map((i) => ({ value: i.id, label: i.name })),
-    [allInstances],
+    () => allInstances.map(i => ({ value: i.id, label: i.name })),
+    [allInstances]
   );
 
   const payloadFields: Record<string, string[]> = {
@@ -140,20 +181,25 @@ export function CredentialsPanel({ mode, userId, tenantId, ownerUserId, ownerTen
       previousCreateRequest.current = createRequest ?? 0;
       openCreate();
     }
-  // The request is an event counter; openCreate uses the current instance options.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // The request is an event counter; openCreate uses the current instance options.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [createRequest]);
 
   const createMutation = useMutation({
-    mutationFn: () => credentialsApi.createProfile({
-      instance_id: selectedInstanceId,
-      auth_type: authType,
-      payload,
-      level: mode === 'tenant-admin' ? 'tenant' : 'user',
-    }),
+    mutationFn: () =>
+      credentialsApi.createProfile({
+        instance_id: selectedInstanceId,
+        auth_type: authType,
+        payload,
+        level: mode === 'tenant-admin' ? 'tenant' : 'user',
+      }),
     onSuccess: () => {
       showSuccess('Учётные данные добавлены');
-      queryClient.invalidateQueries({ queryKey: qk.profile.credentials(mode === 'tenant-admin' ? 'tenant' : 'user') });
+      queryClient.invalidateQueries({
+        queryKey: qk.profile.credentials(
+          mode === 'tenant-admin' ? 'tenant' : 'user'
+        ),
+      });
       setCreateOpen(false);
     },
     onError: () => showError('Не удалось добавить учётные данные'),
@@ -162,14 +208,22 @@ export function CredentialsPanel({ mode, userId, tenantId, ownerUserId, ownerTen
   // ─── Mutations ─────────────────────────────────────────────────────
 
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => (mode === 'user' || mode === 'tenant-admin')
-      ? credentialsApi.deleteProfile(id, mode === 'tenant-admin' ? 'tenant' : 'user')
-      : credentialsApi.delete(id),
+    mutationFn: (id: string) =>
+      mode === 'user' || mode === 'tenant-admin'
+        ? credentialsApi.deleteProfile(
+            id,
+            mode === 'tenant-admin' ? 'tenant' : 'user'
+          )
+        : credentialsApi.delete(id),
     onSuccess: () => {
       showSuccess('Учётные данные удалены');
       queryClient.invalidateQueries({ queryKey: qk.credentials.all() });
       if (mode === 'user' || mode === 'tenant-admin') {
-        queryClient.invalidateQueries({ queryKey: qk.profile.credentials(mode === 'tenant-admin' ? 'tenant' : 'user') });
+        queryClient.invalidateQueries({
+          queryKey: qk.profile.credentials(
+            mode === 'tenant-admin' ? 'tenant' : 'user'
+          ),
+        });
       }
       setConfirmDeleteId(null);
     },
@@ -180,60 +234,63 @@ export function CredentialsPanel({ mode, userId, tenantId, ownerUserId, ownerTen
 
   // ─── Table columns ────────────────────────────────────────────────
 
-  const columns: DataTableColumn<Credential>[] = useMemo(() => [
-    {
-      key: 'instance_id',
-      label: 'ИНСТАНС',
-      render: (c: Credential) => {
-        const inst = instanceMap.get(c.instance_id);
-        return (
-          <span style={{ fontWeight: 500 }}>
-            {inst?.name || c.instance_id.slice(0, 8) + '...'}
-          </span>
-        );
+  const columns: DataTableColumn<Credential>[] = useMemo(
+    () => [
+      {
+        key: 'instance_id',
+        label: 'ИНСТАНС',
+        render: (c: Credential) => {
+          const inst = instanceMap.get(c.instance_id);
+          return (
+            <span style={{ fontWeight: 500 }}>
+              {inst?.name || c.instance_id.slice(0, 8) + '...'}
+            </span>
+          );
+        },
       },
-    },
-    {
-      key: 'auth_type',
-      label: 'ТИП',
-      render: (c: Credential) => (
-        <Badge tone="neutral" size="small">
-          {AUTH_TYPE_LABELS[c.auth_type] || c.auth_type}
-        </Badge>
-      ),
-    },
-    {
-      key: 'is_active',
-      label: 'СТАТУС',
-      render: (c: Credential) => (
-        <Badge tone={c.is_active ? 'success' : 'warn'} size="small">
-          {c.is_active ? 'Активен' : 'Отключен'}
-        </Badge>
-      ),
-    },
-    {
-      key: 'created_at',
-      label: 'СОЗДАН',
-      render: (c: Credential) => new Date(c.created_at).toLocaleDateString('ru-RU'),
-    },
-    {
-      key: 'actions',
-      label: 'ДЕЙСТВИЯ',
-      render: (c: Credential) => (
-        mode === 'platform' || mode === 'readonly-owner' ? null : (
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={() => setConfirmDeleteId(c.id)}
-            >
-              Удалить
-            </Button>
-          </div>
-        )
-      ),
-    },
-  ], [instanceMap, navigate, mode]);
+      {
+        key: 'auth_type',
+        label: 'ТИП',
+        render: (c: Credential) => (
+          <Badge tone="neutral" size="small">
+            {AUTH_TYPE_LABELS[c.auth_type] || c.auth_type}
+          </Badge>
+        ),
+      },
+      {
+        key: 'is_active',
+        label: 'СТАТУС',
+        render: (c: Credential) => (
+          <Badge tone={c.is_active ? 'success' : 'warn'} size="small">
+            {c.is_active ? 'Активен' : 'Отключен'}
+          </Badge>
+        ),
+      },
+      {
+        key: 'created_at',
+        label: 'СОЗДАН',
+        render: (c: Credential) =>
+          new Date(c.created_at).toLocaleDateString('ru-RU'),
+      },
+      {
+        key: 'actions',
+        label: 'ДЕЙСТВИЯ',
+        render: (c: Credential) =>
+          mode === 'platform' || mode === 'readonly-owner' ? null : (
+            <div style={{ display: 'flex', gap: '0.5rem' }}>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => setConfirmDeleteId(c.id)}
+              >
+                Удалить
+              </Button>
+            </div>
+          ),
+      },
+    ],
+    [instanceMap, navigate, mode]
+  );
 
   const credentialCount = !isLoading && !isError ? credentials.length : null;
   const emptyState = isError ? (
@@ -271,11 +328,12 @@ export function CredentialsPanel({ mode, userId, tenantId, ownerUserId, ownerTen
               <p className={styles.panelDescription}>{description}</p>
             )}
           </div>
-          {(mode === 'user' || mode === 'tenant-admin') && !hideCreateButton && (
-            <Button onClick={openCreate} disabled={!instanceOptions.length}>
-              Добавить учётные данные
-            </Button>
-          )}
+          {(mode === 'user' || mode === 'tenant-admin') &&
+            !hideCreateButton && (
+              <Button onClick={openCreate} disabled={!instanceOptions.length}>
+                Добавить учётные данные
+              </Button>
+            )}
         </div>
       )}
 
@@ -300,55 +358,91 @@ export function CredentialsPanel({ mode, userId, tenantId, ownerUserId, ownerTen
             onRowClick={
               mode === 'readonly-owner' || mode === 'user'
                 ? undefined
-                : (cred: Credential) => navigate(`/admin/credentials/${cred.id}`)
+                : (cred: Credential) =>
+                    navigate(`/admin/credentials/${cred.id}`)
             }
           />
         </>
       )}
 
-      {(mode === 'user' || mode === 'tenant-admin') && !title && !hideCreateButton && (
-        <Button onClick={openCreate} disabled={!instanceOptions.length}>Добавить учётные данные</Button>
-      )}
+      {(mode === 'user' || mode === 'tenant-admin') &&
+        !title &&
+        !hideCreateButton && (
+          <Button onClick={openCreate} disabled={!instanceOptions.length}>
+            Добавить учётные данные
+          </Button>
+        )}
 
       <Modal
         open={createOpen}
         title="Добавить учётные данные"
         onClose={() => setCreateOpen(false)}
-        footer={(
+        footer={
           <div className={styles.formActions}>
-            <Button variant="ghost" onClick={() => setCreateOpen(false)}>Отмена</Button>
+            <Button variant="ghost" onClick={() => setCreateOpen(false)}>
+              Отмена
+            </Button>
             <Button
               onClick={() => createMutation.mutate()}
-              disabled={!selectedInstanceId || Object.values(payload).some((value) => !value.trim())}
+              disabled={
+                !selectedInstanceId ||
+                Object.values(payload).some(value => !value.trim())
+              }
               loading={createMutation.isPending}
             >
               Сохранить
             </Button>
           </div>
-        )}
+        }
       >
         <div className={styles.createForm}>
           <label className={styles.formGroup}>
             <span className={styles.formLabel}>Источник данных</span>
-            <Select options={instanceOptions} value={selectedInstanceId} onChange={setSelectedInstanceId} placeholder="Выберите источник" />
+            <Select
+              options={instanceOptions}
+              value={selectedInstanceId}
+              onChange={setSelectedInstanceId}
+              placeholder="Выберите источник"
+            />
           </label>
           <label className={styles.formGroup}>
             <span className={styles.formLabel}>Тип авторизации</span>
             <Select
-              options={Object.entries(AUTH_TYPE_LABELS).map(([value, label]) => ({ value, label }))}
+              options={Object.entries(AUTH_TYPE_LABELS).map(
+                ([value, label]) => ({ value, label })
+              )}
               value={authType}
-              onChange={(value) => { setAuthType(value); setPayload(Object.fromEntries((payloadFields[value] ?? []).map((key) => [key, '']))); }}
+              onChange={value => {
+                setAuthType(value);
+                setPayload(
+                  Object.fromEntries(
+                    (payloadFields[value] ?? []).map(key => [key, ''])
+                  )
+                );
+              }}
             />
           </label>
-          {(payloadFields[authType] ?? []).map((key) => (
+          {(payloadFields[authType] ?? []).map(key => (
             <label className={styles.formGroup} key={key}>
               <span className={styles.formLabel}>
                 {PAYLOAD_FIELD_LABELS[key] ?? key}
               </span>
               <Input
-                type={key.includes('password') || key.includes('secret') || key.includes('token') || key.includes('key') ? 'password' : 'text'}
+                type={
+                  key.includes('password') ||
+                  key.includes('secret') ||
+                  key.includes('token') ||
+                  key.includes('key')
+                    ? 'password'
+                    : 'text'
+                }
                 value={payload[key] ?? ''}
-                onChange={(event) => setPayload((current) => ({ ...current, [key]: event.target.value }))}
+                onChange={event =>
+                  setPayload(current => ({
+                    ...current,
+                    [key]: event.target.value,
+                  }))
+                }
               />
             </label>
           ))}

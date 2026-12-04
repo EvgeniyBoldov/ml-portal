@@ -8,9 +8,14 @@ describe('AgentInspectorHeader', () => {
     const executor = {
       executorName: 'Инвентаризация',
       accessSnapshot: { agentDescription: 'Проверяет состояние сети' },
-      info: { status: 'completed', statusLabel: 'Готово', durationMs: 1250, statistics: [
-        { key: 'tokens_total', label: 'Всего токенов', value: 150 },
-      ] },
+      info: {
+        status: 'completed',
+        statusLabel: 'Готово',
+        durationMs: 1250,
+        statistics: [
+          { key: 'tokens_total', label: 'Всего токенов', value: 150 },
+        ],
+      },
     } as TraceExecutorRun;
     render(<AgentInspectorHeader executor={executor} />);
 

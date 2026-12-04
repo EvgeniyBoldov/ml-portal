@@ -37,7 +37,6 @@ export type SystemLLMRoleType =
   | 'document_memory_extractor'
   | 'chat_context_compactor';
 
-
 interface ResponseContractFailurePolicy {
   on_invalid: string;
 }
@@ -84,7 +83,10 @@ interface MarkdownResponseContract {
   format_locked?: boolean;
 }
 
-export type ResponseContract = JsonResponseContract | PlainTextResponseContract | MarkdownResponseContract;
+export type ResponseContract =
+  | JsonResponseContract
+  | PlainTextResponseContract
+  | MarkdownResponseContract;
 
 export interface SystemLLMRole {
   id: string;
@@ -237,7 +239,6 @@ export interface AuditLogListResponse {
   page_size: number;
 }
 
-
 export interface Tenant {
   memory_scope_keys: string[];
   tenant_admin_user_ids: string[];
@@ -273,11 +274,21 @@ export type TenantCreate = {
   extra_embed_model?: string | null;
 };
 
-export type TenantUpdate = Partial<TenantCreate> & { is_default?: boolean; tenant_admin_user_ids?: string[] };
+export type TenantUpdate = Partial<TenantCreate> & {
+  is_default?: boolean;
+  tenant_admin_user_ids?: string[];
+};
 
 // New Model architecture
 export type ModelType = 'llm_chat' | 'embedding' | 'reranker';
-export type ModelConnector = 'openai_http' | 'litellm_http' | 'azure_openai_http' | 'local_emb_http' | 'local_rerank_http' | 'local_llm_http' | 'grpc';
+export type ModelConnector =
+  | 'openai_http'
+  | 'litellm_http'
+  | 'azure_openai_http'
+  | 'local_emb_http'
+  | 'local_rerank_http'
+  | 'local_llm_http'
+  | 'grpc';
 type ModelStatus = 'available' | 'unavailable' | 'deprecated' | 'maintenance';
 type HealthStatus = 'healthy' | 'degraded' | 'unavailable';
 
@@ -286,7 +297,7 @@ export interface Model {
   alias: string;
   name: string;
   type: ModelType;
-  provider: string;                   // deprecated, use connector
+  provider: string; // deprecated, use connector
   connector: ModelConnector;
   provider_model_name: string;
   base_url?: string | null;
@@ -369,7 +380,6 @@ export interface ModelListResponse {
   size: number;
   has_more: boolean;
 }
-
 
 export interface HealthCheckResponse {
   model_id: string;
@@ -477,10 +487,45 @@ export interface SemanticMemoryAdminDetail extends SemanticMemoryAdminItem {
   related_project_keys: string[];
   applicability: Record<string, unknown>;
   visibility: Record<string, unknown>;
-  sources: Array<{ document_id: string; document_title: string | null; canonical_checksum: string; section_id: string; label: string | null; start_offset: number | null; end_offset: number | null }>;
-  claims: Array<{ id: string; approved_candidate_id: string | null; document_id: string; canonical_checksum: string; scope: string; item_type: string; project_id: string | null; scope_keys: string[]; normalized_subject: string; confidence: number; state: string; evidence_section_ids: string[]; content: Record<string, unknown>; applicability: Record<string, unknown>; visibility_tenant_id: string | null; updated_at: string }>;
-  relations: Array<{ relation_type: string; target_type: string; target_id: string }>;
-  evaluations: Array<{ tool_call_id: string; outcome: string; reason: string; evidence_refs: string[]; created_at: string }>;
+  sources: Array<{
+    document_id: string;
+    document_title: string | null;
+    canonical_checksum: string;
+    section_id: string;
+    label: string | null;
+    start_offset: number | null;
+    end_offset: number | null;
+  }>;
+  claims: Array<{
+    id: string;
+    approved_candidate_id: string | null;
+    document_id: string;
+    canonical_checksum: string;
+    scope: string;
+    item_type: string;
+    project_id: string | null;
+    scope_keys: string[];
+    normalized_subject: string;
+    confidence: number;
+    state: string;
+    evidence_section_ids: string[];
+    content: Record<string, unknown>;
+    applicability: Record<string, unknown>;
+    visibility_tenant_id: string | null;
+    updated_at: string;
+  }>;
+  relations: Array<{
+    relation_type: string;
+    target_type: string;
+    target_id: string;
+  }>;
+  evaluations: Array<{
+    tool_call_id: string;
+    outcome: string;
+    reason: string;
+    evidence_refs: string[];
+    created_at: string;
+  }>;
 }
 
 export interface AdminGlossaryTerm {
@@ -524,7 +569,16 @@ export interface ShadowMemoryCandidate {
   unmatched_scope_names: string[];
   scope_rationale: string | null;
   conflict_ids: string[];
-  scope_proposals: Array<{ id: string; name: string; scope_type: string; status: string; role: string; binding_status: string; term_name: string | null; rejection_reason: string | null }>;
+  scope_proposals: Array<{
+    id: string;
+    name: string;
+    scope_type: string;
+    status: string;
+    role: string;
+    binding_status: string;
+    term_name: string | null;
+    rejection_reason: string | null;
+  }>;
   related_terms: Array<{ term: string; scope: string; status: string }>;
   approval_blockers: string[];
 }
@@ -535,7 +589,10 @@ export interface MemoryCandidateTags {
   reason: string;
 }
 
-export type PublishedMemoryTerm = Pick<AdminGlossaryTerm, 'id' | 'canonical_term' | 'definition' | 'aliases'>;
+export type PublishedMemoryTerm = Pick<
+  AdminGlossaryTerm,
+  'id' | 'canonical_term' | 'definition' | 'aliases'
+>;
 
 export interface MemoryScopeProposalAdminItem {
   id: string;
@@ -634,34 +691,89 @@ export interface LongMemorySearchPreview {
 
 // API functions
 export const adminApi = {
-  async getLongMemoryDocuments(params: { query?: string; scope_key?: string; status?: string; limit?: number; offset?: number } = {}): Promise<LongMemoryAdminDocumentPage> {
+  async getLongMemoryDocuments(
+    params: {
+      query?: string;
+      scope_key?: string;
+      status?: string;
+      limit?: number;
+      offset?: number;
+    } = {}
+  ): Promise<LongMemoryAdminDocumentPage> {
     const search = new URLSearchParams();
-    Object.entries(params).forEach(([key, value]) => { if (value !== undefined && value !== '') search.set(key, String(value)); });
-    return apiRequest(`/admin/memory/long-memory/documents?${search.toString()}`);
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== '') search.set(key, String(value));
+    });
+    return apiRequest(
+      `/admin/memory/long-memory/documents?${search.toString()}`
+    );
   },
-  async getLongMemoryDocument(documentId: string): Promise<LongMemoryAdminDocumentDetail> {
-    return apiRequest(`/admin/memory/long-memory/documents/${encodeURIComponent(documentId)}`);
+  async getLongMemoryDocument(
+    documentId: string
+  ): Promise<LongMemoryAdminDocumentDetail> {
+    return apiRequest(
+      `/admin/memory/long-memory/documents/${encodeURIComponent(documentId)}`
+    );
   },
-  async getLongMemoryDocumentTriples(documentId: string, params: { limit?: number; offset?: number } = {}): Promise<LongMemoryTriplePage> {
+  async getLongMemoryDocumentTriples(
+    documentId: string,
+    params: { limit?: number; offset?: number } = {}
+  ): Promise<LongMemoryTriplePage> {
     const search = new URLSearchParams();
-    Object.entries(params).forEach(([key, value]) => { if (value !== undefined) search.set(key, String(value)); });
-    return apiRequest(`/admin/memory/long-memory/documents/${encodeURIComponent(documentId)}/triples?${search.toString()}`);
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined) search.set(key, String(value));
+    });
+    return apiRequest(
+      `/admin/memory/long-memory/documents/${encodeURIComponent(documentId)}/triples?${search.toString()}`
+    );
   },
-  async searchLongMemory(body: { scope_key: string; query: string; limit?: number }): Promise<LongMemorySearchPreview> {
-    return apiRequest('/admin/memory/long-memory/search-preview', { method: 'POST', body: JSON.stringify(body) });
+  async searchLongMemory(body: {
+    scope_key: string;
+    query: string;
+    limit?: number;
+  }): Promise<LongMemorySearchPreview> {
+    return apiRequest('/admin/memory/long-memory/search-preview', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
   async getMemoryTermCatalog(): Promise<PublishedMemoryTerm[]> {
     return apiRequest('/admin/memory/staging/term-catalog');
   },
-  async updateShadowCandidateTags(id: string, body: MemoryCandidateTags): Promise<ShadowMemoryCandidate> {
-    return apiRequest(`/admin/memory/staging/candidates/${id}/tags`, { method: 'PATCH', body: JSON.stringify(body) });
+  async updateShadowCandidateTags(
+    id: string,
+    body: MemoryCandidateTags
+  ): Promise<ShadowMemoryCandidate> {
+    return apiRequest(`/admin/memory/staging/candidates/${id}/tags`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
   },
-  async getMemoryScopes(): Promise<MemoryScopeAdminItem[]> { return apiRequest('/admin/memory/scopes'); },
-  async createMemoryScope(body: Pick<MemoryScopeAdminItem, 'scope_type' | 'key' | 'name' | 'aliases' | 'is_all' | 'project_type'>): Promise<MemoryScopeAdminItem> {
-    return apiRequest('/admin/memory/scopes', { method: 'POST', body: JSON.stringify(body) });
+  async getMemoryScopes(): Promise<MemoryScopeAdminItem[]> {
+    return apiRequest('/admin/memory/scopes');
   },
-  async updateMemoryScope(id: string, body: Pick<MemoryScopeAdminItem, 'scope_type' | 'key' | 'name' | 'aliases' | 'is_all' | 'project_type'>): Promise<MemoryScopeAdminItem> {
-    return apiRequest(`/admin/memory/scopes/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+  async createMemoryScope(
+    body: Pick<
+      MemoryScopeAdminItem,
+      'scope_type' | 'key' | 'name' | 'aliases' | 'is_all' | 'project_type'
+    >
+  ): Promise<MemoryScopeAdminItem> {
+    return apiRequest('/admin/memory/scopes', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
+  },
+  async updateMemoryScope(
+    id: string,
+    body: Pick<
+      MemoryScopeAdminItem,
+      'scope_type' | 'key' | 'name' | 'aliases' | 'is_all' | 'project_type'
+    >
+  ): Promise<MemoryScopeAdminItem> {
+    return apiRequest(`/admin/memory/scopes/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
   },
   async getGlossaryTerm(id: string): Promise<AdminGlossaryTerm> {
     return apiRequest(`/admin/glossary/${id}`);
@@ -669,59 +781,148 @@ export const adminApi = {
   async getGlossary(): Promise<AdminGlossaryTerm[]> {
     return apiRequest('/admin/glossary');
   },
-  async deactivateGlossaryTerms(ids: string[]): Promise<{ deactivated: number }> {
-    return apiRequest('/admin/glossary/bulk-deactivate', { method: 'POST', body: JSON.stringify({ ids }) });
+  async deactivateGlossaryTerms(
+    ids: string[]
+  ): Promise<{ deactivated: number }> {
+    return apiRequest('/admin/glossary/bulk-deactivate', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    });
   },
   async activateGlossaryTerms(ids: string[]): Promise<{ activated: number }> {
-    return apiRequest('/admin/glossary/bulk-activate', { method: 'POST', body: JSON.stringify({ ids }) });
+    return apiRequest('/admin/glossary/bulk-activate', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    });
   },
   async deleteGlossaryTerms(ids: string[]): Promise<{ deleted: number }> {
-    return apiRequest('/admin/glossary', { method: 'DELETE', body: JSON.stringify({ ids }) });
+    return apiRequest('/admin/glossary', {
+      method: 'DELETE',
+      body: JSON.stringify({ ids }),
+    });
   },
-  async getSemanticMemory(params: { query?: string; scope?: string; scope_type?: string; scope_id?: string; state?: string; item_type?: string; project_id?: string; limit?: number; offset?: number } = {}): Promise<SemanticMemoryAdminPage> {
+  async getSemanticMemory(
+    params: {
+      query?: string;
+      scope?: string;
+      scope_type?: string;
+      scope_id?: string;
+      state?: string;
+      item_type?: string;
+      project_id?: string;
+      limit?: number;
+      offset?: number;
+    } = {}
+  ): Promise<SemanticMemoryAdminPage> {
     const search = new URLSearchParams();
-    Object.entries(params).forEach(([key, value]) => { if (value !== undefined && value !== '') search.set(key, String(value)); });
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== '') search.set(key, String(value));
+    });
     return apiRequest(`/admin/memory?${search.toString()}`);
   },
-  async deactivateSemanticMemory(ids: string[]): Promise<{ deactivated: number }> {
-    return apiRequest('/admin/memory/bulk-deactivate', { method: 'POST', body: JSON.stringify({ ids }) });
+  async deactivateSemanticMemory(
+    ids: string[]
+  ): Promise<{ deactivated: number }> {
+    return apiRequest('/admin/memory/bulk-deactivate', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    });
   },
-  async updateSemanticMemoryLinks(id: string, body: MemoryCandidateTags): Promise<SemanticMemoryAdminDetail> {
-    return apiRequest(`/admin/memory/${id}/links`, { method: 'PATCH', body: JSON.stringify(body) });
+  async updateSemanticMemoryLinks(
+    id: string,
+    body: MemoryCandidateTags
+  ): Promise<SemanticMemoryAdminDetail> {
+    return apiRequest(`/admin/memory/${id}/links`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    });
   },
-  async getSemanticMemoryItem(itemId: string): Promise<SemanticMemoryAdminDetail> {
+  async getSemanticMemoryItem(
+    itemId: string
+  ): Promise<SemanticMemoryAdminDetail> {
     return apiRequest(`/admin/memory/${itemId}`);
   },
-  async getShadowMemoryCandidates(status: 'pending' | 'needs_review' | 'conflict' | 'resolved' | 'rejected' = 'pending', params: { candidate_type?: string; limit?: number; offset?: number } = {}): Promise<ShadowMemoryCandidate[]> {
+  async getShadowMemoryCandidates(
+    status:
+      | 'pending'
+      | 'needs_review'
+      | 'conflict'
+      | 'resolved'
+      | 'rejected' = 'pending',
+    params: { candidate_type?: string; limit?: number; offset?: number } = {}
+  ): Promise<ShadowMemoryCandidate[]> {
     const search = new URLSearchParams({ status });
-    if (params.candidate_type) search.set('candidate_type', params.candidate_type);
+    if (params.candidate_type)
+      search.set('candidate_type', params.candidate_type);
     if (params.limit !== undefined) search.set('limit', String(params.limit));
-    if (params.offset !== undefined) search.set('offset', String(params.offset));
+    if (params.offset !== undefined)
+      search.set('offset', String(params.offset));
     return apiRequest(`/admin/memory/staging/candidates?${search.toString()}`);
   },
-  async approveShadowMemoryCandidate(id: string, body: { reason?: string; replace_existing_definition?: boolean; tags?: MemoryCandidateTags } = {}): Promise<ShadowMemoryCandidate> {
-    return apiRequest(`/admin/memory/staging/candidates/${id}/approve`, { method: 'POST', body: JSON.stringify(body) });
+  async approveShadowMemoryCandidate(
+    id: string,
+    body: {
+      reason?: string;
+      replace_existing_definition?: boolean;
+      tags?: MemoryCandidateTags;
+    } = {}
+  ): Promise<ShadowMemoryCandidate> {
+    return apiRequest(`/admin/memory/staging/candidates/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    });
   },
-  async getShadowCandidateEvidence(id: string): Promise<ShadowCandidateEvidence> {
+  async getShadowCandidateEvidence(
+    id: string
+  ): Promise<ShadowCandidateEvidence> {
     return apiRequest(`/admin/memory/staging/candidates/${id}/evidence`);
   },
   async getShadowMemoryCandidate(id: string): Promise<ShadowMemoryCandidate> {
     return apiRequest(`/admin/memory/staging/candidates/${id}`);
   },
-  async rejectShadowMemoryCandidate(id: string, reason: string): Promise<ShadowMemoryCandidate> {
-    return apiRequest(`/admin/memory/staging/candidates/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) });
+  async rejectShadowMemoryCandidate(
+    id: string,
+    reason: string
+  ): Promise<ShadowMemoryCandidate> {
+    return apiRequest(`/admin/memory/staging/candidates/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
   },
-  async getMemoryScopeProposals(status: 'pending' | 'needs_review' | 'awaiting_term' | 'approved' | 'rejected' = 'pending', params: { limit?: number; offset?: number } = {}): Promise<MemoryScopeProposalAdminItem[]> {
+  async getMemoryScopeProposals(
+    status:
+      | 'pending'
+      | 'needs_review'
+      | 'awaiting_term'
+      | 'approved'
+      | 'rejected' = 'pending',
+    params: { limit?: number; offset?: number } = {}
+  ): Promise<MemoryScopeProposalAdminItem[]> {
     const search = new URLSearchParams({ status });
     if (params.limit !== undefined) search.set('limit', String(params.limit));
-    if (params.offset !== undefined) search.set('offset', String(params.offset));
-    return apiRequest(`/admin/memory/staging/scope-proposals?${search.toString()}`);
+    if (params.offset !== undefined)
+      search.set('offset', String(params.offset));
+    return apiRequest(
+      `/admin/memory/staging/scope-proposals?${search.toString()}`
+    );
   },
-  async approveMemoryScopeProposal(id: string, reason?: string): Promise<MemoryScopeProposalAdminItem> {
-    return apiRequest(`/admin/memory/staging/scope-proposals/${id}/approve`, { method: 'POST', body: JSON.stringify({ reason }) });
+  async approveMemoryScopeProposal(
+    id: string,
+    reason?: string
+  ): Promise<MemoryScopeProposalAdminItem> {
+    return apiRequest(`/admin/memory/staging/scope-proposals/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
   },
-  async rejectMemoryScopeProposal(id: string, reason: string): Promise<MemoryScopeProposalAdminItem> {
-    return apiRequest(`/admin/memory/staging/scope-proposals/${id}/reject`, { method: 'POST', body: JSON.stringify({ reason }) });
+  async rejectMemoryScopeProposal(
+    id: string,
+    reason: string
+  ): Promise<MemoryScopeProposalAdminItem> {
+    return apiRequest(`/admin/memory/staging/scope-proposals/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
   },
   // Users
   async getUsers(
@@ -810,14 +1011,17 @@ export const adminApi = {
   ): Promise<AuditLogListResponse> {
     const searchParams = new URLSearchParams();
     if (params.page) searchParams.set('page', String(params.page));
-    if (params.page_size) searchParams.set('page_size', String(params.page_size));
+    if (params.page_size)
+      searchParams.set('page_size', String(params.page_size));
     if (params.user_id) searchParams.set('user_id', params.user_id);
     if (params.action) searchParams.set('action', params.action);
     if (params.status) searchParams.set('status', params.status);
     if (params.from_date) searchParams.set('from_date', params.from_date);
     if (params.to_date) searchParams.set('to_date', params.to_date);
 
-    const response = await apiRequest<AuditLogListResponse>(`/admin/audit-logs?${searchParams.toString()}`);
+    const response = await apiRequest<AuditLogListResponse>(
+      `/admin/audit-logs?${searchParams.toString()}`
+    );
     return response;
   },
 
@@ -844,8 +1048,8 @@ export const adminApi = {
   // Models (New Architecture)
   async getModels(
     params: {
-      type?: string;          // Changed: modality → type
-      status?: string;        // Changed: state → status
+      type?: string; // Changed: modality → type
+      status?: string; // Changed: state → status
       enabled_only?: boolean; // New
       search?: string;
       page?: number;
@@ -887,7 +1091,10 @@ export const adminApi = {
     });
   },
 
-  async healthCheckModel(id: string, force = false): Promise<HealthCheckResponse> {
+  async healthCheckModel(
+    id: string,
+    force = false
+  ): Promise<HealthCheckResponse> {
     return apiRequest(`/admin/models/${id}/health-check`, {
       method: 'POST',
       body: JSON.stringify({ force }),
@@ -900,14 +1107,21 @@ export const adminApi = {
     });
   },
 
-  async probeModelInfo(payload: ModelProbeInfoRequest): Promise<ModelProbeInfoResponse> {
+  async probeModelInfo(
+    payload: ModelProbeInfoRequest
+  ): Promise<ModelProbeInfoResponse> {
     return apiRequest('/admin/models/probe-info', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
-  async verifyModel(id: string): Promise<Model & { manifest?: Record<string, unknown>; resolved_type_from_manifest?: string | null }> {
+  async verifyModel(id: string): Promise<
+    Model & {
+      manifest?: Record<string, unknown>;
+      resolved_type_from_manifest?: string | null;
+    }
+  > {
     return apiRequest(`/admin/models/${id}/verify`, {
       method: 'POST',
     });
@@ -918,20 +1132,26 @@ export const adminApi = {
   },
 
   // Tenants
-  async getTenants(params: {
-    page?: number;
-    size?: number;
-    search?: string;
-    is_active?: boolean;
-    include_deprecated?: boolean;
-  } = {}): Promise<TenantListResponse> {
+  async getTenants(
+    params: {
+      page?: number;
+      size?: number;
+      search?: string;
+      is_active?: boolean;
+      include_deprecated?: boolean;
+    } = {}
+  ): Promise<TenantListResponse> {
     const searchParams = new URLSearchParams();
     if (params.page) searchParams.set('page', String(params.page));
     searchParams.set('size', String(params.size ?? 100));
     if (params.search) searchParams.set('search', params.search);
-    if (params.is_active !== undefined) searchParams.set('is_active', String(params.is_active));
-    if (params.include_deprecated !== undefined) searchParams.set('include_deprecated', String(params.include_deprecated));
-    return apiRequest(`/admin/tenants${searchParams.toString() ? `?${searchParams.toString()}` : ''}`);
+    if (params.is_active !== undefined)
+      searchParams.set('is_active', String(params.is_active));
+    if (params.include_deprecated !== undefined)
+      searchParams.set('include_deprecated', String(params.include_deprecated));
+    return apiRequest(
+      `/admin/tenants${searchParams.toString() ? `?${searchParams.toString()}` : ''}`
+    );
   },
 
   async getTenant(id: string): Promise<Tenant> {
@@ -963,29 +1183,31 @@ export const adminApi = {
     return apiRequest(`/admin/tenants/${id}/models/resolve`);
   },
 
-  async runRagReindexBatch(params: {
-    tenant_id?: string;
-    model_alias?: string;
-    limit?: number;
-    dry_run?: boolean;
-  } = {}): Promise<RagReindexBatchResponse> {
+  async runRagReindexBatch(
+    params: {
+      tenant_id?: string;
+      model_alias?: string;
+      limit?: number;
+      dry_run?: boolean;
+    } = {}
+  ): Promise<RagReindexBatchResponse> {
     const searchParams = new URLSearchParams();
     if (params.tenant_id) searchParams.set('tenant_id', params.tenant_id);
     if (params.model_alias) searchParams.set('model_alias', params.model_alias);
-    if (params.limit !== undefined) searchParams.set('limit', String(params.limit));
-    if (params.dry_run !== undefined) searchParams.set('dry_run', String(params.dry_run));
+    if (params.limit !== undefined)
+      searchParams.set('limit', String(params.limit));
+    if (params.dry_run !== undefined)
+      searchParams.set('dry_run', String(params.dry_run));
     const query = searchParams.toString();
     return apiRequest(`/admin/rag/reindex/run${query ? `?${query}` : ''}`, {
       method: 'POST',
     });
   },
-
 };
 
 // Token scopes configuration
 
 // Role hierarchy for scope expansion
-
 
 // ─── Platform Settings ─────────────────────────────────────────────────────
 
@@ -1036,10 +1258,10 @@ export interface PlatformSettingsUpdate {
 export const platformSettingsApi = {
   get: (): Promise<PlatformSettings> =>
     apiRequest('/admin/settings', { method: 'GET' }),
-  
+
   update: (data: PlatformSettingsUpdate): Promise<PlatformSettings> =>
-    apiRequest('/admin/settings', { 
-      method: 'PATCH', 
+    apiRequest('/admin/settings', {
+      method: 'PATCH',
       body: JSON.stringify(data),
     }),
 
@@ -1068,22 +1290,58 @@ export interface ActorLimitsResolution {
 }
 
 export const executionLimitsApi = {
-  getRuntime: (): Promise<RuntimeLimits> => apiRequest('/admin/execution-limits/runtime', { method: 'GET' }),
-  updateRuntime: (data: RuntimeLimits): Promise<RuntimeLimits> => apiRequest('/admin/execution-limits/runtime', { method: 'PATCH', body: JSON.stringify(data) }),
-  getAgentDefaults: (): Promise<ActorLimitsResolution> => apiRequest('/admin/execution-limits/defaults/agents', { method: 'GET' }),
-  updateAgentDefaults: (data: ActorLimits): Promise<ActorLimitsResolution> => apiRequest('/admin/execution-limits/defaults/agents', { method: 'PATCH', body: JSON.stringify(data) }),
-  getOrchestratorDefaults: (): Promise<ActorLimitsResolution> => apiRequest('/admin/execution-limits/defaults/orchestrators', { method: 'GET' }),
-  updateOrchestratorDefaults: (data: ActorLimits): Promise<ActorLimitsResolution> => apiRequest('/admin/execution-limits/defaults/orchestrators', { method: 'PATCH', body: JSON.stringify(data) }),
+  getRuntime: (): Promise<RuntimeLimits> =>
+    apiRequest('/admin/execution-limits/runtime', { method: 'GET' }),
+  updateRuntime: (data: RuntimeLimits): Promise<RuntimeLimits> =>
+    apiRequest('/admin/execution-limits/runtime', {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  getAgentDefaults: (): Promise<ActorLimitsResolution> =>
+    apiRequest('/admin/execution-limits/defaults/agents', { method: 'GET' }),
+  updateAgentDefaults: (data: ActorLimits): Promise<ActorLimitsResolution> =>
+    apiRequest('/admin/execution-limits/defaults/agents', {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  getOrchestratorDefaults: (): Promise<ActorLimitsResolution> =>
+    apiRequest('/admin/execution-limits/defaults/orchestrators', {
+      method: 'GET',
+    }),
+  updateOrchestratorDefaults: (
+    data: ActorLimits
+  ): Promise<ActorLimitsResolution> =>
+    apiRequest('/admin/execution-limits/defaults/orchestrators', {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
   getAgent: (agentSlug: string): Promise<ActorLimitsResolution> =>
-    apiRequest(`/admin/execution-limits/agents/${encodeURIComponent(agentSlug)}`, { method: 'GET' }),
-  updateAgent: (agentSlug: string, data: ActorLimits): Promise<ActorLimitsResolution> =>
-    apiRequest(`/admin/execution-limits/agents/${encodeURIComponent(agentSlug)}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    apiRequest(
+      `/admin/execution-limits/agents/${encodeURIComponent(agentSlug)}`,
+      { method: 'GET' }
+    ),
+  updateAgent: (
+    agentSlug: string,
+    data: ActorLimits
+  ): Promise<ActorLimitsResolution> =>
+    apiRequest(
+      `/admin/execution-limits/agents/${encodeURIComponent(agentSlug)}`,
+      { method: 'PATCH', body: JSON.stringify(data) }
+    ),
   getOrchestrator: (role: string): Promise<ActorLimitsResolution> =>
-    apiRequest(`/admin/execution-limits/orchestrators/${encodeURIComponent(role)}`, { method: 'GET' }),
-  updateOrchestrator: (role: string, data: ActorLimits): Promise<ActorLimitsResolution> =>
-    apiRequest(`/admin/execution-limits/orchestrators/${encodeURIComponent(role)}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    apiRequest(
+      `/admin/execution-limits/orchestrators/${encodeURIComponent(role)}`,
+      { method: 'GET' }
+    ),
+  updateOrchestrator: (
+    role: string,
+    data: ActorLimits
+  ): Promise<ActorLimitsResolution> =>
+    apiRequest(
+      `/admin/execution-limits/orchestrators/${encodeURIComponent(role)}`,
+      { method: 'PATCH', body: JSON.stringify(data) }
+    ),
 };
-
 
 export interface AgentRunListItem {
   agent_execution_id: string;
@@ -1130,12 +1388,24 @@ export interface AgentRunDetail {
 }
 
 export const agentRunsApi = {
-  getAssignmentTrace: (id: string): Promise<AgentRunDetail> => apiRequest(`/admin/agent-runs/external-requests/${encodeURIComponent(id)}/trace`, { method: 'GET' }),
-  page: (limit: number, offset: number) => apiRequest<{ items: AgentRunListItem[]; total: number }>('/admin/agent-runs', {
-    query: { limit, offset, paged: true },
-  }),
-  list: (): Promise<AgentRunListItem[]> => apiRequest('/admin/agent-runs', { method: 'GET' }),
-  get: (id: string): Promise<AgentRunDetail> => apiRequest(`/admin/agent-runs/${encodeURIComponent(id)}`, { method: 'GET' }),
+  getAssignmentTrace: (id: string): Promise<AgentRunDetail> =>
+    apiRequest(
+      `/admin/agent-runs/external-requests/${encodeURIComponent(id)}/trace`,
+      { method: 'GET' }
+    ),
+  page: (limit: number, offset: number) =>
+    apiRequest<{ items: AgentRunListItem[]; total: number }>(
+      '/admin/agent-runs',
+      {
+        query: { limit, offset, paged: true },
+      }
+    ),
+  list: (): Promise<AgentRunListItem[]> =>
+    apiRequest('/admin/agent-runs', { method: 'GET' }),
+  get: (id: string): Promise<AgentRunDetail> =>
+    apiRequest(`/admin/agent-runs/${encodeURIComponent(id)}`, {
+      method: 'GET',
+    }),
 };
 
 export interface MemoryJobListItem {
@@ -1158,20 +1428,32 @@ export interface MemoryJobDetail extends MemoryJobListItem {
 }
 
 export const memoryJobsApi = {
-  list: (): Promise<MemoryJobListItem[]> => apiRequest('/admin/memory-jobs', { method: 'GET' }),
-  get: (id: string): Promise<MemoryJobDetail> => apiRequest(`/admin/memory-jobs/${encodeURIComponent(id)}`, { method: 'GET' }),
+  list: (): Promise<MemoryJobListItem[]> =>
+    apiRequest('/admin/memory-jobs', { method: 'GET' }),
+  get: (id: string): Promise<MemoryJobDetail> =>
+    apiRequest(`/admin/memory-jobs/${encodeURIComponent(id)}`, {
+      method: 'GET',
+    }),
   stream: async (id: string, signal?: AbortSignal): Promise<Response> => {
     const { fetchSseWithAuth } = await import('@/shared/api/streamAuth');
-    return fetchSseWithAuth(`/admin/memory-jobs/${encodeURIComponent(id)}/stream`, signal);
+    return fetchSseWithAuth(
+      `/admin/memory-jobs/${encodeURIComponent(id)}/stream`,
+      signal
+    );
   },
 };
 
 export const systemLLMRolesApi = {
   // CRUD operations
   list: (roleType?: SystemLLMRoleType): Promise<SystemLLMRole[]> =>
-    apiRequest(roleType ? `/admin/system-llm-roles?role_type=${roleType}` : '/admin/system-llm-roles', {
-      method: 'GET',
-    }),
+    apiRequest(
+      roleType
+        ? `/admin/system-llm-roles?role_type=${roleType}`
+        : '/admin/system-llm-roles',
+      {
+        method: 'GET',
+      }
+    ),
 
   get: (id: string): Promise<SystemLLMRole> =>
     apiRequest(`/admin/system-llm-roles/${id}`, {
@@ -1205,24 +1487,38 @@ export const systemLLMRolesApi = {
       method: 'POST',
     }),
 
-  updateActive: (roleType: SystemLLMRoleType, data: SystemLLMRoleUpdate): Promise<SystemLLMRole> =>
+  updateActive: (
+    roleType: SystemLLMRoleType,
+    data: SystemLLMRoleUpdate
+  ): Promise<SystemLLMRole> =>
     apiRequest(`/admin/system-llm-roles/active/${roleType}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
     }),
 
-  updateActiveSettings: (roleType: SystemLLMRoleType, data: OrchestratorRoleSettingsUpdate): Promise<OrchestratorRoleSettingsResult> =>
+  updateActiveSettings: (
+    roleType: SystemLLMRoleType,
+    data: OrchestratorRoleSettingsUpdate
+  ): Promise<OrchestratorRoleSettingsResult> =>
     apiRequest(`/admin/system-llm-roles/active/${roleType}/settings`, {
       method: 'PATCH',
       body: JSON.stringify(data),
     }),
 
-  fillActivePromptDefaults: (roleType: SystemLLMRoleType): Promise<SystemLLMRole> =>
-    apiRequest(`/admin/system-llm-roles/active/${roleType}/fill-prompt-defaults`, {
-      method: 'POST',
-    }),
+  fillActivePromptDefaults: (
+    roleType: SystemLLMRoleType
+  ): Promise<SystemLLMRole> =>
+    apiRequest(
+      `/admin/system-llm-roles/active/${roleType}/fill-prompt-defaults`,
+      {
+        method: 'POST',
+      }
+    ),
 
-  ensureDefaults: (): Promise<{ message: string; roles: Record<string, string> }> =>
+  ensureDefaults: (): Promise<{
+    message: string;
+    roles: Record<string, string>;
+  }> =>
     apiRequest('/admin/system-llm-roles/ensure-defaults', {
       method: 'POST',
     }),

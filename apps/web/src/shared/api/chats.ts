@@ -86,10 +86,21 @@ export interface ActiveChatRun {
   turn_id: string;
   status: 'queued' | 'running' | 'waiting_timer';
   user_message_id: string | null;
-  stage?: 'preparing' | 'planning' | 'executing' | 'synthesizing' | 'finalizing' | null;
+  stage?:
+    | 'preparing'
+    | 'planning'
+    | 'executing'
+    | 'synthesizing'
+    | 'finalizing'
+    | null;
   activity?: {
     run_id: string;
-    stage: 'preparing' | 'planning' | 'executing' | 'synthesizing' | 'finalizing';
+    stage:
+      | 'preparing'
+      | 'planning'
+      | 'executing'
+      | 'synthesizing'
+      | 'finalizing';
     action: string;
     description: string;
     outcome?: string | null;
@@ -143,7 +154,8 @@ export function attachChatRun(
 
 export function stopChatRun(chatId: string, runId: string) {
   return apiRequest<{ run_id: string; accepted: boolean }>(
-    `/chats/${chatId}/runs/${runId}/cancel`, { method: 'POST' }
+    `/chats/${chatId}/runs/${runId}/cancel`,
+    { method: 'POST' }
   );
 }
 

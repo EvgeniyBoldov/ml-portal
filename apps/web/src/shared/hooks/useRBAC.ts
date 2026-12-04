@@ -1,7 +1,11 @@
 import { useAuth } from './useAuth';
 
 export type UserRole = 'admin' | 'editor' | 'reader';
-export type UserScope = 'rag:read' | 'rag:write' | 'admin:users' | 'admin:tenants';
+export type UserScope =
+  | 'rag:read'
+  | 'rag:write'
+  | 'admin:users'
+  | 'admin:tenants';
 
 /**
  * useRBAC - Role-Based Access Control

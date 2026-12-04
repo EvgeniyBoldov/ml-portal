@@ -4,7 +4,10 @@
  */
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useSandboxSessions, useDeleteSession } from '../hooks/useSandboxSession';
+import {
+  useSandboxSessions,
+  useDeleteSession,
+} from '../hooks/useSandboxSession';
 import type { SandboxSessionListItem } from '../types';
 import {
   Badge,
@@ -19,7 +22,9 @@ import styles from './SandboxListPage.module.css';
 
 export default function SandboxListPage() {
   const navigate = useNavigate();
-  const { data: sessions = [], isLoading } = useSandboxSessions({ status: 'active' });
+  const { data: sessions = [], isLoading } = useSandboxSessions({
+    status: 'active',
+  });
   const deleteSession = useDeleteSession();
   const { showToast } = useToast();
   const [deleteId, setDeleteId] = useState<string | null>(null);
@@ -45,16 +50,19 @@ export default function SandboxListPage() {
       key: 'name',
       label: 'НАЗВАНИЕ',
       sortable: true,
-      render: (row) => <span className={styles['session-name']}>{row.name}</span>,
+      render: row => <span className={styles['session-name']}>{row.name}</span>,
     },
     {
       key: 'owner_name',
       label: 'ВЛАДЕЛЕЦ',
-      render: (row) => {
+      render: row => {
         const ownerName = row.owner_name?.trim();
-        const ownerEmail = row.owner_email !== 'unknown' ? row.owner_email : null;
-        const ownerLabel = ownerName || ownerEmail || 'Неизвестный пользователь';
-        const fallbackId = !ownerName && !ownerEmail ? row.owner_id.slice(0, 8) : null;
+        const ownerEmail =
+          row.owner_email !== 'unknown' ? row.owner_email : null;
+        const ownerLabel =
+          ownerName || ownerEmail || 'Неизвестный пользователь';
+        const fallbackId =
+          !ownerName && !ownerEmail ? row.owner_id.slice(0, 8) : null;
 
         return (
           <div className={styles['owner-cell']} title={row.owner_id}>
@@ -62,7 +70,9 @@ export default function SandboxListPage() {
             {ownerName && ownerEmail && ownerEmail !== ownerName && (
               <span className={styles['owner-email']}>{ownerEmail}</span>
             )}
-            {fallbackId && <span className={styles['owner-email']}>ID {fallbackId}</span>}
+            {fallbackId && (
+              <span className={styles['owner-email']}>ID {fallbackId}</span>
+            )}
           </div>
         );
       },
@@ -70,7 +80,7 @@ export default function SandboxListPage() {
     {
       key: 'status',
       label: 'СТАТУС',
-      render: (row) => (
+      render: row => (
         <Badge tone={row.status === 'active' ? 'success' : 'neutral'}>
           {row.status === 'active' ? 'Активна' : 'Архив'}
         </Badge>
@@ -79,17 +89,17 @@ export default function SandboxListPage() {
     {
       key: 'overrides_count',
       label: 'ОВЕРРАЙДЫ',
-      render: (row) => row.overrides_count,
+      render: row => row.overrides_count,
     },
     {
       key: 'runs_count',
       label: 'ЗАПУСКИ',
-      render: (row) => row.runs_count,
+      render: row => row.runs_count,
     },
     {
       key: 'expires_at',
       label: 'ИСТЕКАЕТ',
-      render: (row) => (
+      render: row => (
         <span className={styles['meta-label']}>
           {new Date(row.expires_at).toLocaleDateString('ru-RU')}
         </span>
@@ -98,12 +108,12 @@ export default function SandboxListPage() {
     {
       key: 'actions',
       label: 'ДЕЙСТВИЯ',
-      render: (row) => (
+      render: row => (
         <div className={styles.actions}>
           <Button
             size="sm"
             variant="ghost"
-            onClick={(event) => {
+            onClick={event => {
               event.stopPropagation();
               navigate(`/sandbox/${row.id}`);
             }}
@@ -113,7 +123,7 @@ export default function SandboxListPage() {
           <Button
             size="sm"
             variant="ghost"
-            onClick={(event) => {
+            onClick={event => {
               event.stopPropagation();
               setDeleteId(row.id);
             }}
@@ -149,7 +159,7 @@ export default function SandboxListPage() {
             keyField="id"
             paginated
             pageSize={20}
-            onRowClick={(row) => navigate(`/sandbox/${row.id}`)}
+            onRowClick={row => navigate(`/sandbox/${row.id}`)}
             emptyText="Активных сессий нет. Создайте сессию, чтобы начать тестирование агентов."
           />
         </Tab>

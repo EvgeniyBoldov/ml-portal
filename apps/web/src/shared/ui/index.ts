@@ -26,7 +26,11 @@ export { AdminPage } from './AdminPage';
 
 // DataTable
 export { default as DataTable } from './DataTable/DataTable';
-export type { DataTableColumn, DataTableProps, DataTableFilterValue } from './DataTable/DataTable';
+export type {
+  DataTableColumn,
+  DataTableProps,
+  DataTableFilterValue,
+} from './DataTable/DataTable';
 
 // TableHeader
 
@@ -67,7 +71,6 @@ export type {
 } from './GridLayout';
 
 // EntityField
-
 
 // AI Generate
 

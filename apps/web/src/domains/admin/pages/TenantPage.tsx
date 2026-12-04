@@ -1,6 +1,6 @@
 /**
  * TenantPage - Admin page for managing Tenants
- * 
+ *
  * Uses Block + GridLayout system for structured layout.
  * Data flows: API types → formData state → Block fields.
  * No mappers, no intermediate interfaces.
@@ -8,10 +8,21 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { useTenant, useModels, useCreateTenant, useUpdateTenant, useUsers } from '@shared/api/hooks/useAdmin';
+import {
+  useTenant,
+  useModels,
+  useCreateTenant,
+  useUpdateTenant,
+  useUsers,
+} from '@shared/api/hooks/useAdmin';
 import { qk } from '@shared/api/keys';
 import { useErrorToast, useSuccessToast } from '@/shared/ui/Toast';
-import { EntityPageV2, Tab, type BreadcrumbItem, type EntityPageMode } from '@/shared/ui/EntityPage';
+import {
+  EntityPageV2,
+  Tab,
+  type BreadcrumbItem,
+  type EntityPageMode,
+} from '@/shared/ui/EntityPage';
 import { buildEntityCrudActions } from '@/shared/ui/EntityPage/entityCrudActions';
 import { Block, type FieldConfig } from '@/shared/ui/GridLayout';
 import { LifecycleDeleteDialog } from '@/shared/ui';
@@ -21,7 +32,9 @@ import type { TenantCreate } from '@shared/api/tenant';
 import { CredentialsPanel } from '@/shared/ui';
 import MultiSelectTagPicker from '@/shared/ui/MultiSelectTagPicker/MultiSelectTagPicker';
 
-type TenantFormData = Partial<TenantCreate & { is_default?: boolean; tenant_admin_user_ids?: string[] }>;
+type TenantFormData = Partial<
+  TenantCreate & { is_default?: boolean; tenant_admin_user_ids?: string[] }
+>;
 
 /* ─── Field configs ─── */
 
@@ -59,7 +72,12 @@ const EMBEDDING_FIELDS: FieldConfig[] = [
 
 const META_FIELDS: FieldConfig[] = [
   { key: 'id', type: 'code', label: 'ID', editable: false },
-  { key: 'is_default', type: 'boolean', label: 'Рабочая группа по умолчанию', editable: false },
+  {
+    key: 'is_default',
+    type: 'boolean',
+    label: 'Рабочая группа по умолчанию',
+    editable: false,
+  },
   { key: 'created_at', type: 'date', label: 'Создан', editable: false },
   { key: 'updated_at', type: 'date', label: 'Обновлен', editable: false },
 ];
@@ -76,7 +94,9 @@ function TenantPage() {
 
   const isNew = !id || id === 'new';
   const modeParam = searchParams.get('mode');
-  const mode: EntityPageMode = isNew ? 'create' : (modeParam as EntityPageMode) || 'view';
+  const mode: EntityPageMode = isNew
+    ? 'create'
+    : (modeParam as EntityPageMode) || 'view';
 
   const [formData, setFormData] = useState<TenantFormData>({
     name: '',
@@ -97,7 +117,9 @@ function TenantPage() {
   useEffect(() => {
     if (usersQuery.hasNextPage) void usersQuery.fetchNextPage();
   }, [usersQuery.hasNextPage, usersQuery.fetchNextPage]);
-  const tenantUsers = (usersQuery.data?.pages.flatMap(page => page.users) ?? []).filter(user => user.tenant_id === id);
+  const tenantUsers = (
+    usersQuery.data?.pages.flatMap(page => page.users) ?? []
+  ).filter(user => user.tenant_id === id);
 
   // ─── Sync form ←→ API ───
   useEffect(() => {
@@ -189,16 +211,22 @@ function TenantPage() {
   ];
 
   // ─── Derived data for blocks ───
-  const infoData = mode === 'edit' ? formData : {
-    name: tenant?.name || '',
-    description: tenant?.description || '',
-    is_default: Boolean(tenant?.is_default),
-    tenant_admin_user_ids: tenant?.tenant_admin_user_ids ?? [],
-  };
+  const infoData =
+    mode === 'edit'
+      ? formData
+      : {
+          name: tenant?.name || '',
+          description: tenant?.description || '',
+          is_default: Boolean(tenant?.is_default),
+          tenant_admin_user_ids: tenant?.tenant_admin_user_ids ?? [],
+        };
 
-  const embeddingData = mode === 'edit' ? formData : {
-    extra_embed_model: tenant?.extra_embed_model || '',
-  };
+  const embeddingData =
+    mode === 'edit'
+      ? formData
+      : {
+          extra_embed_model: tenant?.extra_embed_model || '',
+        };
 
   const metaData = {
     id: tenant?.id || '',
@@ -210,12 +238,14 @@ function TenantPage() {
   // Options for embedding models
   const models = modelsData?.items ?? [];
   const embeddingModels = models.filter(
-    (m) => m.type === 'embedding' && (m.status === 'available' || m.status === 'deprecated')
+    m =>
+      m.type === 'embedding' &&
+      (m.status === 'available' || m.status === 'deprecated')
   );
-  
+
   const embeddingOptions = [
     { value: '', label: '— Не выбрана —' },
-    ...embeddingModels.map((m) => ({
+    ...embeddingModels.map(m => ({
       value: m.alias,
       label: `${m.name} (${m.alias})${m.status === 'deprecated' ? ' (устарела)' : ''}`,
     })),
@@ -250,7 +280,11 @@ function TenantPage() {
           value: user.id,
           label: user.full_name || user.login,
         }))}
-        value={Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []}
+        value={
+          Array.isArray(value)
+            ? value.filter((item): item is string => typeof item === 'string')
+            : []
+        }
         hideLabel
         readOnly={!editable}
         emptyMessage="Администраторы не назначены"
@@ -260,8 +294,12 @@ function TenantPage() {
       />
     ),
   };
-  const infoFieldsCreate: FieldConfig[] = infoFieldsWithStatus.filter((field) => field.key !== 'is_default');
-  const embeddingFieldsFull: FieldConfig[] = [{ ...EMBEDDING_FIELDS[0], options: embeddingOptions }];
+  const infoFieldsCreate: FieldConfig[] = infoFieldsWithStatus.filter(
+    field => field.key !== 'is_default'
+  );
+  const embeddingFieldsFull: FieldConfig[] = [
+    { ...EMBEDDING_FIELDS[0], options: embeddingOptions },
+  ];
 
   // ─── Create mode ───
   if (isNew) {
@@ -342,7 +380,13 @@ function TenantPage() {
             iconVariant="info"
             width="1/2"
             fields={infoFieldsWithStatus}
-            data={{ ...infoData, is_active: mode === 'edit' ? formData.is_active : (tenant?.is_active || false) }}
+            data={{
+              ...infoData,
+              is_active:
+                mode === 'edit'
+                  ? formData.is_active
+                  : tenant?.is_active || false,
+            }}
             editable={mode === 'edit'}
             onChange={handleFieldChange}
           />
@@ -353,7 +397,11 @@ function TenantPage() {
             iconVariant="info"
             width="1/2"
             fields={[tenantAdminField]}
-            data={mode === 'edit' ? formData : { tenant_admin_user_ids: tenant?.tenant_admin_user_ids ?? [] }}
+            data={
+              mode === 'edit'
+                ? formData
+                : { tenant_admin_user_ids: tenant?.tenant_admin_user_ids ?? [] }
+            }
             editable={mode === 'edit'}
             onChange={handleFieldChange}
           />
@@ -380,19 +428,15 @@ function TenantPage() {
         </Tab>
 
         {!isNew && (
-        <Tab title="Credentials" layout="full" id="credentials">
-          <CredentialsPanel mode="readonly-owner" ownerTenantId={id} />
-        </Tab>
+          <Tab title="Credentials" layout="full" id="credentials">
+            <CredentialsPanel mode="readonly-owner" ownerTenantId={id} />
+          </Tab>
         )}
 
         {!isNew && (
-        <Tab 
-          title="RBAC правила" 
-          layout="full"
-          id="rbac"
-        >
+          <Tab title="RBAC правила" layout="full" id="rbac">
             <RBACRulesTable mode="tenant" ownerId={id} />
-        </Tab>
+          </Tab>
         )}
       </EntityPageV2>
 
@@ -404,7 +448,9 @@ function TenantPage() {
         onCancel={() => setShowDeleteConfirm(false)}
         onSuccess={() => {
           queryClient.invalidateQueries({ queryKey: qk.admin.tenants.all() });
-          queryClient.invalidateQueries({ queryKey: qk.admin.tenants.detail(id || '') });
+          queryClient.invalidateQueries({
+            queryKey: qk.admin.tenants.detail(id || ''),
+          });
           showSuccess('Операция удаления выполнена');
           setShowDeleteConfirm(false);
           navigate('/admin/tenants');
@@ -419,7 +465,9 @@ function TenantPage() {
         onCancel={() => setShowRestoreConfirm(false)}
         onSuccess={() => {
           queryClient.invalidateQueries({ queryKey: qk.admin.tenants.all() });
-          queryClient.invalidateQueries({ queryKey: qk.admin.tenants.detail(id || '') });
+          queryClient.invalidateQueries({
+            queryKey: qk.admin.tenants.detail(id || ''),
+          });
           showSuccess('Рабочая группа восстановлена');
           setShowRestoreConfirm(false);
         }}

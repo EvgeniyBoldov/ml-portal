@@ -32,8 +32,12 @@ export interface TemplateStatusGraphModel {
   }>;
 }
 
-export function buildTemplateFallbackGraph(row: CollectionTemplate): TemplateStatusGraphModel {
-  const status = String(row.runtime_status ?? row.status ?? 'uploaded').toLowerCase();
+export function buildTemplateFallbackGraph(
+  row: CollectionTemplate
+): TemplateStatusGraphModel {
+  const status = String(
+    row.runtime_status ?? row.status ?? 'uploaded'
+  ).toLowerCase();
   const schemaDone = Boolean(row.template_schema);
   const descriptionDone = Boolean(row.description);
   const approvalDone = status === 'ready' || status === 'archived';
@@ -50,19 +54,46 @@ export function buildTemplateFallbackGraph(row: CollectionTemplate): TemplateSta
     template_schema: row.template_schema,
     stages: [
       { key: 'uploaded', label: 'Загружен', state: 'completed' },
-      { key: 'schema', label: 'Чтение схемы', state: schemaDone ? 'completed' : 'pending' },
-      { key: 'description', label: 'Создание описания', state: descriptionDone ? 'completed' : 'pending' },
-      { key: 'approval', label: 'Утверждение', state: approvalDone ? 'completed' : 'pending' },
-      { key: 'vectorization', label: 'Векторизация', state: vectorDone ? 'completed' : 'pending' },
-      { key: 'indexing', label: 'Индексация', state: vectorDone ? 'completed' : 'pending' },
-      { key: 'ready', label: 'Готово', state: status === 'ready' || status === 'archived' ? 'completed' : 'pending' },
+      {
+        key: 'schema',
+        label: 'Чтение схемы',
+        state: schemaDone ? 'completed' : 'pending',
+      },
+      {
+        key: 'description',
+        label: 'Создание описания',
+        state: descriptionDone ? 'completed' : 'pending',
+      },
+      {
+        key: 'approval',
+        label: 'Утверждение',
+        state: approvalDone ? 'completed' : 'pending',
+      },
+      {
+        key: 'vectorization',
+        label: 'Векторизация',
+        state: vectorDone ? 'completed' : 'pending',
+      },
+      {
+        key: 'indexing',
+        label: 'Индексация',
+        state: vectorDone ? 'completed' : 'pending',
+      },
+      {
+        key: 'ready',
+        label: 'Готово',
+        state:
+          status === 'ready' || status === 'archived' ? 'completed' : 'pending',
+      },
     ],
   };
 }
 
-export function adaptTemplateStatusGraphToFlowModel(graph: TemplateStatusGraphModel): FlowGraphModel {
+export function adaptTemplateStatusGraphToFlowModel(
+  graph: TemplateStatusGraphModel
+): FlowGraphModel {
   return {
-    pipeline: (graph.stages ?? []).map((stage) => ({
+    pipeline: (graph.stages ?? []).map(stage => ({
       key: stage.key,
       label: stage.label,
       status: getDisplayStatus(stage.state),

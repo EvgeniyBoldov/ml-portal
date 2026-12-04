@@ -18,7 +18,9 @@ const IGNORE_KEYS = new Set(['kind', 'rationale']);
 const DEBOUNCE_MS = 150;
 
 function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 }
 
 function asStringArray(value: unknown): string[] {
@@ -27,14 +29,16 @@ function asStringArray(value: unknown): string[] {
 }
 
 function hasTrackableShape(schema: Record<string, unknown>): boolean {
-  return Boolean(schema.properties) || Boolean(schema.oneOf) || Boolean(schema.items);
+  return (
+    Boolean(schema.properties) || Boolean(schema.oneOf) || Boolean(schema.items)
+  );
 }
 
 function collectTrackableFields(
   schema: Record<string, unknown>,
   basePath = '',
   inheritedRequired = false,
-  depth = 0,
+  depth = 0
 ): TrackableField[] {
   if (depth > 4) return [];
   const fields: TrackableField[] = [];
@@ -46,7 +50,9 @@ function collectTrackableFields(
     const subSchema = asRecord(rawValue);
     const path = basePath ? `${basePath}.${key}` : key;
     const required = inheritedRequired || requiredSet.has(key);
-    const conditional = typeof subSchema.x_when === 'string' && subSchema.x_when.trim().length > 0;
+    const conditional =
+      typeof subSchema.x_when === 'string' &&
+      subSchema.x_when.trim().length > 0;
     const hasChildren = hasTrackableShape(subSchema);
 
     if ((required || conditional) && !IGNORE_KEYS.has(key)) {
@@ -54,21 +60,26 @@ function collectTrackableFields(
     }
 
     if (hasChildren) {
-      fields.push(...collectTrackableFields(subSchema, path, required, depth + 1));
+      fields.push(
+        ...collectTrackableFields(subSchema, path, required, depth + 1)
+      );
     }
 
     const items = asRecord(subSchema.items);
     if (Object.keys(items).length > 0) {
       const itemPath = `${path}[]`;
       const itemRequired = inheritedRequired || requiredSet.has(key);
-      const itemConditional = typeof items.x_when === 'string' && items.x_when.trim().length > 0;
+      const itemConditional =
+        typeof items.x_when === 'string' && items.x_when.trim().length > 0;
 
       if ((itemRequired || itemConditional) && !IGNORE_KEYS.has(key)) {
         fields.push({ path: itemPath, name: key });
       }
 
       if (hasTrackableShape(items)) {
-        fields.push(...collectTrackableFields(items, itemPath, itemRequired, depth + 1));
+        fields.push(
+          ...collectTrackableFields(items, itemPath, itemRequired, depth + 1)
+        );
       }
     }
   }
@@ -82,7 +93,9 @@ function collectTrackableFields(
       const subSchema = asRecord(rawValue);
       const path = basePath ? `${basePath}.${key}` : key;
       const required = variantRequiredSet.has(key);
-      const conditional = typeof subSchema.x_when === 'string' && subSchema.x_when.trim().length > 0;
+      const conditional =
+        typeof subSchema.x_when === 'string' &&
+        subSchema.x_when.trim().length > 0;
       const hasChildren = hasTrackableShape(subSchema);
 
       if ((required || conditional) && !IGNORE_KEYS.has(key)) {
@@ -90,21 +103,26 @@ function collectTrackableFields(
       }
 
       if (hasChildren) {
-        fields.push(...collectTrackableFields(subSchema, path, required, depth + 1));
+        fields.push(
+          ...collectTrackableFields(subSchema, path, required, depth + 1)
+        );
       }
 
       const items = asRecord(subSchema.items);
       if (Object.keys(items).length > 0) {
         const itemPath = `${path}[]`;
         const itemRequired = required;
-        const itemConditional = typeof items.x_when === 'string' && items.x_when.trim().length > 0;
+        const itemConditional =
+          typeof items.x_when === 'string' && items.x_when.trim().length > 0;
 
         if ((itemRequired || itemConditional) && !IGNORE_KEYS.has(key)) {
           fields.push({ path: itemPath, name: key });
         }
 
         if (hasTrackableShape(items)) {
-          fields.push(...collectTrackableFields(items, itemPath, itemRequired, depth + 1));
+          fields.push(
+            ...collectTrackableFields(items, itemPath, itemRequired, depth + 1)
+          );
         }
       }
     }
@@ -117,12 +135,14 @@ function matchesText(text: string, field: TrackableField): boolean {
   const needle = field.name.toLowerCase();
   const haystack = text.toLowerCase();
   if (!needle) return false;
-  return haystack.includes(needle) || haystack.includes(field.path.toLowerCase());
+  return (
+    haystack.includes(needle) || haystack.includes(field.path.toLowerCase())
+  );
 }
 
 export function useLiveCoverage(
   text: string,
-  outputContract: ResponseContract | null,
+  outputContract: ResponseContract | null
 ): CoverageResult {
   const [debouncedText, setDebouncedText] = useState(text);
 
@@ -132,7 +152,11 @@ export function useLiveCoverage(
   }, [text]);
 
   return useMemo(() => {
-    if (!outputContract || outputContract.format !== 'json' || !outputContract.schema) {
+    if (
+      !outputContract ||
+      outputContract.format !== 'json' ||
+      !outputContract.schema
+    ) {
       return {
         coverageMap: new Map<string, boolean>(),
         coveredCount: 0,

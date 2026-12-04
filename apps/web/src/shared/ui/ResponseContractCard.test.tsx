@@ -13,7 +13,10 @@ describe('ResponseContractCard', () => {
             properties: {
               kind: { type: 'string' },
               rationale: { type: 'string' },
-              agent_slug: { type: ['string', 'null'], x_when: 'kind=call_agent' },
+              agent_slug: {
+                type: ['string', 'null'],
+                x_when: 'kind=call_agent',
+              },
             },
             oneOf: [
               {
@@ -30,12 +33,14 @@ describe('ResponseContractCard', () => {
         }}
         rulesText="use kind"
         outputRequirementsText=""
-      />,
+      />
     );
 
     expect(screen.getByText(/format:/)).toBeInTheDocument();
     expect(screen.getByText(/описано: 1 \/ 3/)).toBeInTheDocument();
-    expect(screen.getByText(/не описано: rationale, agent_slug/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/не описано: rationale, agent_slug/)
+    ).toBeInTheDocument();
     expect(screen.getByText('field')).toBeInTheDocument();
     expect(screen.getByText('condition')).toBeInTheDocument();
     expect(screen.getAllByText('kind').length).toBeGreaterThan(0);
@@ -48,7 +53,9 @@ describe('ResponseContractCard', () => {
     expect(screen.getByText('coverage')).toBeInTheDocument();
     expect(screen.getByText(/missing: agent_slug/)).toBeInTheDocument();
     expect(screen.getByText('contract health:')).toBeInTheDocument();
-    expect(screen.getByText(/required fields not described: rationale, agent_slug/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/required fields not described: rationale, agent_slug/)
+    ).toBeInTheDocument();
     expect(screen.getByText(/no examples/)).toBeInTheDocument();
   });
 
@@ -77,7 +84,7 @@ describe('ResponseContractCard', () => {
           examples: [],
           failure_policy: { on_invalid: 'retry' },
         }}
-      />,
+      />
     );
 
     expect(screen.getByText('facts')).toBeInTheDocument();
@@ -96,7 +103,7 @@ describe('ResponseContractCard', () => {
           examples: [],
           failure_policy: { on_invalid: 'accept' },
         }}
-      />,
+      />
     );
 
     expect(screen.getByText(/plain_text/)).toBeInTheDocument();

@@ -20,14 +20,18 @@ const plannerContract: ResponseContract = {
 
 describe('responseContractCoverage', () => {
   it('extracts json property keys', () => {
-    expect(extractContractKeys(plannerContract)).toEqual(['kind', 'rationale', 'agent_slug']);
+    expect(extractContractKeys(plannerContract)).toEqual([
+      'kind',
+      'rationale',
+      'agent_slug',
+    ]);
   });
 
   it('builds described and missing key lists', () => {
     const coverage = buildCoverage(
       plannerContract,
       'Use kind and rationale fields',
-      'agent_slug is optional',
+      'agent_slug is optional'
     );
     expect(coverage.described).toEqual(['kind', 'rationale', 'agent_slug']);
     expect(coverage.missing).toEqual([]);
@@ -48,4 +52,3 @@ describe('responseContractCoverage', () => {
     expect(coverage.missing).toEqual([]);
   });
 });
-

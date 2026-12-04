@@ -1,15 +1,17 @@
-import DataTable, { type DataTableColumn } from '@/shared/ui/DataTable/DataTable';
+import DataTable, {
+  type DataTableColumn,
+} from '@/shared/ui/DataTable/DataTable';
 
 const SQL_DATA_COLUMNS: DataTableColumn<Record<string, unknown>>[] = [
   {
     key: 'table_name',
     label: 'Таблица',
-    render: (row) => <code>{String(row.table_name ?? '—')}</code>,
+    render: row => <code>{String(row.table_name ?? '—')}</code>,
   },
   {
     key: 'schema_columns',
     label: 'Колонок в схеме',
-    render: (row) => {
+    render: row => {
       const schema = row.table_schema as Record<string, unknown> | undefined;
       const props = (schema?.properties ?? {}) as Record<string, unknown>;
       return Object.keys(props).length;
@@ -18,10 +20,12 @@ const SQL_DATA_COLUMNS: DataTableColumn<Record<string, unknown>>[] = [
   {
     key: 'table_schema',
     label: 'Схема',
-    render: (row) => {
+    render: row => {
       const schema = row.table_schema ?? {};
       return (
-        <pre style={{ margin: 0, maxHeight: 140, overflow: 'auto', fontSize: 12 }}>
+        <pre
+          style={{ margin: 0, maxHeight: 140, overflow: 'auto', fontSize: 12 }}
+        >
           {JSON.stringify(schema, null, 2)}
         </pre>
       );
@@ -49,8 +53,10 @@ export function SqlCatalogDataTable({
       keyField="id"
       selectable
       selectedKeys={selectedRowIds as Set<string | number> | undefined}
-      onSelectionChange={(keys) => {
-        const normalized = new Set<string>(Array.from(keys).map((key) => String(key)));
+      onSelectionChange={keys => {
+        const normalized = new Set<string>(
+          Array.from(keys).map(key => String(key))
+        );
         onSelectionChange?.(normalized);
       }}
       loading={loading}

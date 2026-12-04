@@ -12,7 +12,13 @@ type Props = {
   lockedKeys?: string[];
 };
 
-export function MemoryScopeSelect({ value, onChange, disabled, readOnly, lockedKeys = [] }: Props) {
+export function MemoryScopeSelect({
+  value,
+  onChange,
+  disabled,
+  readOnly,
+  lockedKeys = [],
+}: Props) {
   const catalog = useQuery({
     queryKey: qk.memory.scopeCatalog(),
     queryFn: memoryScopesApi.list,
@@ -20,8 +26,12 @@ export function MemoryScopeSelect({ value, onChange, disabled, readOnly, lockedK
     gcTime: 5 * 60_000,
     retry: 1,
   });
-  const scopes = (catalog.data ?? []).filter(scope => scope.scope_type === 'project');
-  const selectedScopes = value.map(key => scopes.find(scope => scope.key === key));
+  const scopes = (catalog.data ?? []).filter(
+    scope => scope.scope_type === 'project'
+  );
+  const selectedScopes = value.map(key =>
+    scopes.find(scope => scope.key === key)
+  );
   const missing = value.filter((_, index) => !selectedScopes[index]);
   const options = [
     ...scopes.map(scope => ({
@@ -29,20 +39,45 @@ export function MemoryScopeSelect({ value, onChange, disabled, readOnly, lockedK
       label: scope.name,
       search: `${scope.key} ${scope.aliases.join(' ')}`,
     })),
-    ...missing.map(key => ({ value: key, label: `Недоступный скоуп · ${key}`, search: key })),
+    ...missing.map(key => ({
+      value: key,
+      label: `Недоступный скоуп · ${key}`,
+      search: key,
+    })),
   ];
 
   if (catalog.isLoading) return <span role="status">Загрузка скоупов…</span>;
-  if (catalog.isError) return <span role="alert">Не удалось загрузить скоупы. <Button variant="ghost" size="sm" onClick={() => void catalog.refetch()}>Повторить</Button></span>;
-  if (readOnly) return <span>{value.map((key, index) => selectedScopes[index]?.name ?? key).join(', ') || 'Не выбраны'}</span>;
+  if (catalog.isError)
+    return (
+      <span role="alert">
+        Не удалось загрузить скоупы.{' '}
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => void catalog.refetch()}
+        >
+          Повторить
+        </Button>
+      </span>
+    );
+  if (readOnly)
+    return (
+      <span>
+        {value
+          .map((key, index) => selectedScopes[index]?.name ?? key)
+          .join(', ') || 'Не выбраны'}
+      </span>
+    );
 
-  return <MultiSelectTagPicker
-    label="Скоупы памяти чатов"
-    hideLabel
-    options={options}
-    value={value}
-    lockedValues={lockedKeys}
-    disabled={disabled}
-    onChange={onChange}
-  />;
+  return (
+    <MultiSelectTagPicker
+      label="Скоупы памяти чатов"
+      hideLabel
+      options={options}
+      value={value}
+      lockedValues={lockedKeys}
+      disabled={disabled}
+      onChange={onChange}
+    />
+  );
 }

@@ -5,16 +5,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   platformSettingsApi,
   executionLimitsApi,
-  
   systemLLMRolesApi,
   type PlatformSettingsUpdate,
-  
-  
-  
-  
-  
-  
-  
   type DocumentMemoryExtractorRoleUpdate,
   type ActorLimits,
   type ActorLimitsResolution,
@@ -34,15 +26,14 @@ export function usePlatformSettings() {
   });
 }
 
-
-
 export function useUpdatePlatformSettings() {
   const queryClient = useQueryClient();
   const showError = useErrorToast();
   const showSuccess = useSuccessToast();
 
   return useMutation({
-    mutationFn: (data: PlatformSettingsUpdate) => platformSettingsApi.update(data),
+    mutationFn: (data: PlatformSettingsUpdate) =>
+      platformSettingsApi.update(data),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: qk.platform.settings() });
       showSuccess('Настройки платформы обновлены');
@@ -80,9 +71,12 @@ export function useUpdatePlatformExecutionLimits() {
   const showSuccess = useSuccessToast();
 
   return useMutation({
-    mutationFn: (data: RuntimeLimits): Promise<RuntimeLimits> => executionLimitsApi.updateRuntime(data),
+    mutationFn: (data: RuntimeLimits): Promise<RuntimeLimits> =>
+      executionLimitsApi.updateRuntime(data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin', 'execution-limits', 'runtime'] });
+      queryClient.invalidateQueries({
+        queryKey: ['admin', 'execution-limits', 'runtime'],
+      });
       showSuccess('Лимиты платформы обновлены');
     },
     onError: (err: Error) => showError(err.message),
@@ -90,26 +84,42 @@ export function useUpdatePlatformExecutionLimits() {
 }
 
 export function useAgentDefaultExecutionLimits() {
-  return useQuery({ queryKey: ['admin', 'execution-limits', 'defaults', 'agents'], queryFn: () => executionLimitsApi.getAgentDefaults(), staleTime: 30_000 });
+  return useQuery({
+    queryKey: ['admin', 'execution-limits', 'defaults', 'agents'],
+    queryFn: () => executionLimitsApi.getAgentDefaults(),
+    staleTime: 30_000,
+  });
 }
 
 export function useUpdateAgentDefaultExecutionLimits() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (data: ActorLimits) => executionLimitsApi.updateAgentDefaults(data),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'execution-limits', 'defaults', 'agents'] }),
+    mutationFn: (data: ActorLimits) =>
+      executionLimitsApi.updateAgentDefaults(data),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: ['admin', 'execution-limits', 'defaults', 'agents'],
+      }),
   });
 }
 
 export function useOrchestratorDefaultExecutionLimits() {
-  return useQuery({ queryKey: ['admin', 'execution-limits', 'defaults', 'orchestrators'], queryFn: () => executionLimitsApi.getOrchestratorDefaults(), staleTime: 30_000 });
+  return useQuery({
+    queryKey: ['admin', 'execution-limits', 'defaults', 'orchestrators'],
+    queryFn: () => executionLimitsApi.getOrchestratorDefaults(),
+    staleTime: 30_000,
+  });
 }
 
 export function useUpdateOrchestratorDefaultExecutionLimits() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (data: ActorLimits) => executionLimitsApi.updateOrchestratorDefaults(data),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['admin', 'execution-limits', 'defaults', 'orchestrators'] }),
+    mutationFn: (data: ActorLimits) =>
+      executionLimitsApi.updateOrchestratorDefaults(data),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: ['admin', 'execution-limits', 'defaults', 'orchestrators'],
+      }),
   });
 }
 
@@ -135,7 +145,9 @@ export function useUpdateAgentExecutionLimits(agentSlug?: string) {
       return executionLimitsApi.updateAgent(agentSlug, data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin', 'execution-limits', 'agent', agentSlug ?? ''] });
+      queryClient.invalidateQueries({
+        queryKey: ['admin', 'execution-limits', 'agent', agentSlug ?? ''],
+      });
       showSuccess('Лимиты агента обновлены');
     },
     onError: (err: Error) => showError(err.message),
@@ -151,18 +163,23 @@ export function useOrchestratorExecutionLimits(role?: string) {
   });
 }
 
-
 export function useUpdateOrchestratorRoleSettings(role: SystemLLMRoleType) {
   const queryClient = useQueryClient();
   const showError = useErrorToast();
   const showSuccess = useSuccessToast();
 
   return useMutation({
-    mutationFn: (data: OrchestratorRoleSettingsUpdate): Promise<OrchestratorRoleSettingsResult> =>
+    mutationFn: (
+      data: OrchestratorRoleSettingsUpdate
+    ): Promise<OrchestratorRoleSettingsResult> =>
       systemLLMRolesApi.updateActiveSettings(role, data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: qk.admin.systemLlmRoles.active(role) });
-      queryClient.invalidateQueries({ queryKey: ['admin', 'execution-limits', 'orchestrator', role] });
+      queryClient.invalidateQueries({
+        queryKey: qk.admin.systemLlmRoles.active(role),
+      });
+      queryClient.invalidateQueries({
+        queryKey: ['admin', 'execution-limits', 'orchestrator', role],
+      });
       showSuccess('Настройки оркестратора обновлены');
     },
     onError: (err: Error) => showError(err.message),
@@ -202,8 +219,6 @@ export function useActiveTurnPreflightRole() {
   });
 }
 
-
-
 export function useActiveSynthesizerRole() {
   return useQuery({
     queryKey: qk.admin.systemLlmRoles.active('synthesizer'),
@@ -236,17 +251,17 @@ export function useActiveDocumentMemoryExtractorRole() {
   });
 }
 
-
-
-
 export function useUpdateDocumentMemoryExtractorRole() {
   const queryClient = useQueryClient();
   const showError = useErrorToast();
   const showSuccess = useSuccessToast();
   return useMutation({
-    mutationFn: (data: DocumentMemoryExtractorRoleUpdate) => systemLLMRolesApi.updateActive('document_memory_extractor', data),
+    mutationFn: (data: DocumentMemoryExtractorRoleUpdate) =>
+      systemLLMRolesApi.updateActive('document_memory_extractor', data),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: qk.admin.systemLlmRoles.active('document_memory_extractor') });
+      queryClient.invalidateQueries({
+        queryKey: qk.admin.systemLlmRoles.active('document_memory_extractor'),
+      });
       showSuccess('Настройки изучателя документов обновлены');
     },
     onError: (err: Error) => showError(err.message),

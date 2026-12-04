@@ -12,7 +12,10 @@ import { qk } from '@/shared/api/keys';
 import { AdminPage, DataTable, Badge, type DataTableColumn } from '@/shared/ui';
 import { CollectionLoadError } from '../components/CollectionLoadError';
 import styles from './CollectionsListPage.module.css';
-import { CollectionWorkspacePicker, useCollectionWorkspace } from '../components/CollectionPresentation';
+import {
+  CollectionWorkspacePicker,
+  useCollectionWorkspace,
+} from '../components/CollectionPresentation';
 
 export default function CollectionsListPage() {
   const navigate = useNavigate();
@@ -21,11 +24,15 @@ export default function CollectionsListPage() {
 
   useEffect(() => {
     const workspaces = workspace.workspaces.data?.items ?? [];
-    if (!workspace.tenantId && workspaces.length === 1) workspace.select(workspaces[0].id);
+    if (!workspace.tenantId && workspaces.length === 1)
+      workspace.select(workspaces[0].id);
   }, [workspace.tenantId, workspace.workspaces.data, workspace.select]);
 
   const { data, isLoading, isError, refetch } = useQuery({
-    queryKey: qk.collections.appList({ active_only: true, tenant_id: workspace.tenantId || undefined }),
+    queryKey: qk.collections.appList({
+      active_only: true,
+      tenant_id: workspace.tenantId || undefined,
+    }),
     queryFn: () => collectionsApi.list(true, workspace.tenantId),
     enabled: workspace.isSelected,
     // A collection can be created or reconfigured in the admin surface while
@@ -236,7 +243,9 @@ export default function CollectionsListPage() {
       controls={<CollectionWorkspacePicker workspace={workspace} />}
     >
       {!workspace.isSelected ? (
-        <p role="status">Выберите рабочую группу, чтобы увидеть доступные коллекции.</p>
+        <p role="status">
+          Выберите рабочую группу, чтобы увидеть доступные коллекции.
+        </p>
       ) : isError ? (
         <CollectionLoadError onRetry={() => void refetch()} />
       ) : (
@@ -248,7 +257,11 @@ export default function CollectionsListPage() {
           emptyText="Коллекции не найдены"
           paginated
           pageSize={20}
-          onRowClick={row => navigate(`/gpt/collections/${row.slug}?tenant_id=${encodeURIComponent(workspace.tenantId)}`)}
+          onRowClick={row =>
+            navigate(
+              `/gpt/collections/${row.slug}?tenant_id=${encodeURIComponent(workspace.tenantId)}`
+            )
+          }
         />
       )}
     </AdminPage>

@@ -31,6 +31,10 @@ export const assignmentIntegrationsApi = {
   subjects: () => apiRequest<IntegrationSubject[]>(`${path}/subjects`),
   tokens: () => apiRequest<IntegrationToken[]>(path),
   issue: (data: IntegrationTokenCreate) =>
-    apiRequest<IntegrationToken & { token: string }>(path, { method: 'POST', body: data }),
-  revoke: (tokenId: string) => apiRequest<void>(`${path}/${tokenId}`, { method: 'DELETE' }),
+    apiRequest<IntegrationToken & { token: string }>(path, {
+      method: 'POST',
+      body: data,
+    }),
+  revoke: (tokenId: string) =>
+    apiRequest<void>(`${path}/${tokenId}`, { method: 'DELETE' }),
 };

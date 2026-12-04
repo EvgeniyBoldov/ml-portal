@@ -47,19 +47,29 @@ export default function ConfirmDialog({
       <div className={styles.content}>
         {(message || description) && (
           <div className={styles.message}>
-            {typeof (message ?? description) === 'string'
-              ? <p>{message ?? description}</p>
-              : (message ?? description)}
+            {typeof (message ?? description) === 'string' ? (
+              <p>{message ?? description}</p>
+            ) : (
+              (message ?? description)
+            )}
           </div>
         )}
         {children && <div className={styles.extra}>{children}</div>}
         <div className={styles.actions}>
           {!hideCancel && (
-            <Button variant="outline" onClick={onCancel} disabled={confirmLoading}>
+            <Button
+              variant="outline"
+              onClick={onCancel}
+              disabled={confirmLoading}
+            >
               {cancelLabel}
             </Button>
           )}
-          <Button variant={confirmVariant} onClick={onConfirm} disabled={confirmDisabled || confirmLoading}>
+          <Button
+            variant={confirmVariant}
+            onClick={onConfirm}
+            disabled={confirmDisabled || confirmLoading}
+          >
             {confirmLoading ? 'Выполняется...' : confirmLabel}
           </Button>
         </div>

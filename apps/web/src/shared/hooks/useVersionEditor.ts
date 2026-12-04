@@ -21,7 +21,12 @@ interface VersionEntity {
   version: number;
 }
 
-export interface VersionEditorConfig<TParent, TVersion extends VersionEntity, TForm, TPayload = TForm> {
+export interface VersionEditorConfig<
+  TParent,
+  TVersion extends VersionEntity,
+  TForm,
+  TPayload = TForm,
+> {
   slug: string;
   versionParam: string | undefined;
   fromVersionParam?: string | null;
@@ -36,15 +41,25 @@ export interface VersionEditorConfig<TParent, TVersion extends VersionEntity, TF
     getParent: (slug: string) => Promise<TParent>;
     getVersion: (slug: string, version: number) => Promise<TVersion>;
     createVersion: (slug: string, data: TPayload) => Promise<TVersion>;
-    updateVersion: (slug: string, version: number, data: TPayload) => Promise<TVersion>;
+    updateVersion: (
+      slug: string,
+      version: number,
+      data: TPayload
+    ) => Promise<TVersion>;
     activateVersion: (slug: string, version: number) => Promise<TVersion>;
     deactivateVersion: (slug: string, version: number) => Promise<TVersion>;
-    setRecommendedVersion?: (slug: string, versionId: string) => Promise<void | TParent>;
+    setRecommendedVersion?: (
+      slug: string,
+      versionId: string
+    ) => Promise<void | TParent>;
     deleteVersion?: (slug: string, version: number) => Promise<void>;
   };
 
   getInitialFormData: (version?: TVersion) => Partial<TForm>;
-  buildCreatePayload: (formData: Partial<TForm>, sourceVersion?: TVersion) => TPayload;
+  buildCreatePayload: (
+    formData: Partial<TForm>,
+    sourceVersion?: TVersion
+  ) => TPayload;
 
   basePath: string;
 
@@ -74,11 +89,17 @@ export function useVersionEditor<
 
   const isCreate = !versionParam || versionParam === 'new';
   const versionNumber = isCreate ? 0 : parseInt(versionParam!, 10);
-  const fromVersionNumber = fromVersionParam ? parseInt(fromVersionParam, 10) : 0;
+  const fromVersionNumber = fromVersionParam
+    ? parseInt(fromVersionParam, 10)
+    : 0;
   const modeParam = searchParams.get('mode');
-  const mode: EntityPageMode = isCreate ? 'create' : (modeParam as EntityPageMode) || 'view';
+  const mode: EntityPageMode = isCreate
+    ? 'create'
+    : (modeParam as EntityPageMode) || 'view';
 
-  const [formData, setFormData] = useState<Partial<TForm>>(config.getInitialFormData());
+  const [formData, setFormData] = useState<Partial<TForm>>(
+    config.getInitialFormData()
+  );
   const [saving, setSaving] = useState(false);
 
   // ─── Queries ───
@@ -116,21 +137,28 @@ export function useVersionEditor<
   // ─── Mutations ───
 
   const invalidateParent = () =>
-    queryClient.invalidateQueries({ queryKey: config.queryKeys.parentDetail(slug) as unknown[] });
+    queryClient.invalidateQueries({
+      queryKey: config.queryKeys.parentDetail(slug) as unknown[],
+    });
   const invalidateVersionsList = () => {
     if (config.queryKeys.versionsList) {
-      queryClient.invalidateQueries({ queryKey: config.queryKeys.versionsList(slug) as unknown[] });
+      queryClient.invalidateQueries({
+        queryKey: config.queryKeys.versionsList(slug) as unknown[],
+      });
     }
   };
 
   const invalidateVersion = () =>
     queryClient.invalidateQueries({
-      queryKey: config.queryKeys.versionDetail(slug, versionNumber) as unknown[],
+      queryKey: config.queryKeys.versionDetail(
+        slug,
+        versionNumber
+      ) as unknown[],
     });
 
   const createMutation = useMutation({
     mutationFn: (data: TPayload) => config.api.createVersion(slug, data),
-    onSuccess: (created) => {
+    onSuccess: created => {
       invalidateParent();
       invalidateVersionsList();
       showSuccess(config.messages.created);
@@ -140,11 +168,12 @@ export function useVersionEditor<
   });
 
   const updateMutation = useMutation({
-    mutationFn: (data: TPayload) => config.api.updateVersion(slug, versionNumber, data),
-    onSuccess: (updated) => {
+    mutationFn: (data: TPayload) =>
+      config.api.updateVersion(slug, versionNumber, data),
+    onSuccess: updated => {
       queryClient.setQueryData(
         config.queryKeys.versionDetail(slug, versionNumber),
-        updated,
+        updated
       );
       setFormData(config.getInitialFormData(updated));
       invalidateParent();
@@ -158,10 +187,10 @@ export function useVersionEditor<
 
   const activateMutation = useMutation({
     mutationFn: () => config.api.activateVersion(slug, versionNumber),
-    onSuccess: (updated) => {
+    onSuccess: updated => {
       queryClient.setQueryData(
         config.queryKeys.versionDetail(slug, versionNumber),
-        updated,
+        updated
       );
       setFormData(config.getInitialFormData(updated));
       invalidateParent();
@@ -174,10 +203,10 @@ export function useVersionEditor<
 
   const deactivateMutation = useMutation({
     mutationFn: () => config.api.deactivateVersion(slug, versionNumber),
-    onSuccess: (updated) => {
+    onSuccess: updated => {
       queryClient.setQueryData(
         config.queryKeys.versionDetail(slug, versionNumber),
-        updated,
+        updated
       );
       setFormData(config.getInitialFormData(updated));
       invalidateParent();
@@ -189,12 +218,14 @@ export function useVersionEditor<
   });
 
   const setRecommendedMutation = useMutation({
-    mutationFn: () => config.api.setRecommendedVersion?.(slug, existingVersion?.id || '') ?? Promise.resolve(),
-    onSuccess: (updatedParent) => {
+    mutationFn: () =>
+      config.api.setRecommendedVersion?.(slug, existingVersion?.id || '') ??
+      Promise.resolve(),
+    onSuccess: updatedParent => {
       if (updatedParent) {
         queryClient.setQueryData(
           config.queryKeys.parentDetail(slug),
-          updatedParent,
+          updatedParent
         );
       }
       invalidateParent();
@@ -205,7 +236,8 @@ export function useVersionEditor<
   });
 
   const deleteMutation = useMutation({
-    mutationFn: () => config.api.deleteVersion?.(slug, versionNumber) ?? Promise.resolve(),
+    mutationFn: () =>
+      config.api.deleteVersion?.(slug, versionNumber) ?? Promise.resolve(),
     onSuccess: () => {
       invalidateParent();
       invalidateVersionsList();
@@ -218,7 +250,7 @@ export function useVersionEditor<
   // ─── Handlers ───
 
   const handleFieldChange = (key: string, value: unknown) =>
-    setFormData((prev) => ({ ...prev, [key]: value } as Partial<TForm>));
+    setFormData(prev => ({ ...prev, [key]: value }) as Partial<TForm>);
 
   const handleSave = async () => {
     setSaving(true);
@@ -242,7 +274,8 @@ export function useVersionEditor<
     if (isCreate) {
       navigate(`${config.basePath}/${slug}`);
     } else {
-      if (existingVersion) setFormData(config.getInitialFormData(existingVersion));
+      if (existingVersion)
+        setFormData(config.getInitialFormData(existingVersion));
       setSearchParams({});
     }
   };
@@ -278,6 +311,7 @@ export function useVersionEditor<
     onDeactivate: () => deactivateMutation.mutate(),
     onSetRecommended: () => setRecommendedMutation.mutate(),
     onDelete: () => deleteMutation.mutate(),
-    onDuplicate: () => navigate(`${config.basePath}/${slug}/versions/new?from=${versionNumber}`),
+    onDuplicate: () =>
+      navigate(`${config.basePath}/${slug}/versions/new?from=${versionNumber}`),
   };
 }

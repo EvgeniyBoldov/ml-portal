@@ -38,12 +38,27 @@ export interface SandboxResultPage extends SandboxResultMetadata {
 }
 
 export const sandboxApi = {
-  getResultMetadata: (sessionId: string, runId: string, resultId: string): Promise<SandboxResultMetadata> =>
-    apiRequest(`${BASE}/sessions/${sessionId}/runs/${runId}/results/${resultId}/metadata`),
-  getResultPage: (sessionId: string, runId: string, resultId: string, offset: number, revision: number): Promise<SandboxResultPage> =>
-    apiRequest(`${BASE}/sessions/${sessionId}/runs/${runId}/results/${resultId}`, {
-      query: { offset, limit: 20, revision },
-    }),
+  getResultMetadata: (
+    sessionId: string,
+    runId: string,
+    resultId: string
+  ): Promise<SandboxResultMetadata> =>
+    apiRequest(
+      `${BASE}/sessions/${sessionId}/runs/${runId}/results/${resultId}/metadata`
+    ),
+  getResultPage: (
+    sessionId: string,
+    runId: string,
+    resultId: string,
+    offset: number,
+    revision: number
+  ): Promise<SandboxResultPage> =>
+    apiRequest(
+      `${BASE}/sessions/${sessionId}/runs/${runId}/results/${resultId}`,
+      {
+        query: { offset, limit: 20, revision },
+      }
+    ),
   // ── Sessions ────────────────────────────────────────────────────────────
 
   listSessions: (params?: {
@@ -70,7 +85,7 @@ export const sandboxApi = {
 
   updateSession: (
     id: string,
-    data: SandboxSessionUpdate,
+    data: SandboxSessionUpdate
   ): Promise<SandboxSessionDetail> =>
     apiRequest(`${BASE}/sessions/${id}`, {
       method: 'PATCH',
@@ -94,7 +109,7 @@ export const sandboxApi = {
       name: string;
       parent_branch_id?: string | null;
       parent_run_id?: string | null;
-    },
+    }
   ): Promise<SandboxBranchListItem> =>
     apiRequest(`${BASE}/sessions/${sessionId}/branches`, {
       method: 'POST',
@@ -108,14 +123,17 @@ export const sandboxApi = {
       name: string;
       parent_run_id?: string | null;
       copy_overrides?: boolean;
-    },
+    }
   ): Promise<SandboxBranchListItem> =>
     apiRequest(`${BASE}/sessions/${sessionId}/branches/${branchId}/fork`, {
       method: 'POST',
       body: JSON.stringify(data),
     }),
 
-  listBranchOverrides: (sessionId: string, branchId: string): Promise<SandboxBranchOverride[]> =>
+  listBranchOverrides: (
+    sessionId: string,
+    branchId: string
+  ): Promise<SandboxBranchOverride[]> =>
     apiRequest(`${BASE}/sessions/${sessionId}/branches/${branchId}/overrides`),
 
   upsertBranchOverride: (
@@ -127,7 +145,7 @@ export const sandboxApi = {
       field_path: string;
       value_json: unknown;
       value_type?: string;
-    },
+    }
   ): Promise<SandboxBranchOverride> =>
     apiRequest(`${BASE}/sessions/${sessionId}/branches/${branchId}/overrides`, {
       method: 'PUT',
@@ -141,7 +159,7 @@ export const sandboxApi = {
       entity_type?: string;
       entity_id?: string | null;
       field_path?: string;
-    },
+    }
   ): Promise<void> => {
     const qs = new URLSearchParams();
     if (params?.entity_type) qs.set('entity_type', params.entity_type);
@@ -150,20 +168,28 @@ export const sandboxApi = {
     const suffix = qs.toString();
     return apiRequest(
       `${BASE}/sessions/${sessionId}/branches/${branchId}/overrides${suffix ? `?${suffix}` : ''}`,
-      { method: 'DELETE' },
+      { method: 'DELETE' }
     );
   },
 
-  getBranchMemory: (sessionId: string, branchId: string): Promise<SandboxBranchMemory> =>
+  getBranchMemory: (
+    sessionId: string,
+    branchId: string
+  ): Promise<SandboxBranchMemory> =>
     apiRequest(`${BASE}/sessions/${sessionId}/branches/${branchId}/memory`),
 
   // ── Runs ────────────────────────────────────────────────────────────────
 
-  listRuns: (sessionId: string, branchId?: string): Promise<SandboxRunListItem[]> => {
+  listRuns: (
+    sessionId: string,
+    branchId?: string
+  ): Promise<SandboxRunListItem[]> => {
     const qs = new URLSearchParams();
     if (branchId) qs.set('branch_id', branchId);
     const suffix = qs.toString();
-    return apiRequest(`${BASE}/sessions/${sessionId}/runs${suffix ? `?${suffix}` : ''}`);
+    return apiRequest(
+      `${BASE}/sessions/${sessionId}/runs${suffix ? `?${suffix}` : ''}`
+    );
   },
 
   getRunDetail: (sessionId: string, runId: string): Promise<SandboxRunDetail> =>
@@ -173,28 +199,37 @@ export const sandboxApi = {
     sessionId: string,
     runId: string,
     data: RuntimeResumeRequest,
-    signal?: AbortSignal,
+    signal?: AbortSignal
   ): Promise<Response> => {
     const { fetchStreamWithAuth } = await import('@/shared/api/streamAuth');
-    return fetchStreamWithAuth(`${BASE}/sessions/${sessionId}/runs/${runId}/resume`, {
-      body: data,
-      signal,
-    });
+    return fetchStreamWithAuth(
+      `${BASE}/sessions/${sessionId}/runs/${runId}/resume`,
+      {
+        body: data,
+        signal,
+      }
+    );
   },
 
   cancelRun: async (
     sessionId: string,
     runId: string,
-    signal?: AbortSignal,
+    signal?: AbortSignal
   ): Promise<Response> => {
     const { fetchStreamWithAuth } = await import('@/shared/api/streamAuth');
-    return fetchStreamWithAuth(`${BASE}/sessions/${sessionId}/runs/${runId}/cancel`, {
-      body: {},
-      signal,
-    });
+    return fetchStreamWithAuth(
+      `${BASE}/sessions/${sessionId}/runs/${runId}/cancel`,
+      {
+        body: {},
+        signal,
+      }
+    );
   },
 
-  uploadAttachment: async (sessionId: string, file: File): Promise<ChatAttachment> => {
+  uploadAttachment: async (
+    sessionId: string,
+    file: File
+  ): Promise<ChatAttachment> => {
     const form = new FormData();
     form.append('file', file);
     return apiRequest(`${BASE}/sessions/${sessionId}/uploads`, {

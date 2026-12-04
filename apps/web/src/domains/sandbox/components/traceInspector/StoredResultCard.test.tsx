@@ -141,7 +141,9 @@ describe('StoredResultCard', () => {
       new ApiError(409, 'changed')
     );
     mount();
-    const button = screen.getByRole('button', { name: 'Показать результат в Store' });
+    const button = screen.getByRole('button', {
+      name: 'Показать результат в Store',
+    });
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     expect(
@@ -162,7 +164,9 @@ describe('StoredResultCard', () => {
       new ApiError(413, 'too large')
     );
     mount();
-    const button = screen.getByRole('button', { name: 'Показать результат в Store' });
+    const button = screen.getByRole('button', {
+      name: 'Показать результат в Store',
+    });
     await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
     expect(

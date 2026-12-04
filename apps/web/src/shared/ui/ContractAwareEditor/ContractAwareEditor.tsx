@@ -79,7 +79,7 @@ export function ContractAwareEditor({
         el.focus();
       });
     },
-    [value, onChange],
+    [value, onChange]
   );
 
   return (
@@ -88,7 +88,7 @@ export function ContractAwareEditor({
         {!triggerOnly && (
           <Textarea
             value={value}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={e => onChange(e.target.value)}
             rows={rows}
             placeholder={placeholder}
             disabled={!isEditable}
@@ -101,7 +101,9 @@ export function ContractAwareEditor({
           size="sm"
           className={styles.expandButton}
           onClick={() => setOpen(true)}
-          title={isEditable ? 'Открыть расширенный редактор' : 'Открыть просмотр'}
+          title={
+            isEditable ? 'Открыть расширенный редактор' : 'Открыть просмотр'
+          }
         >
           ↗
         </Button>
@@ -120,7 +122,9 @@ export function ContractAwareEditor({
             <div className={styles.editorHeader}>
               <div className={styles.editorTitle}>{fieldLabel}</div>
               <div className={styles.editorHint}>
-                {isEditable ? 'Изменения применяются сразу в форме' : 'Режим просмотра'}
+                {isEditable
+                  ? 'Изменения применяются сразу в форме'
+                  : 'Режим просмотра'}
               </div>
             </div>
             {isEditable ? (
@@ -133,18 +137,21 @@ export function ContractAwareEditor({
                 disabled={false}
                 textareaRef={textareaRef}
                 knownFields={knownFieldNames}
-                onMarkClick={(field) => {
+                onMarkClick={field => {
                   setActiveField(field);
                   setHoveredField(field);
                 }}
-                onTextFieldSelect={(field) => {
+                onTextFieldSelect={field => {
                   if (!field) return;
                   setActiveField(field);
                   setHoveredField(field);
                 }}
               />
             ) : (
-              <div className={styles.modalTextarea} style={{ overflowY: 'auto' }}>
+              <div
+                className={styles.modalTextarea}
+                style={{ overflowY: 'auto' }}
+              >
                 <SmartViewer value={value} />
               </div>
             )}
@@ -170,4 +177,3 @@ export function ContractAwareEditor({
     </>
   );
 }
-

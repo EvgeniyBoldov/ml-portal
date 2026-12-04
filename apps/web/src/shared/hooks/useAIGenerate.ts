@@ -2,13 +2,19 @@
  * useAIGenerate - hook for AI-powered content generation
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { aiGenerateApi, type VersionGenerateRequest } from '@/shared/api/aiGenerate';
+import {
+  aiGenerateApi,
+  type VersionGenerateRequest,
+} from '@/shared/api/aiGenerate';
 import { useErrorToast, useSuccessToast } from '@/shared/ui/Toast';
 
 export interface UseAIGenerateOptions {
   entityType: 'agent';
   entityId: string;
-  onSuccess?: (filledFields: Record<string, any>, suggestions: string[]) => void;
+  onSuccess?: (
+    filledFields: Record<string, any>,
+    suggestions: string[]
+  ) => void;
 }
 
 export function useAIGenerate({ entityId, onSuccess }: UseAIGenerateOptions) {
@@ -17,8 +23,9 @@ export function useAIGenerate({ entityId, onSuccess }: UseAIGenerateOptions) {
   const showSuccess = useSuccessToast();
 
   const generateMutation = useMutation({
-    mutationFn: (data: VersionGenerateRequest) => aiGenerateApi.generateAgentVersion(entityId, data),
-    onSuccess: (response) => {
+    mutationFn: (data: VersionGenerateRequest) =>
+      aiGenerateApi.generateAgentVersion(entityId, data),
+    onSuccess: response => {
       showSuccess('Контент сгенерирован успешно');
       onSuccess?.(response.filled_fields, response.suggestions);
     },

@@ -1,6 +1,6 @@
 /**
  * TableHeader - Reusable table header cell component
- * 
+ *
  * Provides consistent styling for all table headers across the app.
  * Supports sorting, custom alignment, and className override.
  */
@@ -22,19 +22,25 @@ export interface TableHeaderProps {
   className?: string;
 }
 
-export const TableHeader = React.forwardRef<HTMLTableCellElement, TableHeaderProps>(
-  ({
-    label,
-    width,
-    align = 'left',
-    sortable = false,
-    sortActive = false,
-    sortOrder = 'asc',
-    onSort,
-    filter,
-    filterActive = false,
-    className,
-  }, ref) => {
+export const TableHeader = React.forwardRef<
+  HTMLTableCellElement,
+  TableHeaderProps
+>(
+  (
+    {
+      label,
+      width,
+      align = 'left',
+      sortable = false,
+      sortActive = false,
+      sortOrder = 'asc',
+      onSort,
+      filter,
+      filterActive = false,
+      className,
+    },
+    ref
+  ) => {
     return (
       <th
         ref={ref}
@@ -46,12 +52,16 @@ export const TableHeader = React.forwardRef<HTMLTableCellElement, TableHeaderPro
         onClick={sortable ? onSort : undefined}
         role={sortable ? 'button' : undefined}
         tabIndex={sortable ? 0 : undefined}
-        onKeyDown={sortable ? (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onSort?.();
-          }
-        } : undefined}
+        onKeyDown={
+          sortable
+            ? e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSort?.();
+                }
+              }
+            : undefined
+        }
       >
         <div className={styles.inner}>
           <div className={styles.labelRow}>
@@ -65,14 +75,23 @@ export const TableHeader = React.forwardRef<HTMLTableCellElement, TableHeaderPro
             )}
           </div>
           {filter && (
-            <div className={styles.filterWrap} onClick={(e) => e.stopPropagation()}>
+            <div
+              className={styles.filterWrap}
+              onClick={e => e.stopPropagation()}
+            >
               <Popover
                 align="end"
                 content={filter}
                 ariaLabel={`Фильтр: ${label}`}
                 trigger={
-                  <span className={`${styles.filterBtn} ${filterActive ? styles.filterBtnActive : ''}`}>
-                    <Icon name="filter" size={14} className={styles.filterIcon} />
+                  <span
+                    className={`${styles.filterBtn} ${filterActive ? styles.filterBtnActive : ''}`}
+                  >
+                    <Icon
+                      name="filter"
+                      size={14}
+                      className={styles.filterIcon}
+                    />
                   </span>
                 }
               />
@@ -85,4 +104,3 @@ export const TableHeader = React.forwardRef<HTMLTableCellElement, TableHeaderPro
 );
 
 TableHeader.displayName = 'TableHeader';
-

@@ -73,18 +73,43 @@ function RequestDetails({
         ]}
         data={{
           ...request,
-          initiatorLabel: request.initiator ? Object.values(request.initiator).filter(value => typeof value === 'string' || typeof value === 'number').join(' · ') : undefined,
-          responseMode: request.response_mode === 'polling' ? 'Опрос' : request.response_mode === 'callback' ? 'Callback' : undefined,
+          initiatorLabel: request.initiator
+            ? Object.values(request.initiator)
+                .filter(
+                  value =>
+                    typeof value === 'string' || typeof value === 'number'
+                )
+                .join(' · ')
+            : undefined,
+          responseMode:
+            request.response_mode === 'polling'
+              ? 'Опрос'
+              : request.response_mode === 'callback'
+                ? 'Callback'
+                : undefined,
           duration: duration(
             request.created_at,
             request.completed_at ?? refreshedAt
           ),
         }}
       />
-      {(request.route === 'planner' || Boolean(request.agent_execution_ids?.length)) && <Block title="Исполнение" width="full">
-        {request.route === 'planner' && <Link to={`/admin/assignments/${request.run_id}/trace`}>Открыть трейс поручения</Link>}
-        <ul>{request.agent_execution_ids?.map(id => <li key={id}><Link to={`/admin/agent-runs/${id}`}>{id}</Link></li>)}</ul>
-      </Block>}
+      {(request.route === 'planner' ||
+        Boolean(request.agent_execution_ids?.length)) && (
+        <Block title="Исполнение" width="full">
+          {request.route === 'planner' && (
+            <Link to={`/admin/assignments/${request.run_id}/trace`}>
+              Открыть трейс поручения
+            </Link>
+          )}
+          <ul>
+            {request.agent_execution_ids?.map(id => (
+              <li key={id}>
+                <Link to={`/admin/agent-runs/${id}`}>{id}</Link>
+              </li>
+            ))}
+          </ul>
+        </Block>
+      )}
     </>
   );
 }

@@ -20,7 +20,8 @@ const routeLabels: Record<string, string> = {
   tool_call: 'Вызов инструмента',
 };
 
-const isOpaqueId = (value: string): boolean => /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(value);
+const isOpaqueId = (value: string): boolean =>
+  /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(value);
 
 export function RoutePolicyViewer({
   decision,
@@ -33,19 +34,33 @@ export function RoutePolicyViewer({
     );
   const isRecommendation = decision.status !== undefined;
   const status = isRecommendation
-    ? decision.status === 'matched' ? 'Найдены подходящие сигналы' : 'Подходящих сигналов нет'
-    : decision.matched ? 'Историческое правило сработало' : 'Историческое правило не совпало';
+    ? decision.status === 'matched'
+      ? 'Найдены подходящие сигналы'
+      : 'Подходящих сигналов нет'
+    : decision.matched
+      ? 'Историческое правило сработало'
+      : 'Историческое правило не совпало';
   return (
     <InspectorFieldGroup>
-      <InspectorFieldRow label={isRecommendation ? 'Рекомендация' : 'Историческое решение'}>
+      <InspectorFieldRow
+        label={isRecommendation ? 'Рекомендация' : 'Историческое решение'}
+      >
         <InspectorScalar value={status} />
       </InspectorFieldRow>
-      {decision.routeHint ? <InspectorFieldRow label="Подсказка маршрута">
-        <InspectorScalar value={routeLabels[decision.routeHint] ?? decision.routeHint} />
-      </InspectorFieldRow> : null}
-      {!isRecommendation && decision.route ? <InspectorFieldRow label="Исторический маршрут">
-        <InspectorScalar value={routeLabels[decision.route] ?? decision.route} />
-      </InspectorFieldRow> : null}
+      {decision.routeHint ? (
+        <InspectorFieldRow label="Подсказка маршрута">
+          <InspectorScalar
+            value={routeLabels[decision.routeHint] ?? decision.routeHint}
+          />
+        </InspectorFieldRow>
+      ) : null}
+      {!isRecommendation && decision.route ? (
+        <InspectorFieldRow label="Исторический маршрут">
+          <InspectorScalar
+            value={routeLabels[decision.route] ?? decision.route}
+          />
+        </InspectorFieldRow>
+      ) : null}
       {decision.ruleId && !isOpaqueId(decision.ruleId) ? (
         <InspectorFieldRow label="Правило">
           <InspectorScalar value={decision.ruleId} />
@@ -56,12 +71,18 @@ export function RoutePolicyViewer({
           <InspectorScalar value={decision.sourceAgent} />
         </InspectorFieldRow>
       ) : null}
-      {decision.reasonCode ? <InspectorFieldRow label="Код основания">
-        <InspectorScalar value={decision.reasonCode} />
-      </InspectorFieldRow> : null}
-      {(decision.summary ?? decision.detail) ? <InspectorFieldRow label="Основание">
-        <InspectorTextBlock text={decision.summary ?? decision.detail ?? ''} />
-      </InspectorFieldRow> : null}
+      {decision.reasonCode ? (
+        <InspectorFieldRow label="Код основания">
+          <InspectorScalar value={decision.reasonCode} />
+        </InspectorFieldRow>
+      ) : null}
+      {(decision.summary ?? decision.detail) ? (
+        <InspectorFieldRow label="Основание">
+          <InspectorTextBlock
+            text={decision.summary ?? decision.detail ?? ''}
+          />
+        </InspectorFieldRow>
+      ) : null}
       {decision.signals.length ? (
         <InspectorFieldRow label="Проверенные условия">
           <InspectorTextBlock

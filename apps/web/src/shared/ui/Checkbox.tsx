@@ -50,7 +50,9 @@ export default function Checkbox({
       {(label || description) && (
         <span className={styles.content}>
           {label && <span className={styles.label}>{label}</span>}
-          {description && <span className={styles.description}>{description}</span>}
+          {description && (
+            <span className={styles.description}>{description}</span>
+          )}
         </span>
       )}
     </label>

@@ -10,7 +10,11 @@ type Props = {
   onRejected: (ids: string[]) => void;
 };
 
-export default function MemoryBulkRejectDialog({ ids, onClose, onRejected }: Props) {
+export default function MemoryBulkRejectDialog({
+  ids,
+  onClose,
+  onRejected,
+}: Props) {
   const [remainingIds, setRemainingIds] = useState(ids);
   const [reason, setReason] = useState('');
   const [completed, setCompleted] = useState(0);
@@ -28,7 +32,10 @@ export default function MemoryBulkRejectDialog({ ids, onClose, onRejected }: Pro
           rejected.push(id);
         } catch (value) {
           failed.push(id);
-          firstError ||= value instanceof Error ? value.message : 'Не удалось отклонить кандидата';
+          firstError ||=
+            value instanceof Error
+              ? value.message
+              : 'Не удалось отклонить кандидата';
         }
         setCompleted(rejected.length + failed.length);
       }
@@ -39,25 +46,71 @@ export default function MemoryBulkRejectDialog({ ids, onClose, onRejected }: Pro
       if (!failed.length) onClose();
       else {
         setRemainingIds(failed);
-        setError(`Отклонено: ${rejected.length}. Не удалось отклонить: ${failed.length}. ${firstError} Повторная отправка обработает только оставшихся кандидатов.`);
+        setError(
+          `Отклонено: ${rejected.length}. Не удалось отклонить: ${failed.length}. ${firstError} Повторная отправка обработает только оставшихся кандидатов.`
+        );
       }
     },
   });
 
-  return <Modal open title={`Отклонить кандидатов (${remainingIds.length})`} size="md" bodyClassName={styles.body}
-    onClose={() => { if (!rejection.isPending) onClose(); }}
-    footer={<><Button variant="outline" disabled={rejection.isPending} onClick={onClose}>Отмена</Button>
-      <Button variant="danger" disabled={rejection.isPending || !reason.trim() || !remainingIds.length}
-        onClick={() => { setCompleted(0); setError(''); rejection.mutate(); }}>
-        {rejection.isPending ? `Обработано ${completed} из ${remainingIds.length}…` : `Отклонить (${remainingIds.length})`}
-      </Button></>}>
-    <div className={styles.layout}>
-      <p>Причина будет сохранена для каждого выбранного кандидата и передана агенту при повторном извлечении документа.</p>
-      <label className={styles.field} htmlFor="bulk-memory-rejection-reason">Причина отклонения *
-        <Textarea id="bulk-memory-rejection-reason" rows={4} maxLength={2000} value={reason} disabled={rejection.isPending}
-          onChange={(event) => setReason(event.target.value)} />
-      </label>
-      {error && <div className={styles.warning} role="alert">{error}</div>}
-    </div>
-  </Modal>;
+  return (
+    <Modal
+      open
+      title={`Отклонить кандидатов (${remainingIds.length})`}
+      size="md"
+      bodyClassName={styles.body}
+      onClose={() => {
+        if (!rejection.isPending) onClose();
+      }}
+      footer={
+        <>
+          <Button
+            variant="outline"
+            disabled={rejection.isPending}
+            onClick={onClose}
+          >
+            Отмена
+          </Button>
+          <Button
+            variant="danger"
+            disabled={
+              rejection.isPending || !reason.trim() || !remainingIds.length
+            }
+            onClick={() => {
+              setCompleted(0);
+              setError('');
+              rejection.mutate();
+            }}
+          >
+            {rejection.isPending
+              ? `Обработано ${completed} из ${remainingIds.length}…`
+              : `Отклонить (${remainingIds.length})`}
+          </Button>
+        </>
+      }
+    >
+      <div className={styles.layout}>
+        <p>
+          Причина будет сохранена для каждого выбранного кандидата и передана
+          агенту при повторном извлечении документа.
+        </p>
+        <label className={styles.field} htmlFor="bulk-memory-rejection-reason">
+          Причина отклонения *
+          <Textarea
+            id="bulk-memory-rejection-reason"
+            rows={4}
+            maxLength={2000}
+            value={reason}
+            disabled={rejection.isPending}
+            onChange={event => setReason(event.target.value)}
+          />
+        </label>
+        {error && (
+          <div className={styles.warning} role="alert">
+            {error}
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
 }

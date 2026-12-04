@@ -18,8 +18,12 @@ export default function ConfigTabs({ items, activeId, onChange }: Props) {
 
   return (
     <div className={styles['tabs-shell']}>
-      <div className={styles.tabs} role="tablist" aria-label="Конфигурационные вкладки">
-        {items.map((item) => {
+      <div
+        className={styles.tabs}
+        role="tablist"
+        aria-label="Конфигурационные вкладки"
+      >
+        {items.map(item => {
           const isActive = item.id === activeId;
           return (
             <button

@@ -39,7 +39,7 @@ export function AIGenerateButton({
     onSuccess: (filledFields, suggestions) => {
       onFieldsFilled(filledFields);
       setShowFieldSelector(false);
-      
+
       // Показать предложения в toast или модалке
       if (suggestions.length > 0) {
         console.log('AI Suggestions:', suggestions);
@@ -69,8 +69,8 @@ export function AIGenerateButton({
   };
 
   const toggleField = (fieldKey: string) => {
-    setSelectedFields(prev => 
-      prev.includes(fieldKey) 
+    setSelectedFields(prev =>
+      prev.includes(fieldKey)
         ? prev.filter(f => f !== fieldKey)
         : [...prev, fieldKey]
     );
@@ -87,30 +87,33 @@ export function AIGenerateButton({
   if (showFieldSelector) {
     return (
       <div className={styles['ai-generate-modal']}>
-        <div className={styles['ai-generate-modal-backdrop']} onClick={() => setShowFieldSelector(false)} />
+        <div
+          className={styles['ai-generate-modal-backdrop']}
+          onClick={() => setShowFieldSelector(false)}
+        />
         <div className={styles['ai-generate-modal-content']}>
           <div className={styles['ai-generate-modal-header']}>
             <h3>🤖 Выберите поля для заполнения</h3>
-            <button 
+            <button
               className={styles['ai-generate-modal-close']}
               onClick={() => setShowFieldSelector(false)}
             >
               ×
             </button>
           </div>
-          
+
           <div className={styles['ai-generate-modal-body']}>
             <div className={styles['ai-generate-field-selector']}>
               <div className={styles['ai-generate-field-selector-header']}>
                 <div className={styles['ai-generate-field-selector-controls']}>
-                  <button 
+                  <button
                     type="button"
                     className={styles['ai-generate-select-all']}
                     onClick={selectAllFields}
                   >
                     Выбрать все
                   </button>
-                  <button 
+                  <button
                     type="button"
                     className={styles['ai-generate-clear-selection']}
                     onClick={clearSelection}
@@ -122,19 +125,26 @@ export function AIGenerateButton({
                   Выбрано: {selectedFields.length} из {availableFields.length}
                 </div>
               </div>
-              
+
               <div className={styles['ai-generate-field-list']}>
                 {availableFields.map(field => (
-                  <label key={field.key} className={styles['ai-generate-field-item']}>
+                  <label
+                    key={field.key}
+                    className={styles['ai-generate-field-item']}
+                  >
                     <input
                       type="checkbox"
                       checked={selectedFields.includes(field.key)}
                       onChange={() => toggleField(field.key)}
                     />
                     <div className={styles['ai-generate-field-info']}>
-                      <div className={styles['ai-generate-field-name']}>{field.label}</div>
+                      <div className={styles['ai-generate-field-name']}>
+                        {field.label}
+                      </div>
                       {field.description && (
-                        <div className={styles['ai-generate-field-description']}>
+                        <div
+                          className={styles['ai-generate-field-description']}
+                        >
                           {field.description}
                         </div>
                       )}
@@ -144,9 +154,9 @@ export function AIGenerateButton({
               </div>
             </div>
           </div>
-          
+
           <div className={styles['ai-generate-modal-footer']}>
-            <button 
+            <button
               className={styles['ai-generate-cancel']}
               onClick={() => setShowFieldSelector(false)}
             >

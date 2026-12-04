@@ -122,7 +122,9 @@ export function MemoryContextViewer({
                   setSelectedGroup({ title: group.title, items: group.items })
                 }
               >
-                {group.items.length > 10 ? `Все записи (${group.items.length})` : 'Увеличить таблицу'}
+                {group.items.length > 10
+                  ? `Все записи (${group.items.length})`
+                  : 'Увеличить таблицу'}
               </button>
             ) : null}
             {group.status === 'failed' ? (

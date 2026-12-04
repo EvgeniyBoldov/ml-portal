@@ -16,7 +16,6 @@ import {
   type TenantCreate,
   type TenantUpdate,
   type Tenant,
-  
 } from '../admin';
 import { qk } from '@shared/api/keys';
 
@@ -36,8 +35,10 @@ export function useUsers(params: UseUsersParams = {}) {
   return useInfiniteQuery({
     queryKey: qk.admin.users.list({ q: params.query, limit: params.limit }),
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => adminApi.getUsers({ ...params, cursor: pageParam }),
-    getNextPageParam: (lastPage) => lastPage.has_more ? lastPage.next_cursor : undefined,
+    queryFn: ({ pageParam }) =>
+      adminApi.getUsers({ ...params, cursor: pageParam }),
+    getNextPageParam: lastPage =>
+      lastPage.has_more ? lastPage.next_cursor : undefined,
     staleTime: 60000, // 1 minute for lists
   });
 }
@@ -62,7 +63,6 @@ export function useCreateUser() {
   });
 }
 
-
 export function useUpdateUser() {
   const queryClient = useQueryClient();
 
@@ -82,8 +82,13 @@ export function useUpdateUser() {
 }
 
 export function useSetUserPassword() {
-  return useMutation<{ ok: boolean }, Error, { id: string; newPassword: string }>({
-    mutationFn: ({ id, newPassword }) => adminApi.setUserPassword(id, newPassword),
+  return useMutation<
+    { ok: boolean },
+    Error,
+    { id: string; newPassword: string }
+  >({
+    mutationFn: ({ id, newPassword }) =>
+      adminApi.setUserPassword(id, newPassword),
   });
 }
 
@@ -92,9 +97,9 @@ export function useSetUserPassword() {
 // ============================================================================
 
 export interface UseModelsParams {
-  type?: string;           // Changed: modality → type
-  status?: string;         // Changed: state → status
-  enabled_only?: boolean;  // New
+  type?: string; // Changed: modality → type
+  status?: string; // Changed: state → status
+  enabled_only?: boolean; // New
   search?: string;
   page?: number;
   size?: number;
@@ -116,19 +121,15 @@ export function useModels(params: UseModelsParams = {}) {
   });
 }
 
-
-
-
-
-
 // ============================================================================
 // Tenants
 // ============================================================================
 
-
 export function useTenant(id: string | undefined) {
   return useQuery({
-    queryKey: id ? qk.admin.tenants.detail(id) : ['admin', 'tenants', 'undefined'],
+    queryKey: id
+      ? qk.admin.tenants.detail(id)
+      : ['admin', 'tenants', 'undefined'],
     queryFn: () => adminApi.getTenant(id!),
     enabled: !!id,
     staleTime: 30000, // 30 seconds for detail
@@ -167,5 +168,3 @@ export function useUpdateTenant() {
 // ============================================================================
 // Audit
 // ============================================================================
-
-

@@ -7,18 +7,14 @@
  */
 import { useState } from 'react';
 import { useParams } from 'react-router-dom';
-import {
-  EntityPageV2,
-  Tab,
-  type BreadcrumbItem,
-} from '@/shared/ui';
+import { EntityPageV2, Tab, type BreadcrumbItem } from '@/shared/ui';
 import { AIGenerateButton } from '@/shared/ui/AIGenerateButton';
 import { ContractAwareEditor } from '@/shared/ui/ContractAwareEditor/ContractAwareEditor';
+import { Block, type FieldConfig } from '@/shared/ui/GridLayout';
 import {
-  Block,
-  type FieldConfig,
-} from '@/shared/ui/GridLayout';
-import { getVersionStatusPresentation, useVersionLifecycleActions } from '@/shared/hooks/useVersionLifecycleActions';
+  getVersionStatusPresentation,
+  useVersionLifecycleActions,
+} from '@/shared/hooks/useVersionLifecycleActions';
 import { useAgentVersionEditor } from '@/shared/api/hooks';
 import { Textarea, ConfirmDialog } from '@/shared/ui';
 
@@ -169,7 +165,6 @@ const OUTPUT_FIELDS: FieldConfig[] = [
   },
 ];
 
-
 const SAFETY_FIELDS: FieldConfig[] = [
   {
     key: 'never_do',
@@ -232,7 +227,7 @@ const SAFETY_FIELDS: FieldConfig[] = [
         rows={10}
         value={String(value ?? '[]')}
         disabled={!editable}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={event => onChange(event.target.value)}
         spellCheck={false}
       />
     ),
@@ -261,8 +256,20 @@ const NOTES_FIELDS: FieldConfig[] = [
 
 const META_FIELDS: FieldConfig[] = [
   { key: 'version', type: 'code', label: 'Версия', editable: false },
-  { key: 'status', type: 'badge', label: 'Статус', badgeTone: 'neutral', editable: false },
-  { key: 'is_primary', type: 'badge', label: 'Основная версия', badgeTone: 'info', editable: false },
+  {
+    key: 'status',
+    type: 'badge',
+    label: 'Статус',
+    badgeTone: 'neutral',
+    editable: false,
+  },
+  {
+    key: 'is_primary',
+    type: 'badge',
+    label: 'Основная версия',
+    badgeTone: 'info',
+    editable: false,
+  },
   { key: 'created_at', type: 'date', label: 'Создана', editable: false },
   { key: 'updated_at', type: 'date', label: 'Обновлена', editable: false },
 ];
@@ -270,13 +277,25 @@ const META_FIELDS: FieldConfig[] = [
 /* ─── Component ─── */
 
 export function AgentVersionPage() {
-  const { id, version: versionParam } = useParams<{ id: string; version: string }>();
+  const { id, version: versionParam } = useParams<{
+    id: string;
+    version: string;
+  }>();
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const {
-    mode, isCreate, versionNumber, saving, isLoading,
-    parent: agent, existingVersion,
-    formData, handleFieldChange, handleSave, handleEdit, handleCancel,
+    mode,
+    isCreate,
+    versionNumber,
+    saving,
+    isLoading,
+    parent: agent,
+    existingVersion,
+    formData,
+    handleFieldChange,
+    handleSave,
+    handleEdit,
+    handleCancel,
     activateMutation: publishMutation,
     deactivateMutation: archiveMutation,
     setRecommendedMutation,
@@ -293,12 +312,28 @@ export function AgentVersionPage() {
 
   // ─── AI Generation ───
   const availableFields = [
-    { key: 'identity', label: 'Идентичность', description: 'Кем является агент' },
+    {
+      key: 'identity',
+      label: 'Идентичность',
+      description: 'Кем является агент',
+    },
     { key: 'mission', label: 'Миссия', description: 'Основная задача агента' },
-    { key: 'scope', label: 'Границы применения', description: 'Границы возможностей' },
+    {
+      key: 'scope',
+      label: 'Границы применения',
+      description: 'Границы возможностей',
+    },
     { key: 'rules', label: 'Правила', description: 'Правила поведения' },
-    { key: 'tool_use_rules', label: 'Правила вызова инструментов', description: 'Правила использования инструментов' },
-    { key: 'output_format', label: 'Формат вывода', description: 'Формат вывода' },
+    {
+      key: 'tool_use_rules',
+      label: 'Правила вызова инструментов',
+      description: 'Правила использования инструментов',
+    },
+    {
+      key: 'output_format',
+      label: 'Формат вывода',
+      description: 'Формат вывода',
+    },
     { key: 'examples', label: 'Примеры', description: 'Примеры использования' },
     { key: 'tags', label: 'Теги', description: 'Теги для категоризации' },
   ];
@@ -310,26 +345,39 @@ export function AgentVersionPage() {
     });
   };
 
-  const isPrimary = Boolean(agent?.current_version_id && existingVersion?.id && agent.current_version_id === existingVersion.id);
+  const isPrimary = Boolean(
+    agent?.current_version_id &&
+      existingVersion?.id &&
+      agent.current_version_id === existingVersion.id
+  );
 
   // ─── Derived data ───
-  const viewData = mode === 'edit' || mode === 'create' ? formData : {
-    identity: existingVersion?.identity ?? '',
-    mission: existingVersion?.mission ?? '',
-    scope: existingVersion?.scope ?? '',
-    planner_short_info: existingVersion?.planner_short_info ?? '',
-    rules: existingVersion?.rules ?? '',
-    tool_use_rules: existingVersion?.tool_use_rules ?? '',
-    output_format: existingVersion?.output_format ?? '',
-    examples: existingVersion?.examples ?? '',
-    never_do: existingVersion?.never_do ?? '',
-    allowed_ops: existingVersion?.allowed_ops ?? '',
-    tags: existingVersion?.tags ?? [],
-    task_contracts_json: JSON.stringify(existingVersion?.task_contracts ?? [], null, 2),
-    supports_dynamic_contracts: existingVersion?.supports_dynamic_contracts ?? true,
-    requires_fresh_retrieval: existingVersion?.requires_fresh_retrieval ?? false,
-    notes: existingVersion?.notes ?? '',
-  };
+  const viewData =
+    mode === 'edit' || mode === 'create'
+      ? formData
+      : {
+          identity: existingVersion?.identity ?? '',
+          mission: existingVersion?.mission ?? '',
+          scope: existingVersion?.scope ?? '',
+          planner_short_info: existingVersion?.planner_short_info ?? '',
+          rules: existingVersion?.rules ?? '',
+          tool_use_rules: existingVersion?.tool_use_rules ?? '',
+          output_format: existingVersion?.output_format ?? '',
+          examples: existingVersion?.examples ?? '',
+          never_do: existingVersion?.never_do ?? '',
+          allowed_ops: existingVersion?.allowed_ops ?? '',
+          tags: existingVersion?.tags ?? [],
+          task_contracts_json: JSON.stringify(
+            existingVersion?.task_contracts ?? [],
+            null,
+            2
+          ),
+          supports_dynamic_contracts:
+            existingVersion?.supports_dynamic_contracts ?? true,
+          requires_fresh_retrieval:
+            existingVersion?.requires_fresh_retrieval ?? false,
+          notes: existingVersion?.notes ?? '',
+        };
 
   const metaData = {
     version: versionNumber,
@@ -357,7 +405,7 @@ export function AgentVersionPage() {
       onClone: onDuplicate,
       onDelete: () => setShowDeleteConfirm(true),
     },
-    loading: { 
+    loading: {
       publish: publishMutation.isPending,
       primary: setRecommendedMutation.isPending,
       archive: archiveMutation.isPending,
@@ -368,104 +416,102 @@ export function AgentVersionPage() {
   // ─── Render ───
   return (
     <>
-    <EntityPageV2
-      title={isCreate ? 'Новая версия' : `Версия ${versionNumber}`}
-      mode={mode}
-      breadcrumbs={breadcrumbs}
-      loading={!isCreate && isLoading}
-      saving={saving}
-      backPath={`/admin/agents/${id}`}
-      onSave={isEditable ? handleSave : undefined}
-      onCancel={isEditable ? handleCancel : undefined}
-      actionButtons={isEditable ? undefined : actionButtons}
-    >
-      {/* ── Tab 1: Промпт ── */}
-      <Tab title="Промпт" layout="grid" id="prompt">
-        <Block
-          title="Identity & Mission"
-          icon="user"
-          iconVariant="info"
-          width="1/2"
-          fields={IDENTITY_FIELDS}
-          data={viewData}
-          editable={isEditable}
-          onChange={handleFieldChange}
-          headerActions={
-            isEditable ? (
-              <AIGenerateButton
-                entityType="agent"
-                entityId={id!}
-                description={agent?.description || ''}
-                availableFields={availableFields}
-                onFieldsFilled={handleAIGenerate}
-                context={{ agent_name: agent?.name }}
-                disabled={!agent?.description}
-                size="sm"
-              />
-            ) : undefined
-          }
-        />
+      <EntityPageV2
+        title={isCreate ? 'Новая версия' : `Версия ${versionNumber}`}
+        mode={mode}
+        breadcrumbs={breadcrumbs}
+        loading={!isCreate && isLoading}
+        saving={saving}
+        backPath={`/admin/agents/${id}`}
+        onSave={isEditable ? handleSave : undefined}
+        onCancel={isEditable ? handleCancel : undefined}
+        actionButtons={isEditable ? undefined : actionButtons}
+      >
+        {/* ── Tab 1: Промпт ── */}
+        <Tab title="Промпт" layout="grid" id="prompt">
+          <Block
+            title="Identity & Mission"
+            icon="user"
+            iconVariant="info"
+            width="1/2"
+            fields={IDENTITY_FIELDS}
+            data={viewData}
+            editable={isEditable}
+            onChange={handleFieldChange}
+            headerActions={
+              isEditable ? (
+                <AIGenerateButton
+                  entityType="agent"
+                  entityId={id!}
+                  description={agent?.description || ''}
+                  availableFields={availableFields}
+                  onFieldsFilled={handleAIGenerate}
+                  context={{ agent_name: agent?.name }}
+                  disabled={!agent?.description}
+                  size="sm"
+                />
+              ) : undefined
+            }
+          />
 
-        <Block
-          title="Rules & Tool Use"
-          icon="list"
-          iconVariant="primary"
-          width="1/2"
-          fields={RULES_FIELDS}
-          data={viewData}
-          editable={isEditable}
-          onChange={handleFieldChange}
-        />
+          <Block
+            title="Rules & Tool Use"
+            icon="list"
+            iconVariant="primary"
+            width="1/2"
+            fields={RULES_FIELDS}
+            data={viewData}
+            editable={isEditable}
+            onChange={handleFieldChange}
+          />
 
-        <Block
-          title="Output Format & Examples"
-          icon="file-text"
-          iconVariant="neutral"
-          width="full"
-          fields={OUTPUT_FIELDS}
-          data={viewData}
-          editable={isEditable}
-          onChange={handleFieldChange}
-        />
-      </Tab>
+          <Block
+            title="Output Format & Examples"
+            icon="file-text"
+            iconVariant="neutral"
+            width="full"
+            fields={OUTPUT_FIELDS}
+            data={viewData}
+            editable={isEditable}
+            onChange={handleFieldChange}
+          />
+        </Tab>
 
-      {/* ── Tab 2: Выполнение ── */}
-      <Tab title="Выполнение" layout="grid" id="execution">
-        <Block
-          title="Safety Knobs"
-          icon="shield"
-          iconVariant="warn"
-          width="1/2"
-          fields={SAFETY_FIELDS}
-          data={viewData}
-          editable={isEditable}
-          onChange={handleFieldChange}
-        />
+        {/* ── Tab 2: Выполнение ── */}
+        <Tab title="Выполнение" layout="grid" id="execution">
+          <Block
+            title="Safety Knobs"
+            icon="shield"
+            iconVariant="warn"
+            width="1/2"
+            fields={SAFETY_FIELDS}
+            data={viewData}
+            editable={isEditable}
+            onChange={handleFieldChange}
+          />
 
-        <Block
-          title="Заметки & Метаданные"
-          icon="database"
-          iconVariant="neutral"
-          width="1/2"
-          fields={[...NOTES_FIELDS, ...META_FIELDS]}
-          data={{ ...viewData, ...metaData }}
-          editable={isEditable}
-          onChange={handleFieldChange}
-        />
-      </Tab>
-
-    </EntityPageV2>
-    <ConfirmDialog
-      open={showDeleteConfirm}
-      title="Удалить версию?"
-      message={`Версия ${versionNumber} будет удалена без возможности восстановления.`}
-      confirmLabel="Удалить"
-      cancelLabel="Отмена"
-      confirmLoading={deleteMutation.isPending}
-      onCancel={() => setShowDeleteConfirm(false)}
-      onConfirm={() => deleteMutation.mutate()}
-    />
+          <Block
+            title="Заметки & Метаданные"
+            icon="database"
+            iconVariant="neutral"
+            width="1/2"
+            fields={[...NOTES_FIELDS, ...META_FIELDS]}
+            data={{ ...viewData, ...metaData }}
+            editable={isEditable}
+            onChange={handleFieldChange}
+          />
+        </Tab>
+      </EntityPageV2>
+      <ConfirmDialog
+        open={showDeleteConfirm}
+        title="Удалить версию?"
+        message={`Версия ${versionNumber} будет удалена без возможности восстановления.`}
+        confirmLabel="Удалить"
+        cancelLabel="Отмена"
+        confirmLoading={deleteMutation.isPending}
+        onCancel={() => setShowDeleteConfirm(false)}
+        onConfirm={() => deleteMutation.mutate()}
+      />
     </>
   );
 }
-

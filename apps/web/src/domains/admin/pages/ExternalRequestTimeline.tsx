@@ -182,8 +182,15 @@ export function ExternalRequestTimeline({
           </div>
         </div>
         <div className={styles.message}>
-          {request.data ? <pre className={styles['plain-text']}>{JSON.stringify(request.data, null, 2)}</pre> :
-            <p className={styles['plain-text']}>{request.text.trim() || 'Текст запроса отсутствует.'}</p>}
+          {request.data ? (
+            <pre className={styles['plain-text']}>
+              {JSON.stringify(request.data, null, 2)}
+            </pre>
+          ) : (
+            <p className={styles['plain-text']}>
+              {request.text.trim() || 'Текст запроса отсутствует.'}
+            </p>
+          )}
         </div>
       </li>
       {request.timeline.map(step => (
@@ -193,10 +200,14 @@ export function ExternalRequestTimeline({
           acceptedAt={request.created_at}
         />
       ))}
-      {request.route === 'agent' && request.status === 'completed' && <li className={styles.step}>
-        <h3>Результат</h3>
-        <pre className={styles['plain-text']}>{JSON.stringify(request.result, null, 2)}</pre>
-      </li>}
+      {request.route === 'agent' && request.status === 'completed' && (
+        <li className={styles.step}>
+          <h3>Результат</h3>
+          <pre className={styles['plain-text']}>
+            {JSON.stringify(request.result, null, 2)}
+          </pre>
+        </li>
+      )}
     </ol>
   );
 }

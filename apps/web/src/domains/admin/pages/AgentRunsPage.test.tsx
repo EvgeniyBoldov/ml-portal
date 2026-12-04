@@ -164,8 +164,6 @@ it('opens an assignment from its row and returns to the assignments list', async
   expect(screen.getByText('Нет')).toBeInTheDocument();
   expect(screen.getByText('Ожидает доставки')).toBeInTheDocument();
 
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Назад: Поручения' })
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Назад: Поручения' }));
   expect(await screen.findByText('Проверить завтра')).toBeInTheDocument();
 });

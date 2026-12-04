@@ -1,5 +1,8 @@
 import LifecycleDeleteDialog from './LifecycleDeleteDialog';
-import type { LifecycleKind, LifecycleReportResponse } from '@/shared/api/lifecycle';
+import type {
+  LifecycleKind,
+  LifecycleReportResponse,
+} from '@/shared/api/lifecycle';
 
 type Props = {
   open: boolean;

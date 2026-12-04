@@ -1,6 +1,13 @@
 import { useMemo } from 'react';
 
-export type EntityType = 'prompt' | 'baseline' | 'policy' | 'agent' | 'limit' | 'tool' | 'collection';
+export type EntityType =
+  | 'prompt'
+  | 'baseline'
+  | 'policy'
+  | 'agent'
+  | 'limit'
+  | 'tool'
+  | 'collection';
 
 export interface StatusConfig {
   labels: Record<string, string>;
@@ -139,4 +146,3 @@ const STATUS_CONFIGS: Record<EntityType, StatusConfig> = {
 export function useStatusConfig(type: EntityType): StatusConfig {
   return useMemo(() => STATUS_CONFIGS[type], [type]);
 }
-

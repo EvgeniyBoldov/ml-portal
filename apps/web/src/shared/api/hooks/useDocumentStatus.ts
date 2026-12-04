@@ -11,7 +11,7 @@ import { qk } from '@shared/api/keys';
 export function useDocumentStatus(
   docId: string | undefined,
   statusGraphUrl?: string,
-  tenantId?: string,
+  tenantId?: string
 ) {
   return useQuery<StatusGraph, Error, DocStatus>({
     queryKey: statusGraphUrl
