@@ -39,7 +39,9 @@ export function AccessCheck() {
             if (request) void check.refetch();
             else
               setRequest({
-                ...(kind === 'user' ? { user_id: owner.value } : { integration_id: owner.value }),
+                ...(kind === 'user'
+                  ? { user_id: owner.value }
+                  : { integration_id: owner.value }),
                 resource_type: type,
                 resource_id: resource.value,
               });

@@ -3,7 +3,11 @@ export const PLANNER_INPUT_CONTRACT = {
   properties: {
     goal: { type: 'string', description: 'Цель runtime run' },
     trigger: { type: 'string', description: 'Причина planner invocation' },
-    execution_ledger: { type: 'object', description: 'Полный структурный ledger задач, попыток, needs и resolutions' },
+    execution_ledger: {
+      type: 'object',
+      description:
+        'Полный структурный ledger задач, попыток, needs и resolutions',
+    },
     available_agents: {
       type: 'array',
       description: 'Доступные агенты для вызова',
@@ -11,14 +15,18 @@ export const PLANNER_INPUT_CONTRACT = {
         type: 'object',
         properties: {
           slug: { type: 'string', description: 'Slug агента' },
-          description: { type: 'string', description: 'Короткое описание агента' },
+          description: {
+            type: 'string',
+            description: 'Короткое описание агента',
+          },
         },
         required: ['slug'],
       },
     },
     available_artifacts: {
       type: 'array',
-      description: 'Доступные runtime-owned attachment metadata и безопасные snippets.',
+      description:
+        'Доступные runtime-owned attachment metadata и безопасные snippets.',
       items: { type: 'object' },
     },
     memory_context: {
@@ -26,7 +34,10 @@ export const PLANNER_INPUT_CONTRACT = {
       description: 'Отобранная runtime-проекция долговременной памяти.',
       items: { type: 'object' },
     },
-    iteration_contract: { type: 'object', description: 'Tasks are agents only; terminal is planner or synthesis.' },
+    iteration_contract: {
+      type: 'object',
+      description: 'Tasks are agents only; terminal is planner or synthesis.',
+    },
   },
   required: [
     'goal',
@@ -47,7 +58,12 @@ export const TURN_PREFLIGHT_INPUT_CONTRACT = {
     continuation: { type: 'object' },
     recall_context: { type: ['object', 'null'] },
   },
-  required: ['user_request', 'mechanical_lookup', 'continuation', 'recall_context'],
+  required: [
+    'user_request',
+    'mechanical_lookup',
+    'continuation',
+    'recall_context',
+  ],
 };
 
 export const SYNTHESIZER_INPUT_CONTRACT = {
@@ -59,18 +75,25 @@ export const SYNTHESIZER_INPUT_CONTRACT = {
     },
     synthesis_brief: {
       type: 'object',
-      description: 'Цель и требования финального ответа, заданные terminal=synthesis iteration.',
+      description:
+        'Цель и требования финального ответа, заданные terminal=synthesis iteration.',
       properties: {
         user_question: { type: 'string' },
         planned_work: { type: 'string' },
         purpose: { type: 'string' },
         answer_requirements: { type: 'string' },
       },
-      required: ['user_question', 'planned_work', 'purpose', 'answer_requirements'],
+      required: [
+        'user_question',
+        'planned_work',
+        'purpose',
+        'answer_requirements',
+      ],
     },
     completed_task_reports: {
       type: 'array',
-      description: 'Все актуальные успешно завершённые agent-задачи final plan; это единственный фактический контекст ответа.',
+      description:
+        'Все актуальные успешно завершённые agent-задачи final plan; это единственный фактический контекст ответа.',
       items: {
         type: 'object',
         properties: {
@@ -84,7 +107,8 @@ export const SYNTHESIZER_INPUT_CONTRACT = {
     },
     plan_outline: {
       type: 'array',
-      description: 'Порядок и terminal завершённых итераций без внутренних task payloads.',
+      description:
+        'Порядок и terminal завершённых итераций без внутренних task payloads.',
       items: { type: 'object' },
     },
     resolution_decisions: {
@@ -94,12 +118,14 @@ export const SYNTHESIZER_INPUT_CONTRACT = {
     },
     limitations: {
       type: 'array',
-      description: 'Актуальные user-visible ограничения, которые нельзя скрывать.',
+      description:
+        'Актуальные user-visible ограничения, которые нельзя скрывать.',
       items: { type: 'object' },
     },
     artifacts: {
       type: 'array',
-      description: 'Только verified metadata уже созданных файлов; файлы не читаются повторно.',
+      description:
+        'Только verified metadata уже созданных файлов; файлы не читаются повторно.',
       items: {
         type: 'object',
         properties: {
@@ -132,16 +158,29 @@ export const SYNTHESIZER_INPUT_CONTRACT = {
 export const FACT_EXTRACTOR_INPUT_CONTRACT = {
   type: 'object',
   properties: {
-    user_message: { type: 'string', description: 'Текущее сообщение пользователя' },
+    user_message: {
+      type: 'string',
+      description: 'Текущее сообщение пользователя',
+    },
     evidence: {
       type: 'array',
-      description: 'Первичные источники: сообщение пользователя или результат инструмента',
+      description:
+        'Первичные источники: сообщение пользователя или результат инструмента',
       items: {
         type: 'object',
         properties: {
-          source_id: { type: 'string', description: 'Идентификатор первичного источника' },
-          source_type: { type: 'string', description: 'user_message или tool_result' },
-          source_ref: { type: 'string', description: 'Ссылка на источник в runtime' },
+          source_id: {
+            type: 'string',
+            description: 'Идентификатор первичного источника',
+          },
+          source_type: {
+            type: 'string',
+            description: 'user_message или tool_result',
+          },
+          source_ref: {
+            type: 'string',
+            description: 'Ссылка на источник в runtime',
+          },
           text: { type: 'string', description: 'Текст доказательства' },
         },
         required: ['source_id', 'source_type', 'source_ref', 'text'],
@@ -166,9 +205,14 @@ export const FACT_EXTRACTOR_INPUT_CONTRACT = {
 export const FACT_COMPACTOR_INPUT_CONTRACT = {
   type: 'object',
   properties: {
-    candidates: { type: 'array', description: 'Новые кандидаты фактов с индексами' },
-    current_facts: { type: 'array', description: 'Текущие подтверждённые факты' },
+    candidates: {
+      type: 'array',
+      description: 'Новые кандидаты фактов с индексами',
+    },
+    current_facts: {
+      type: 'array',
+      description: 'Текущие подтверждённые факты',
+    },
   },
   required: ['candidates', 'current_facts'],
 };
-

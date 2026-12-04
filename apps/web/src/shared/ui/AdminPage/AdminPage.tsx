@@ -1,6 +1,6 @@
 /**
  * AdminPage - Unified page layout for admin panel
- * 
+ *
  * Structure:
  * ┌─────────────────────────────────────────────────────────┐
  * │ [Title + Subtitle]          [Controls] [Search] [Actions] │
@@ -9,7 +9,7 @@
  * │                      Content                            │
  * │                                                         │
  * └─────────────────────────────────────────────────────────┘
- * 
+ *
  * Usage:
  * <AdminPage
  *   title="Модели"
@@ -38,19 +38,19 @@ export interface AdminPageProps {
   title: string;
   subtitle?: string;
   backTo?: string;
-  
+
   // Search (optional - only show if onSearchChange provided)
   searchValue?: string;
   onSearchChange?: (value: string) => void;
   searchPlaceholder?: string;
-  
+
   // Actions (buttons on the right)
   actions?: AdminPageAction[];
-  
+
   // Custom controls between title and search (filters, etc)
   // Only rendered if provided
   controls?: React.ReactNode;
-  
+
   // Content
   children: React.ReactNode;
 }
@@ -92,12 +92,14 @@ export function AdminPage({
         {hasControls && (
           <div className={styles.controls}>
             {controls}
-            
+
             {onSearchChange && (
               <Input
                 placeholder={searchPlaceholder}
                 value={searchValue || ''}
-                onChange={(e: React.ChangeEvent<HTMLInputElement>) => onSearchChange(e.target.value)}
+                onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                  onSearchChange(e.target.value)
+                }
                 className={styles.search}
               />
             )}
@@ -116,10 +118,7 @@ export function AdminPage({
         )}
       </header>
 
-      <div className={styles.content}>
-        {children}
-      </div>
+      <div className={styles.content}>{children}</div>
     </div>
   );
 }
-

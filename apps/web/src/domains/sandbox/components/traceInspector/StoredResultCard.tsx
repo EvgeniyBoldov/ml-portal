@@ -8,8 +8,8 @@ import {
   InspectorFieldRow,
   InspectorScalar,
 } from '@/shared/ui/Inspector';
-import { sandboxApi } from '../../api';
-import type { TraceToolResult } from '../../traceProjection';
+import { sandboxApi } from '@domains/sandbox/api';
+import type { TraceToolResult } from '@domains/sandbox/traceProjection';
 import { InspectorSection } from './InspectorPrimitives';
 import { StoredResultModal } from './StoredResultModal';
 import { ToolResultMeta } from './ToolResultMeta';

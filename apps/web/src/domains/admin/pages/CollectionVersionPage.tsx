@@ -1,9 +1,7 @@
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import {
-  collectionsApi,
-} from '@/shared/api';
+import { collectionsApi } from '@/shared/api';
 import { qk } from '@/shared/api/keys';
 import { EntityPageV2, Tab } from '@/shared/ui';
 import { Block, type FieldConfig } from '@/shared/ui/GridLayout';
@@ -50,21 +48,37 @@ const DETAILS_FIELDS: FieldConfig[] = [
     label: 'Заметки к версии',
     tooltip:
       'Произвольные служебные заметки для команды о том, что изменилось в этой версии. Не используются в рантайме, видны только в админ-панели. Рекомендуется фиксировать суть изменений для аудита.',
-    placeholder: 'Например: обновили описание коллекции и entity_type на карточке коллекции.',
+    placeholder:
+      'Например: обновили описание коллекции и entity_type на карточке коллекции.',
     rows: 6,
   },
 ];
 
 const META_FIELDS: FieldConfig[] = [
   { key: 'version', type: 'code', label: 'Версия', editable: false },
-  { key: 'status', type: 'badge', label: 'Статус', badgeTone: 'neutral', editable: false },
-  { key: 'is_primary', type: 'badge', label: 'Основная версия', badgeTone: 'info', editable: false },
+  {
+    key: 'status',
+    type: 'badge',
+    label: 'Статус',
+    badgeTone: 'neutral',
+    editable: false,
+  },
+  {
+    key: 'is_primary',
+    type: 'badge',
+    label: 'Основная версия',
+    badgeTone: 'info',
+    editable: false,
+  },
   { key: 'created_at', type: 'date', label: 'Создана', editable: false },
   { key: 'updated_at', type: 'date', label: 'Обновлена', editable: false },
 ];
 
 export function CollectionVersionPage() {
-  const { id, version: versionParam } = useParams<{ id: string; version: string }>();
+  const { id, version: versionParam } = useParams<{
+    id: string;
+    version: string;
+  }>();
 
   const {
     mode,
@@ -104,7 +118,9 @@ export function CollectionVersionPage() {
     if (!isCreate) {
       return versionNumber ?? null;
     }
-    const maxVersion = versions?.reduce((max, current) => Math.max(max, current.version), 0) ?? 0;
+    const maxVersion =
+      versions?.reduce((max, current) => Math.max(max, current.version), 0) ??
+      0;
     return maxVersion + 1;
   }, [isCreate, versionNumber, versions]);
   const canEdit = isCreate || existingVersion?.status === 'draft';
@@ -112,22 +128,41 @@ export function CollectionVersionPage() {
   const viewData = formData;
   const isPrimaryVersion = Boolean(
     !isCreate &&
-    existingVersion?.id &&
-    (collectionDetail?.current_version_id || collection?.current_version_id) === existingVersion.id,
+      existingVersion?.id &&
+      (collectionDetail?.current_version_id ||
+        collection?.current_version_id) === existingVersion.id
   );
 
-  const metaData = useMemo(() => ({
-    version: isCreate ? `v${nextVersionNumber ?? ''}` : `v${existingVersion?.version ?? versionNumber ?? ''}`,
-    status: getVersionStatusPresentation(existingVersion?.status).label,
-    is_primary: isPrimaryVersion ? 'Да' : 'Нет',
-    created_at: existingVersion?.created_at ?? '',
-    updated_at: existingVersion?.updated_at ?? '',
-  }), [existingVersion, isCreate, versionNumber, nextVersionNumber, isPrimaryVersion]);
+  const metaData = useMemo(
+    () => ({
+      version: isCreate
+        ? `v${nextVersionNumber ?? ''}`
+        : `v${existingVersion?.version ?? versionNumber ?? ''}`,
+      status: getVersionStatusPresentation(existingVersion?.status).label,
+      is_primary: isPrimaryVersion ? 'Да' : 'Нет',
+      created_at: existingVersion?.created_at ?? '',
+      updated_at: existingVersion?.updated_at ?? '',
+    }),
+    [
+      existingVersion,
+      isCreate,
+      versionNumber,
+      nextVersionNumber,
+      isPrimaryVersion,
+    ]
+  );
 
   const breadcrumbs = [
     { label: 'Коллекции', href: '/admin/collections' },
-    { label: collectionDetail?.name || collection?.name || id || '', href: `/admin/collections/${id}` },
-    { label: isCreate ? `Версия ${nextVersionNumber ?? ''}` : `Версия ${versionNumber}` },
+    {
+      label: collectionDetail?.name || collection?.name || id || '',
+      href: `/admin/collections/${id}`,
+    },
+    {
+      label: isCreate
+        ? `Версия ${nextVersionNumber ?? ''}`
+        : `Версия ${versionNumber}`,
+    },
   ];
 
   const actionButtons = useVersionLifecycleActions({
@@ -153,7 +188,11 @@ export function CollectionVersionPage() {
       title={`Версия ${nextVersionNumber ?? ''}${isCreate ? ' (новая)' : ''}`}
       mode={mode}
       breadcrumbs={breadcrumbs}
-      loading={collectionLoading || versionsLoading || (!isCreate && versionEditorLoading)}
+      loading={
+        collectionLoading ||
+        versionsLoading ||
+        (!isCreate && versionEditorLoading)
+      }
       saving={saving}
       backPath={`/admin/collections/${id}`}
       onSave={isEditable ? handleSave : undefined}
@@ -184,4 +223,3 @@ export function CollectionVersionPage() {
     </EntityPageV2>
   );
 }
-

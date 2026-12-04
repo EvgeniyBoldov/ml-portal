@@ -143,7 +143,9 @@ export const rbacApi = {
     return apiRequest(`/admin/rbac/rules/${ruleId}`);
   },
 
-  async explainAccess(data: ExplainAccessRequest): Promise<ExplainAccessResponse> {
+  async explainAccess(
+    data: ExplainAccessRequest
+  ): Promise<ExplainAccessResponse> {
     return apiRequest('/admin/rbac/explain-access', {
       method: 'POST',
       body: JSON.stringify(data),
@@ -151,19 +153,25 @@ export const rbacApi = {
   },
 
   // Enriched rules (with owner and resource names)
-  async listEnrichedRules(params: EnrichedRulesFilters = {}): Promise<EnrichedRule[]> {
+  async listEnrichedRules(
+    params: EnrichedRulesFilters = {}
+  ): Promise<EnrichedRule[]> {
     const sp = new URLSearchParams();
     if (params.level) sp.set('level', params.level);
     if (params.owner_user_id) sp.set('owner_user_id', params.owner_user_id);
-    if (params.owner_tenant_id) sp.set('owner_tenant_id', params.owner_tenant_id);
-    if (params.owner_integration_id) sp.set('owner_integration_id', params.owner_integration_id);
-    if (params.owner_platform !== undefined) sp.set('owner_platform', String(params.owner_platform));
+    if (params.owner_tenant_id)
+      sp.set('owner_tenant_id', params.owner_tenant_id);
+    if (params.owner_integration_id)
+      sp.set('owner_integration_id', params.owner_integration_id);
+    if (params.owner_platform !== undefined)
+      sp.set('owner_platform', String(params.owner_platform));
     if (params.resource_type) sp.set('resource_type', params.resource_type);
     if (params.resource_id) sp.set('resource_id', params.resource_id);
     if (params.effect) sp.set('effect', params.effect);
     if (params.skip) sp.set('skip', String(params.skip));
     if (params.limit) sp.set('limit', String(params.limit));
-    if (params.include_deprecated !== undefined) sp.set('include_deprecated', String(params.include_deprecated));
+    if (params.include_deprecated !== undefined)
+      sp.set('include_deprecated', String(params.include_deprecated));
     return apiRequest(`/admin/rbac/rules?${sp.toString()}`);
   },
 };

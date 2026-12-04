@@ -23,7 +23,9 @@ export function ChatMemoryScopes({
   chatId: string;
   context: ChatContextInspection;
 }) {
-  const [selected, setSelected] = useState<string[]>(() => scopeKeysFrom(context));
+  const [selected, setSelected] = useState<string[]>(() =>
+    scopeKeysFrom(context)
+  );
   const [isCatalogReady, setIsCatalogReady] = useState(false);
   const queryClient = useQueryClient();
   useEffect(() => {
@@ -42,7 +44,8 @@ export function ChatMemoryScopes({
       queryClient.setQueryData(qk.chats.context(chatId), result),
   });
   const savedKeys = scopeKeysFrom(context);
-  const hasSelectionChanged = selected.length !== savedKeys.length ||
+  const hasSelectionChanged =
+    selected.length !== savedKeys.length ||
     selected.some(key => !savedKeys.includes(key));
   const isInheriting = context.focus.scope_mode !== 'replace';
 
@@ -80,7 +83,8 @@ export function ChatMemoryScopes({
         </Button>
       </div>
       <p className={styles.actionHint}>
-        Сброс снимет отдельный выбор чата и снова подключит проекты профиля и рабочей группы.
+        Сброс снимет отдельный выбор чата и снова подключит проекты профиля и
+        рабочей группы.
       </p>
       {save.isError && (
         <p className={styles.feedbackError} role="alert">

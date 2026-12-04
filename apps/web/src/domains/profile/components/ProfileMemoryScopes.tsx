@@ -34,25 +34,17 @@ export function ProfileMemoryScopes({
         <div>
           <h2 className={styles.title}>Проекты для памяти чатов</h2>
           <p className={styles.hint}>
-            Поиск объединяет личные настройки и настройки рабочей группы. Если оба
-            списка пусты, используется «Компания».
+            Поиск объединяет личные настройки и настройки рабочей группы. Если
+            оба списка пусты, используется «Компания».
           </p>
         </div>
         <div className={styles.actions}>
           {editable ? (
             <>
-              <Button
-                variant="outline"
-                onClick={onCancel}
-                disabled={isSaving}
-              >
+              <Button variant="outline" onClick={onCancel} disabled={isSaving}>
                 Отмена
               </Button>
-              <Button
-                variant="primary"
-                onClick={onSave}
-                disabled={isSaving}
-              >
+              <Button variant="primary" onClick={onSave} disabled={isSaving}>
                 {isSaving ? 'Сохранение…' : 'Сохранить'}
               </Button>
             </>
@@ -65,7 +57,10 @@ export function ProfileMemoryScopes({
       </div>
 
       <div className={styles.groups}>
-        <section className={styles.group} aria-labelledby="profile-personal-scopes">
+        <section
+          className={styles.group}
+          aria-labelledby="profile-personal-scopes"
+        >
           <div className={styles.groupHeading}>
             <h3 id="profile-personal-scopes" className={styles.groupTitle}>
               Личные проекты
@@ -85,13 +80,17 @@ export function ProfileMemoryScopes({
         </section>
 
         {hasTenant && (
-          <section className={styles.group} aria-labelledby="profile-tenant-scopes">
+          <section
+            className={styles.group}
+            aria-labelledby="profile-tenant-scopes"
+          >
             <div className={styles.groupHeading}>
               <h3 id="profile-tenant-scopes" className={styles.groupTitle}>
                 Проекты рабочей группы
               </h3>
               <p className={styles.groupDescription}>
-                Настроены параметрами рабочей группы; здесь доступны для просмотра.
+                Настроены параметрами рабочей группы; здесь доступны для
+                просмотра.
               </p>
             </div>
             <MemoryScopeSelect

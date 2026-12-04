@@ -10,7 +10,11 @@ function formatSchemaPropertyType(property: unknown): string {
   return 'unknown';
 }
 
-export function renderSchemaLines(tableSchema: Record<string, unknown> | undefined): string[] {
+export function renderSchemaLines(
+  tableSchema: Record<string, unknown> | undefined
+): string[] {
   const properties = (tableSchema?.properties ?? {}) as Record<string, unknown>;
-  return Object.entries(properties).map(([name, spec]) => `${name}: ${formatSchemaPropertyType(spec)}`);
+  return Object.entries(properties).map(
+    ([name, spec]) => `${name}: ${formatSchemaPropertyType(spec)}`
+  );
 }

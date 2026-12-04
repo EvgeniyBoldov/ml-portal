@@ -70,7 +70,10 @@ export interface ChatRuntimeProgress {
   summary?: string;
 }
 
-export type ChatRuntimeProgressSnapshot = Omit<ChatRuntimeProgress, 'id' | 'createdAt' | 'outcome'> & {
+export type ChatRuntimeProgressSnapshot = Omit<
+  ChatRuntimeProgress,
+  'id' | 'createdAt' | 'outcome'
+> & {
   outcome?: string | null;
 };
 
@@ -79,7 +82,12 @@ export interface ActiveChatRun {
   assistantMessageId: string;
   runId?: string;
   progress: ChatRuntimeProgress[];
-  status: 'queued' | 'running' | 'waiting_confirmation' | 'waiting_input' | 'waiting_timer';
+  status:
+    | 'queued'
+    | 'running'
+    | 'waiting_confirmation'
+    | 'waiting_input'
+    | 'waiting_timer';
   wakeAt?: string;
 }
 

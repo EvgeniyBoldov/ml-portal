@@ -32,6 +32,7 @@ async def test_shadow_guard_blocks_duplicates_and_stale_claims(leased):
                     request_id varchar(255) not null, idempotency_key varchar(255), scope_keys jsonb,
                     request_fingerprint varchar(64), status varchar(20) not null, result jsonb,
                     error varchar(255), claim_id uuid, delivered_at timestamptz,
+                    a2a_key varchar(64), a2a_context jsonb,
                     created_at timestamptz default now(), updated_at timestamptz default now()
                 ) ON COMMIT DROP'''))
                 factory = async_sessionmaker(connection, expire_on_commit=False, join_transaction_mode="create_savepoint")

@@ -95,7 +95,10 @@ async def _execute(invocation_id: str) -> None:
         claim = uuid4()
         row.status, row.claim_id = "running", claim
         payload = ShadowAgentRequest(agent=row.agent, data=row.data, scope_keys=row.scope_keys)
-        launch = {"a2a": True} if row.a2a_key is not None else {}
+        launch = (
+            {"a2a": True, "a2a_context": row.a2a_context, "a2a_key": row.a2a_key}
+            if row.a2a_key is not None else {}
+        )
         user_id, tenant_id, scopes, request_id = row.user_id, row.tenant_id, row.scopes, row.request_id
         await session.commit()
         try:

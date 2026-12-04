@@ -27,10 +27,12 @@ Object.defineProperty(window, 'matchMedia', {
   root = null;
   rootMargin = '';
   thresholds = [];
-  
+
   constructor() {}
   observe() {}
   unobserve() {}
   disconnect() {}
-  takeRecords() { return []; }
+  takeRecords() {
+    return [];
+  }
 };

@@ -31,8 +31,10 @@ async def test_delivery_owner_ack_and_task_states(monkeypatch):
                     request_id varchar(255) not null, idempotency_key varchar(255),
                     request_fingerprint varchar(64), scope_keys jsonb, status varchar(20) not null,
                     result jsonb, error varchar(255), claim_id uuid, delivered_at timestamptz,
+                    a2a_key varchar(64), a2a_context jsonb,
                     created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
-                    UNIQUE (user_id, tenant_id, idempotency_key)
+                    UNIQUE (user_id, tenant_id, idempotency_key),
+                    CONSTRAINT uq_shadow_invocations_a2a_key UNIQUE (a2a_key)
                 ) ON COMMIT DROP'''))
                 async with AsyncSession(bind=connection, expire_on_commit=False, join_transaction_mode="create_savepoint") as session:
                     owner, other, tenant = uuid4(), uuid4(), uuid4()
@@ -79,8 +81,10 @@ async def test_read_scope_keeps_owned_result_across_active_tenant_order_and_deni
                     request_id varchar(255) not null, idempotency_key varchar(255),
                     request_fingerprint varchar(64), scope_keys jsonb, status varchar(20) not null,
                     result jsonb, error varchar(255), claim_id uuid, delivered_at timestamptz,
+                    a2a_key varchar(64), a2a_context jsonb,
                     created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
-                    UNIQUE (user_id, tenant_id, idempotency_key)
+                    UNIQUE (user_id, tenant_id, idempotency_key),
+                    CONSTRAINT uq_shadow_invocations_a2a_key UNIQUE (a2a_key)
                 ) ON COMMIT DROP'''))
                 async with AsyncSession(bind=connection, expire_on_commit=False,
                                         join_transaction_mode="create_savepoint") as session:
@@ -136,8 +140,10 @@ async def test_worker_persists_completion_or_failure(monkeypatch, fails, output)
                     request_id varchar(255) not null, idempotency_key varchar(255),
                     request_fingerprint varchar(64), scope_keys jsonb, status varchar(20) not null,
                     result jsonb, error varchar(255), claim_id uuid, delivered_at timestamptz,
+                    a2a_key varchar(64), a2a_context jsonb,
                     created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
-                    UNIQUE (user_id, tenant_id, idempotency_key)
+                    UNIQUE (user_id, tenant_id, idempotency_key),
+                    CONSTRAINT uq_shadow_invocations_a2a_key UNIQUE (a2a_key)
                 ) ON COMMIT DROP'''))
                 async with AsyncSession(bind=connection, expire_on_commit=False, join_transaction_mode="create_savepoint") as session:
                     user = Users(login="shadow-worker-" + uuid4().hex)

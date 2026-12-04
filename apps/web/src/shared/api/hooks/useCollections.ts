@@ -16,17 +16,24 @@ function toNullableString(value: unknown): string | null {
   return trimmed.length ? trimmed : null;
 }
 
-export function useCollectionVersionEditor(collectionId: string, versionParam: string | undefined) {
+export function useCollectionVersionEditor(
+  collectionId: string,
+  versionParam: string | undefined
+) {
   const [searchParams] = useSearchParams();
   const fromVersionParam = searchParams.get('from');
 
-  return useVersionEditor<Collection, CollectionVersion, CollectionVersionCreate>({
+  return useVersionEditor<
+    Collection,
+    CollectionVersion,
+    CollectionVersionCreate
+  >({
     slug: collectionId,
     versionParam,
     fromVersionParam,
     queryKeys: {
-      parentDetail: (id) => qk.collections.detail(id) as QueryKey,
-      versionsList: (id) => qk.collections.versions(id) as QueryKey,
+      parentDetail: id => qk.collections.detail(id) as QueryKey,
+      versionsList: id => qk.collections.versions(id) as QueryKey,
       versionDetail: (id, v) => qk.collections.version(id, v) as QueryKey,
     },
     api: {
@@ -39,13 +46,13 @@ export function useCollectionVersionEditor(collectionId: string, versionParam: s
       setRecommendedVersion: collectionsApi.setCurrentVersion,
       deleteVersion: collectionsApi.deleteVersion,
     },
-    getInitialFormData: (version) => ({
+    getInitialFormData: version => ({
       data_description: version?.data_description ?? '',
       usage_purpose: version?.usage_purpose ?? '',
       usage_rules: version?.usage_rules ?? '',
       notes: version?.notes ?? '',
     }),
-    buildCreatePayload: (formData) => ({
+    buildCreatePayload: formData => ({
       data_description: toNullableString(formData.data_description),
       usage_purpose: toNullableString(formData.usage_purpose),
       usage_rules: toNullableString(formData.usage_rules),

@@ -1,4 +1,3 @@
-
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -37,7 +36,7 @@ export async function toApiError(resp: Response): Promise<ApiError> {
         } else if (Array.isArray(detail) && detail.length > 0) {
           // Validation errors
           msg = detail
-            .map((e) => {
+            .map(e => {
               if (e && typeof e === 'object') {
                 const entry = e as Record<string, unknown>;
                 if (typeof entry.msg === 'string') return entry.msg;
@@ -47,10 +46,12 @@ export async function toApiError(resp: Response): Promise<ApiError> {
             })
             .join('; ');
         }
-        code = typeof record.code === 'string' ? record.code : `http_${resp.status}`;
+        code =
+          typeof record.code === 'string' ? record.code : `http_${resp.status}`;
         details = record.details;
         if (typeof record.trace_id === 'string') requestId = record.trace_id;
-        else if (typeof record.request_id === 'string') requestId = record.request_id;
+        else if (typeof record.request_id === 'string')
+          requestId = record.request_id;
       }
       // RFC 7807 problem documents can carry a stable application code and
       // structured details alongside the human-readable detail.
@@ -62,12 +63,17 @@ export async function toApiError(resp: Response): Promise<ApiError> {
         if (typeof record.trace_id === 'string') requestId = record.trace_id;
       }
       // Custom format: {error: {...}}
-      else if ('error' in record && record.error && typeof record.error === 'object') {
+      else if (
+        'error' in record &&
+        record.error &&
+        typeof record.error === 'object'
+      ) {
         const err = record.error as Record<string, unknown>;
         if (typeof err.message === 'string') msg = err.message;
         if (typeof err.code === 'string') code = err.code;
         if (typeof record.trace_id === 'string') requestId = record.trace_id;
-        else if (typeof record.request_id === 'string') requestId = record.request_id;
+        else if (typeof record.request_id === 'string')
+          requestId = record.request_id;
         details = err.details;
       }
     }

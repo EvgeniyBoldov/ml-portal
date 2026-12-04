@@ -13,26 +13,34 @@ export class SandboxResolver {
 
   constructor(overrides: SandboxBranchOverride[]) {
     this.overrideMap = new Map(
-      overrides.map((item) => [
+      overrides.map(item => [
         this.key(item.entity_type, item.entity_id, item.field_path),
         item,
-      ]),
+      ])
     );
   }
 
-  private key(entityType: string, entityId: string | null, fieldPath: string): string {
+  private key(
+    entityType: string,
+    entityId: string | null,
+    fieldPath: string
+  ): string {
     return `${entityType}:${entityId ?? ''}:${fieldPath}`;
   }
 
   getOverride(
     entityType: string,
     entityId: string | null,
-    fieldPath: string,
+    fieldPath: string
   ): SandboxBranchOverride | undefined {
     return this.overrideMap.get(this.key(entityType, entityId, fieldPath));
   }
 
-  hasFieldOverride(entityType: string, entityId: string | null, fieldPath: string): boolean {
+  hasFieldOverride(
+    entityType: string,
+    entityId: string | null,
+    fieldPath: string
+  ): boolean {
     return this.overrideMap.has(this.key(entityType, entityId, fieldPath));
   }
 
@@ -50,7 +58,7 @@ export class SandboxResolver {
     entityType: string,
     entityId: string | null,
     fieldPath: string,
-    baseValue: unknown,
+    baseValue: unknown
   ): ResolverFieldState {
     const override = this.getOverride(entityType, entityId, fieldPath);
     const hasOverride = Boolean(override);
@@ -64,4 +72,3 @@ export class SandboxResolver {
     };
   }
 }
-

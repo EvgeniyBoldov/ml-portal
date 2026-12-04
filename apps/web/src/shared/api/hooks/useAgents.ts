@@ -1,23 +1,37 @@
 /**
  * Agents hooks - concrete implementations for Agent entities
- * 
+ *
  * Uses universal hooks with Agent-specific configuration
  */
 import { useSearchParams } from 'react-router-dom';
 import { useEntityList } from '@/shared/hooks/useEntityList';
 import { useEntityEditor } from '@/shared/hooks/useEntityEditor';
 import { useVersionEditor } from '@/shared/hooks/useVersionEditor';
-import { agentLaunchModes, agentsApi, type Agent, type AgentDetail, type AgentCreate, type AgentUpdate, type AgentVersion, type AgentVersionCreate } from '@/shared/api/agents';
+import {
+  agentLaunchModes,
+  agentsApi,
+  type Agent,
+  type AgentDetail,
+  type AgentCreate,
+  type AgentUpdate,
+  type AgentVersion,
+  type AgentVersionCreate,
+} from '@/shared/api/agents';
 import { qk } from '@/shared/api/keys';
 import type { QueryKey } from '@tanstack/react-query';
-import { buildAgentVersionPayload, type AgentVersionFormData } from '@/shared/api/agentVersionForm';
+import {
+  buildAgentVersionPayload,
+  type AgentVersionFormData,
+} from '@/shared/api/agentVersionForm';
 
 /* ─── List Hook ─── */
 export function useAgentList(includeDeprecated = false) {
   return useEntityList<Agent>({
-    queryKey: qk.agents.list({ q: includeDeprecated ? 'with_deprecated' : 'active_only' }) as QueryKey,
+    queryKey: qk.agents.list({
+      q: includeDeprecated ? 'with_deprecated' : 'active_only',
+    }) as QueryKey,
     queryFn: () => agentsApi.list({ include_deprecated: includeDeprecated }),
-    deleteFn: (id) => agentsApi.delete(id),
+    deleteFn: id => agentsApi.delete(id),
     invalidateKeys: [qk.agents.all() as QueryKey],
     searchFields: ['name', 'slug', 'description'],
     messages: { deleted: 'Агент удален' },
@@ -36,36 +50,40 @@ export function useAgentDetail(_id: string) {
     listPath: '/admin/agents',
     api: {
       get: agentsApi.get,
-      create: (data: AgentCreate) => agentsApi.create(data) as Promise<AgentDetail>,
+      create: (data: AgentCreate) =>
+        agentsApi.create(data) as Promise<AgentDetail>,
       update: (id, data) => agentsApi.update(id, data) as Promise<AgentDetail>,
       delete: agentsApi.delete,
     },
     queryKeys: {
       list: qk.agents.list({}) as QueryKey,
-      detail: (id) => qk.agents.detail(id) as QueryKey,
+      detail: id => qk.agents.detail(id) as QueryKey,
     },
-    getInitialFormData: (entity) => ({
+    getInitialFormData: entity => ({
       launch_modes: agentLaunchModes(entity),
       slug: entity?.slug ?? '',
       name: entity?.name ?? '',
-      status: entity?.lifecycle_status === 'deprecated' ? 'Deprecated' : 'Active',
+      status:
+        entity?.lifecycle_status === 'deprecated' ? 'Deprecated' : 'Active',
       description: entity?.description ?? '',
       model: entity?.model ?? '',
       temperature: entity?.temperature ?? null,
-      requires_confirmation_for_write: entity?.requires_confirmation_for_write ?? null,
+      requires_confirmation_for_write:
+        entity?.requires_confirmation_for_write ?? null,
       risk_level: entity?.risk_level ?? '',
       allow_all_collections: entity?.allow_all_collections ?? false,
       logging_level: entity?.logging_level ?? 'brief',
       tags: entity?.tags ?? [],
       allowed_collection_ids: entity?.allowed_collection_ids ?? [],
     }),
-    validateCreate: (data) => {
+    validateCreate: data => {
       const slug = typeof data?.slug === 'string' ? data.slug.trim() : '';
       if (!slug) return 'Поле slug обязательно';
       if (!data.launch_modes?.length) return 'Выберите способ запуска агента';
       return null;
     },
-    validateUpdate: (data) => data.launch_modes?.length ? null : 'Выберите способ запуска агента',
+    validateUpdate: data =>
+      data.launch_modes?.length ? null : 'Выберите способ запуска агента',
     messages: {
       create: 'Агент создан',
       update: 'Агент обновлен',
@@ -75,17 +93,25 @@ export function useAgentDetail(_id: string) {
 }
 
 /* ─── Version Editor Hook ─── */
-export function useAgentVersionEditor(agentId: string, versionParam: string | undefined) {
+export function useAgentVersionEditor(
+  agentId: string,
+  versionParam: string | undefined
+) {
   const [searchParams] = useSearchParams();
   const fromVersionParam = searchParams.get('from');
 
-  return useVersionEditor<AgentDetail, AgentVersion, AgentVersionFormData, AgentVersionCreate>({
+  return useVersionEditor<
+    AgentDetail,
+    AgentVersion,
+    AgentVersionFormData,
+    AgentVersionCreate
+  >({
     slug: agentId,
     versionParam,
     fromVersionParam,
     queryKeys: {
-      parentDetail: (id) => qk.agents.detail(id) as QueryKey,
-      versionsList: (id) => qk.agents.versions(id) as QueryKey,
+      parentDetail: id => qk.agents.detail(id) as QueryKey,
+      versionsList: id => qk.agents.versions(id) as QueryKey,
       versionDetail: (id, v) => qk.agents.version(id, v) as QueryKey,
     },
     api: {
@@ -98,7 +124,7 @@ export function useAgentVersionEditor(agentId: string, versionParam: string | un
       setRecommendedVersion: agentsApi.setCurrentVersion,
       deleteVersion: agentsApi.deleteVersion,
     },
-    getInitialFormData: (version) => ({
+    getInitialFormData: version => ({
       // Prompt parts
       identity: version?.identity ?? '',
       mission: version?.mission ?? '',
@@ -111,7 +137,11 @@ export function useAgentVersionEditor(agentId: string, versionParam: string | un
       never_do: version?.never_do ?? '',
       allowed_ops: version?.allowed_ops ?? '',
       tags: version?.tags ?? [],
-      task_contracts_json: JSON.stringify(version?.task_contracts ?? [], null, 2),
+      task_contracts_json: JSON.stringify(
+        version?.task_contracts ?? [],
+        null,
+        2
+      ),
       supports_dynamic_contracts: version?.supports_dynamic_contracts ?? true,
       requires_fresh_retrieval: version?.requires_fresh_retrieval ?? false,
       notes: version?.notes ?? '',

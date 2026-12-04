@@ -78,9 +78,10 @@ export function DropdownMenu({
           e.preventDefault();
           setFocusedIndex(prev => {
             const next = (prev + 1) % enabledCount;
-            const buttons = menuRef.current?.querySelectorAll<HTMLButtonElement>(
-              '[role="menuitem"]:not([disabled])'
-            );
+            const buttons =
+              menuRef.current?.querySelectorAll<HTMLButtonElement>(
+                '[role="menuitem"]:not([disabled])'
+              );
             buttons?.[next]?.focus();
             return next;
           });
@@ -90,22 +91,24 @@ export function DropdownMenu({
           e.preventDefault();
           setFocusedIndex(prev => {
             const next = (prev - 1 + enabledCount) % enabledCount;
-            const buttons = menuRef.current?.querySelectorAll<HTMLButtonElement>(
-              '[role="menuitem"]:not([disabled])'
-            );
+            const buttons =
+              menuRef.current?.querySelectorAll<HTMLButtonElement>(
+                '[role="menuitem"]:not([disabled])'
+              );
             buttons?.[next]?.focus();
             return next;
           });
           break;
 
         case 'Enter':
-        case ' ':
+        case ' ': {
           e.preventDefault();
           const buttons = menuRef.current?.querySelectorAll<HTMLButtonElement>(
             '[role="menuitem"]:not([disabled])'
           );
           buttons?.[focusedIndex]?.click();
           break;
+        }
       }
     },
     [items, focusedIndex, onClose]

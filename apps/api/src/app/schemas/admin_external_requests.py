@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, JsonValue
 
 
 class ExternalRequestSummary(BaseModel):
@@ -11,6 +11,11 @@ class ExternalRequestSummary(BaseModel):
     user_name: str
     created_at: datetime
     updated_at: datetime
+    task_id: str | None = None
+    conversation_id: str | None = None
+    initiator: dict[str, JsonValue] | None = None
+    route: str = "planner"
+    wake_at: datetime | None = None
 
 
 class ExternalRequestListItem(ExternalRequestSummary):
@@ -39,3 +44,7 @@ class ExternalRequestDetail(ExternalRequestSummary):
     text: str
     completed_at: datetime | None
     timeline: list[ExternalRequestTimelineItem]
+    data: dict[str, JsonValue] | None = None
+    result: JsonValue = None
+    response_mode: str | None = None
+    agent_execution_ids: list[str] = Field(default_factory=list)

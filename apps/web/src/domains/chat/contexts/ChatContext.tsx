@@ -126,7 +126,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }));
     try {
       const chatsApi = await import('@shared/api/chats');
-      const resp = await chatsApi.listMessages(chatId, 100, undefined, { tail: true });
+      const resp = await chatsApi.listMessages(chatId, 100, undefined, {
+        tail: true,
+      });
       if (historyRequestsRef.current[chatId] !== requestVersion) return;
       const items = (Array.isArray(resp?.items) ? resp.items : [])
         .map(item => toRenderableMessage(item))
@@ -138,29 +140,61 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const changedDuringRequest = previous.filter(item => {
           const atStart = snapshotById.get(item.id);
           const run = activeRunRef.current;
-          const belongsToLiveRun = item.isOptimistic && run &&
-            (item.id === run.assistantMessageId || item.id === run.userMessageId);
-          return Boolean(belongsToLiveRun) || (!item.isOptimistic && (atStart === undefined || atStart !== item));
+          const belongsToLiveRun =
+            item.isOptimistic &&
+            run &&
+            (item.id === run.assistantMessageId ||
+              item.id === run.userMessageId);
+          return (
+            Boolean(belongsToLiveRun) ||
+            (!item.isOptimistic && (atStart === undefined || atStart !== item))
+          );
         });
-        const older = previous.filter(item =>
-          !serverIds.has(item.id) && snapshotById.has(item.id) && !item.isOptimistic
+        const older = previous.filter(
+          item =>
+            !serverIds.has(item.id) &&
+            snapshotById.has(item.id) &&
+            !item.isOptimistic
         );
-        const receivedAfterRequest = previous.filter(item =>
-          !serverIds.has(item.id) && !snapshotById.has(item.id) && !item.isOptimistic
+        const receivedAfterRequest = previous.filter(
+          item =>
+            !serverIds.has(item.id) &&
+            !snapshotById.has(item.id) &&
+            !item.isOptimistic
         );
         const currentActiveRun = activeRunRef.current;
-        const liveAnchor = currentActiveRun &&
-          (currentActiveRun.status === 'running' || currentActiveRun.status === 'waiting_input' || currentActiveRun.status === 'waiting_confirmation')
-          ? previous.find(item => item.id === currentActiveRun.assistantMessageId && item.isOptimistic)
-          : undefined;
+        const liveAnchor =
+          currentActiveRun &&
+          (currentActiveRun.status === 'running' ||
+            currentActiveRun.status === 'waiting_input' ||
+            currentActiveRun.status === 'waiting_confirmation')
+            ? previous.find(
+                item =>
+                  item.id === currentActiveRun.assistantMessageId &&
+                  item.isOptimistic
+              )
+            : undefined;
         const retained = changedDuringRequest;
-        const combined = [...older, ...items, ...receivedAfterRequest, ...retained];
-        if (liveAnchor && !combined.some(item => item.id === liveAnchor.id)) combined.push(liveAnchor);
-        const merged = [...new Map(combined.map(item => [item.id, item])).values()];
+        const combined = [
+          ...older,
+          ...items,
+          ...receivedAfterRequest,
+          ...retained,
+        ];
+        if (liveAnchor && !combined.some(item => item.id === liveAnchor.id))
+          combined.push(liveAnchor);
+        const merged = [
+          ...new Map(combined.map(item => [item.id, item])).values(),
+        ];
         return {
           ...prev,
-          [chatId]: { items: merged, loading: false, loaded: true,
-            olderCursor: prev[chatId]?.olderCursor || resp?.previous_cursor || undefined },
+          [chatId]: {
+            items: merged,
+            loading: false,
+            loaded: true,
+            olderCursor:
+              prev[chatId]?.olderCursor || resp?.previous_cursor || undefined,
+          },
         };
       });
     } catch (err: unknown) {
@@ -179,30 +213,53 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const loadOlderMessages = useCallback(async (chatId: string) => {
-    const cursor = messagesByChat[chatId]?.olderCursor;
-    if (!cursor || messagesByChat[chatId]?.loading) return;
-    setMessagesByChat(prev => ({ ...prev, [chatId]: { ...prev[chatId], loading: true } }));
-    try {
-      const chatsApi = await import('@shared/api/chats');
-      const response = await chatsApi.listMessages(chatId, 100, undefined, { before: cursor });
-      const older = (response.items || []).map(item => toRenderableMessage(item))
-        .filter((item): item is Message => item !== null);
+  const loadOlderMessages = useCallback(
+    async (chatId: string) => {
+      const cursor = messagesByChat[chatId]?.olderCursor;
+      if (!cursor || messagesByChat[chatId]?.loading) return;
       setMessagesByChat(prev => ({
         ...prev,
-        [chatId]: {
-          ...prev[chatId],
-          items: [...new Map([...older, ...(prev[chatId]?.items || [])].map(item => [item.id, item])).values()],
-          olderCursor: response.previous_cursor || undefined,
-          loading: false,
-          loaded: true,
-        },
+        [chatId]: { ...prev[chatId], loading: true },
       }));
-    } catch (err: unknown) {
-      setMessagesByChat(prev => ({ ...prev, [chatId]: { ...prev[chatId], loading: false,
-        error: err instanceof Error ? err.message : 'Ошибка загрузки сообщений' } }));
-    }
-  }, [messagesByChat]);
+      try {
+        const chatsApi = await import('@shared/api/chats');
+        const response = await chatsApi.listMessages(chatId, 100, undefined, {
+          before: cursor,
+        });
+        const older = (response.items || [])
+          .map(item => toRenderableMessage(item))
+          .filter((item): item is Message => item !== null);
+        setMessagesByChat(prev => ({
+          ...prev,
+          [chatId]: {
+            ...prev[chatId],
+            items: [
+              ...new Map(
+                [...older, ...(prev[chatId]?.items || [])].map(item => [
+                  item.id,
+                  item,
+                ])
+              ).values(),
+            ],
+            olderCursor: response.previous_cursor || undefined,
+            loading: false,
+            loaded: true,
+          },
+        }));
+      } catch (err: unknown) {
+        setMessagesByChat(prev => ({
+          ...prev,
+          [chatId]: {
+            ...prev[chatId],
+            loading: false,
+            error:
+              err instanceof Error ? err.message : 'Ошибка загрузки сообщений',
+          },
+        }));
+      }
+    },
+    [messagesByChat]
+  );
 
   const clearPausedInteraction = useCallback(() => {
     pauseLookupVersionRef.current += 1;
@@ -244,7 +301,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setPausedRunId(null);
       setPausedInteractionId(null);
       setActiveRun(current =>
-        current && (reason === 'waiting_timer' || reason === 'waiting_input' || reason === 'waiting_confirmation')
+        current &&
+        (reason === 'waiting_timer' ||
+          reason === 'waiting_input' ||
+          reason === 'waiting_confirmation')
           ? { ...current, status: reason, wakeAt: resumeState.wakeAt }
           : current
       );
@@ -330,7 +390,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               ? pause.context.message
               : undefined,
           action: pause.action,
-          wakeAt: typeof pause.context?.wake_at === 'string' ? pause.context.wake_at : undefined,
+          wakeAt:
+            typeof pause.context?.wake_at === 'string'
+              ? pause.context.wake_at
+              : undefined,
           interaction:
             pause.context?.interaction &&
             typeof pause.context.interaction === 'object'
@@ -385,7 +448,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
                 outcome: run.activity.outcome,
               }
             : undefined;
-          const attached = await attachRun(chatId, run.run_id, run.user_message_id, activity, generation);
+          const attached = await attachRun(
+            chatId,
+            run.run_id,
+            run.user_message_id,
+            activity,
+            generation
+          );
           if (!attached) await loadMessages(chatId);
         }
       } catch (err) {

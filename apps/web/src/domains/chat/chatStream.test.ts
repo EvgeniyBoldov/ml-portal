@@ -26,30 +26,62 @@ describe('consumeChatStream', () => {
     await consumeChatStream(
       response(
         frame('state', {
-          run_id: 'run', status: 'running', stage: 'executing',
-          activity: { run_id: 'run', stage: 'executing', action: 'tool_call', description: 'Выполняю инструмент' },
-        }) + frame('final', { message_id: 'answer', content: 'Готово', status: 'completed' })
+          run_id: 'run',
+          status: 'running',
+          stage: 'executing',
+          activity: {
+            run_id: 'run',
+            stage: 'executing',
+            action: 'tool_call',
+            description: 'Выполняю инструмент',
+          },
+        }) +
+          frame('final', {
+            message_id: 'answer',
+            content: 'Готово',
+            status: 'completed',
+          })
       ),
-      event => { events.push(event); }
+      event => {
+        events.push(event);
+      }
     );
     expect(events[0]).toMatchObject({
-      type: 'state', runId: 'run', status: 'running', stage: 'executing',
+      type: 'state',
+      runId: 'run',
+      status: 'running',
+      stage: 'executing',
       activity: { action: 'tool_call', description: 'Выполняю инструмент' },
     });
     expect(events.some(event => event.type === 'run_started')).toBe(false);
-    expect(events.at(-1)).toMatchObject({ type: 'final', final: { status: 'completed' } });
+    expect(events.at(-1)).toMatchObject({
+      type: 'final',
+      final: { status: 'completed' },
+    });
   });
 
   it('parses normalized stage activity separately from lifecycle state', async () => {
     const events: ChatStreamEvent[] = [];
     await consumeChatStream(
-      response(frame('stage', { activity: {
-        run_id: 'run', stage: 'planning', action: 'planner_iteration_start',
-        description: 'Формирую план выполнения', outcome: null,
-      } }) + frame('final', { message_id: 'id', content: 'done' })),
-      event => { events.push(event); }
+      response(
+        frame('stage', {
+          activity: {
+            run_id: 'run',
+            stage: 'planning',
+            action: 'planner_iteration_start',
+            description: 'Формирую план выполнения',
+            outcome: null,
+          },
+        }) + frame('final', { message_id: 'id', content: 'done' })
+      ),
+      event => {
+        events.push(event);
+      }
     );
-    expect(events[0]).toMatchObject({ type: 'stage', activity: { stage: 'planning', action: 'planner_iteration_start' } });
+    expect(events[0]).toMatchObject({
+      type: 'stage',
+      activity: { stage: 'planning', action: 'planner_iteration_start' },
+    });
   });
 
   it('accumulates deltas and uses authoritative final content and metadata', async () => {
@@ -148,12 +180,14 @@ describe('consumeChatStream', () => {
     const wakeAt = '2026-11-27T12:00:00Z';
     await expect(
       consumeChatStream(
-        response(frame('pause', {
-          run_id: 'run',
-          reason: 'waiting_timer',
-          action: { kind: 'cancel' },
-          context: { wake_at: wakeAt },
-        })),
+        response(
+          frame('pause', {
+            run_id: 'run',
+            reason: 'waiting_timer',
+            action: { kind: 'cancel' },
+            context: { wake_at: wakeAt },
+          })
+        ),
         onEvent
       )
     ).resolves.toBe('pause');

@@ -7,13 +7,19 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-export function findFieldMentions(text: string, fieldName: string): MentionRange[] {
+export function findFieldMentions(
+  text: string,
+  fieldName: string
+): MentionRange[] {
   const source = (text ?? '').toString();
   const needle = (fieldName ?? '').trim();
   if (!source || !needle) return [];
 
   const escaped = escapeRegExp(needle);
-  const pattern = new RegExp(`(^|[^a-zA-Z0-9_])(${escaped})(?=$|[^a-zA-Z0-9_])`, 'gi');
+  const pattern = new RegExp(
+    `(^|[^a-zA-Z0-9_])(${escaped})(?=$|[^a-zA-Z0-9_])`,
+    'gi'
+  );
   const ranges: MentionRange[] = [];
 
   let match: RegExpExecArray | null = pattern.exec(source);
@@ -29,7 +35,11 @@ export function findFieldMentions(text: string, fieldName: string): MentionRange
   return ranges;
 }
 
-export function buildHighlightedHtml(text: string, ranges: MentionRange[], fieldName?: string | null): string {
+export function buildHighlightedHtml(
+  text: string,
+  ranges: MentionRange[],
+  fieldName?: string | null
+): string {
   const source = (text ?? '').toString();
   if (!source) return '';
   if (!ranges.length) return escapeHtml(source);

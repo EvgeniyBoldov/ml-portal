@@ -64,7 +64,14 @@ export default function Chat() {
       submissionRef.current = null;
       abortStream();
     };
-  }, [chatId, clearPendingState, setCurrentChat, loadPausedRun, loadActiveRun, abortStream]);
+  }, [
+    chatId,
+    clearPendingState,
+    setCurrentChat,
+    loadPausedRun,
+    loadActiveRun,
+    abortStream,
+  ]);
 
   const handleSend = async (
     message: string,
@@ -221,9 +228,7 @@ export default function Chat() {
           <div className={styles.emptyIcon}>
             <Icon name="sparkles" size={48} />
           </div>
-          <h2 className={styles.emptyTitle}>
-            Добро пожаловать в Почемучку
-          </h2>
+          <h2 className={styles.emptyTitle}>Добро пожаловать в Почемучку</h2>
           <p className={styles.emptyDescription}>
             Выберите существующий чат слева или создайте новый, чтобы начать
             общение с AI-ассистентом.
@@ -265,7 +270,11 @@ export default function Chat() {
       <div className={styles.messagesContainer} ref={historyRef}>
         <div ref={contentRef} className={styles.messagesContent}>
           {current?.olderCursor && (
-            <button type="button" onClick={() => void loadOlderMessages(chatId)} disabled={current.loading}>
+            <button
+              type="button"
+              onClick={() => void loadOlderMessages(chatId)}
+              disabled={current.loading}
+            >
               Загрузить более ранние сообщения
             </button>
           )}
@@ -434,7 +443,8 @@ export default function Chat() {
             key={chatId}
             onSend={handleSend}
             canStopScheduledRun={
-              state.activeRun?.status === 'waiting_timer' || state.activeRun?.status === 'queued'
+              state.activeRun?.status === 'waiting_timer' ||
+              state.activeRun?.status === 'queued'
             }
             disabled={
               (busy && !state.isStreaming) ||
@@ -451,7 +461,11 @@ export default function Chat() {
               const runId = state.activeRun?.runId;
               if (chatId && runId) {
                 void stopRun(chatId, runId).catch(error => {
-                  setStreamError(error instanceof Error ? error.message : 'Не удалось остановить выполнение');
+                  setStreamError(
+                    error instanceof Error
+                      ? error.message
+                      : 'Не удалось остановить выполнение'
+                  );
                 });
               }
             }}

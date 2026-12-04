@@ -24,6 +24,8 @@ from app.models.runtime_plan import (
 from app.runtime.plan_store import SqlPlanStore
 from app.models.tool_instance import ToolInstance
 from app.models.user import Users
+from app.models.shadow_invocation import ShadowInvocation
+from app.models.runtime_observability import RuntimeExecutionEvent
 from app.services.durable_runtime_service import DurableRuntimeConflict, DurableRuntimeService
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(os.getenv("DURABLE_RUNTIME_PG") != "1", reason="requires local PostgreSQL")]
@@ -43,11 +45,14 @@ async def database():
         RuntimePlanTask, RuntimeTaskDependency, RuntimeTaskNeed, RuntimeNeedBinding,
         RuntimeTaskResolution, RuntimeTaskAttempt, GraphPause,
         DurableRuntimeCommand, DurableRuntimeEvent, DurableRuntimePause,
-        DurableRuntimeRun, DurableRuntimeSegment,
+        DurableRuntimeRun, DurableRuntimeSegment, ShadowInvocation, RuntimeExecutionEvent,
     )]
     try:
         async with scoped.begin() as connection:
             await connection.run_sync(lambda sync: sync.execute(CreateTable(Users.__table__)))
+            await connection.exec_driver_sql(
+                "CREATE TABLE tenants (id uuid primary key, is_active boolean, lifecycle_status text, created_at timestamptz)"
+            )
             await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
         yield scoped
     finally:
@@ -315,9 +320,6 @@ async def test_assignment_identity_and_separate_reply_connector(database, monkey
 
     # Exercise the real tenant query without requiring the unrelated model catalog in this schema.
     async with database.begin() as connection:
-        await connection.exec_driver_sql(
-            "CREATE TABLE tenants (id uuid primary key, is_active boolean, lifecycle_status text, created_at timestamptz)"
-        )
         await connection.run_sync(lambda sync: UserTenants.__table__.create(sync))
         def migrate(sync):
             migration = import_module("app.migrations.versions.0218_external_assignment_identities")
@@ -454,6 +456,43 @@ async def test_assignment_identity_and_separate_reply_connector(database, monkey
         assert timeline[3]["delivery_status"] == "pending"
         assert timeline[4]["answer"] is False
         assert (await client.get(f"{listing}/{ordinary.run_id}")).status_code == 404
+
+
+        async with sessions.begin() as session:
+            invocation = ShadowInvocation(
+                user_id=owner_id, tenant_id=tenant_id, agent="research", data={"query": "test"},
+                scopes=[], request_id="direct", a2a_key="direct", status="completed", result=False,
+                a2a_context={"task_id": "direct-request", "conversation_id": "dialog"},
+            )
+            session.add(invocation)
+            await session.flush()
+            direct_id = str(invocation.id)
+            session.add(RuntimeExecutionEvent(
+                run_id=uuid4(), sequence=1, event_type="agent_start",
+                entity_type="agent_execution", entity_id=str(uuid4()), origin="shadow",
+                payload={"invocation_id": direct_id, "launch_source": "a2a"},
+            ))
+            # Newer journals key the run by the invocation id itself.
+            session.add(RuntimeExecutionEvent(
+                run_id=UUID(direct_id), sequence=1, event_type="agent_start",
+                entity_type="agent_execution", entity_id=str(uuid4()), origin="shadow",
+                payload={"launch_source": "a2a"},
+            ))
+            admission = await DurableRuntimeIntegrationService(session).admit(
+                ordinary_request.model_copy(update={"event_id": "planner-request"}),
+                owner_user_id=owner_id, tenant_id=tenant_id,
+                a2a_context={"task_id": "planner-request", "conversation_id": "dialog"},
+            )
+        page = (await client.get(listing)).json()
+        assert {item["task_id"] for item in page["items"]} == {None, "direct-request", "planner-request"}
+        direct = (await client.get(f"{listing}/{direct_id}")).json()
+        assert direct["data"] == {"query": "test"}
+        assert direct["result"] is False
+        assert direct["response_mode"] == "polling"
+        # One legacy link (payload invocation_id) and one stable link (run id).
+        assert len(direct["agent_execution_ids"]) == 2
+        planner = (await client.get(f"{listing}/{admission.run_id}")).json()
+        assert planner["timeline"][0]["delivery_status"] is None
 
 
 async def test_admin_integration_tokens_issue_list_and_revoke(database):

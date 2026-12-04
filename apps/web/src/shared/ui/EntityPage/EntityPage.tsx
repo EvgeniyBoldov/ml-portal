@@ -1,6 +1,6 @@
 /**
  * EntityPage - Unified component for View/Edit/Create entity pages
- * 
+ *
  * Supports three modes:
  * - view: readonly display with "Редактировать" button
  * - edit: editable fields with Save/Cancel buttons
@@ -8,6 +8,3 @@
  */
 
 export type EntityPageMode = 'view' | 'edit' | 'create';
-
-
-

@@ -20,7 +20,11 @@ import {
 } from '@shared/components/statusFlow';
 import styles from './StatusModalNew.module.css';
 
-function buildDownloadRequestUrl(prefix: string, kind: 'original' | 'canonical', tenantId?: string): string {
+function buildDownloadRequestUrl(
+  prefix: string,
+  kind: 'original' | 'canonical',
+  tenantId?: string
+): string {
   const params = new URLSearchParams({ kind });
   if (tenantId) params.set('tenant_id', tenantId);
   return `${prefix}?${params.toString()}`;
@@ -69,10 +73,19 @@ export function StatusModalNew({
   const { showToast } = useToast();
   const [permissionError, setPermissionError] = React.useState(false);
   const isCollectionScoped = collectionCapabilities !== undefined;
-  const canEditContent = isCollectionScoped ? collectionCapabilities?.can_edit_content === true : true;
-  const canIngest = isCollectionScoped ? collectionCapabilities?.can_edit_content === true && collectionCapabilities?.ingest === true : true;
-  const canManageMemory = isCollectionScoped ? collectionCapabilities?.can_edit_content === true && collectionCapabilities?.manage_memory === true : true;
-  const permissionReason = (key: string) => capabilityReasons?.[key] || 'Операция временно недоступна.';
+  const canEditContent = isCollectionScoped
+    ? collectionCapabilities?.can_edit_content === true
+    : true;
+  const canIngest = isCollectionScoped
+    ? collectionCapabilities?.can_edit_content === true &&
+      collectionCapabilities?.ingest === true
+    : true;
+  const canManageMemory = isCollectionScoped
+    ? collectionCapabilities?.can_edit_content === true &&
+      collectionCapabilities?.manage_memory === true
+    : true;
+  const permissionReason = (key: string) =>
+    capabilityReasons?.[key] || 'Операция временно недоступна.';
 
   const {
     data: docStatus,
@@ -415,7 +428,9 @@ export function StatusModalNew({
           variant: 'outline',
           onClick: () => memoryCommand.mutate('add'),
           disabled: !canManageMemory,
-          title: !canManageMemory ? permissionReason('manage_memory') : undefined,
+          title: !canManageMemory
+            ? permissionReason('manage_memory')
+            : undefined,
         });
       }
       if (docStatus?.memory?.length && !removed) {
@@ -425,7 +440,9 @@ export function StatusModalNew({
           variant: 'warning',
           onClick: () => memoryCommand.mutate('delete'),
           disabled: !canManageMemory,
-          title: !canManageMemory ? permissionReason('manage_memory') : undefined,
+          title: !canManageMemory
+            ? permissionReason('manage_memory')
+            : undefined,
         });
       }
     }
@@ -560,13 +577,19 @@ export function StatusModalNew({
           <Alert
             variant="warning"
             title="Только просмотр"
-            description={permissionError
-              ? 'Сервер отклонил изменение прав доступа. Статус обновлён; черновики изменений сохранены.'
-              : 'Изменять содержимое могут администраторы и редакторы этой рабочей группы.'}
+            description={
+              permissionError
+                ? 'Сервер отклонил изменение прав доступа. Статус обновлён; черновики изменений сохранены.'
+                : 'Изменять содержимое могут администраторы и редакторы этой рабочей группы.'
+            }
           />
         )}
         {isCollectionScoped && canEditContent && !canIngest && (
-          <Alert variant="warning" title="Управление обработкой временно недоступно" description={permissionReason('ingest')} />
+          <Alert
+            variant="warning"
+            title="Управление обработкой временно недоступно"
+            description={permissionReason('ingest')}
+          />
         )}
         {/* Pipeline visualization */}
         <div className={styles.pipelineSection}>
@@ -590,4 +613,3 @@ export function StatusModalNew({
     </Modal>
   );
 }
-

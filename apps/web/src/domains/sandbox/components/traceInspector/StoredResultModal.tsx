@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { ApiError } from '@/shared/api/errors';
 import { qk } from '@/shared/api/keys';
 import Modal from '@/shared/ui/Modal';
-import { sandboxApi, type SandboxResultMetadata } from '../../api';
+import { sandboxApi, type SandboxResultMetadata } from '@domains/sandbox/api';
 import styles from './StoredResultCard.module.css';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

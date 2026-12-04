@@ -24,29 +24,46 @@ function resolveRbacOwnerLabel(row: EnrichedRule): string {
 function resolveRbacResourceLabel(
   row: EnrichedRule,
   agentById?: Map<string, Agent>,
-  instanceById?: Map<string, ToolInstance>,
+  instanceById?: Map<string, ToolInstance>
 ): string {
   if (row.resource.type === 'agent') {
     const agent = agentById?.get(row.resource.id);
     if (agent) {
-      return agent.name?.trim() || agent.slug?.trim() || row.resource.name?.trim() || row.resource.slug?.trim() || RBAC_RESOURCE_TYPE_LABELS.agent;
+      return (
+        agent.name?.trim() ||
+        agent.slug?.trim() ||
+        row.resource.name?.trim() ||
+        row.resource.slug?.trim() ||
+        RBAC_RESOURCE_TYPE_LABELS.agent
+      );
     }
   }
 
   if (row.resource.type === 'instance') {
     const instance = instanceById?.get(row.resource.id);
     if (instance) {
-      return instance.name?.trim() || instance.slug?.trim() || row.resource.name?.trim() || row.resource.slug?.trim() || RBAC_RESOURCE_TYPE_LABELS.instance;
+      return (
+        instance.name?.trim() ||
+        instance.slug?.trim() ||
+        row.resource.name?.trim() ||
+        row.resource.slug?.trim() ||
+        RBAC_RESOURCE_TYPE_LABELS.instance
+      );
     }
   }
 
-  return row.resource.name?.trim() || row.resource.slug?.trim() || RBAC_RESOURCE_TYPE_LABELS[row.resource.type as ResourceType] || '—';
+  return (
+    row.resource.name?.trim() ||
+    row.resource.slug?.trim() ||
+    RBAC_RESOURCE_TYPE_LABELS[row.resource.type as ResourceType] ||
+    '—'
+  );
 }
 
 export function resolveRbacSearchText(
   row: EnrichedRule,
   agentById?: Map<string, Agent>,
-  instanceById?: Map<string, ToolInstance>,
+  instanceById?: Map<string, ToolInstance>
 ): string {
   return [
     resolveRbacOwnerLabel(row),
@@ -63,7 +80,9 @@ export function resolveRbacSearchText(
 }
 
 function effectBadge(effect: RbacEffect) {
-  return <Badge tone={RBAC_EFFECT_TONES[effect]}>{RBAC_EFFECT_LABELS[effect]}</Badge>;
+  return (
+    <Badge tone={RBAC_EFFECT_TONES[effect]}>{RBAC_EFFECT_LABELS[effect]}</Badge>
+  );
 }
 
 export function buildRbacRuleColumns({
@@ -79,7 +98,7 @@ export function buildRbacRuleColumns({
       label: 'На кого действует',
       width: 240,
       sortable: true,
-      sortValue: (row) => row.owner.level,
+      sortValue: row => row.owner.level,
       filter: {
         kind: 'select',
         placeholder: 'Все уровни',
@@ -88,13 +107,14 @@ export function buildRbacRuleColumns({
           { value: 'tenant', label: 'Рабочая группа' },
           { value: 'user', label: 'Пользователь' },
         ],
-        getValue: (row) => row.owner.level,
+        getValue: row => row.owner.level,
       },
-      render: (row) => {
+      render: row => {
         const levelLabel = RBAC_LEVEL_LABELS[row.owner.level];
-        const name = row.owner.level === 'platform'
-          ? 'Все'
-          : (row.owner.name?.trim() || '—');
+        const name =
+          row.owner.level === 'platform'
+            ? 'Все'
+            : row.owner.name?.trim() || '—';
         return (
           <Badge tone={RBAC_LEVEL_TONES[row.owner.level]}>
             {levelLabel}: {name}
@@ -110,7 +130,7 @@ export function buildRbacRuleColumns({
       label: 'Эффект',
       width: 120,
       sortable: true,
-      sortValue: (row) => row.effect,
+      sortValue: row => row.effect,
       filter: {
         kind: 'select',
         placeholder: 'Все эффекты',
@@ -118,16 +138,16 @@ export function buildRbacRuleColumns({
           { value: 'allow', label: 'Разрешён' },
           { value: 'deny', label: 'Запрещён' },
         ],
-        getValue: (row) => row.effect,
+        getValue: row => row.effect,
       },
-      render: (row) => effectBadge(row.effect),
+      render: row => effectBadge(row.effect),
     },
     {
       key: 'resource',
       label: 'Ресурс',
       width: 240,
       sortable: true,
-      sortValue: (row) => resolveRbacResourceLabel(row, agentById, instanceById),
+      sortValue: row => resolveRbacResourceLabel(row, agentById, instanceById),
       filter: {
         kind: 'select',
         placeholder: 'Все ресурсы',
@@ -135,9 +155,9 @@ export function buildRbacRuleColumns({
           { value: 'agent', label: 'Агенты' },
           { value: 'instance', label: 'Данные' },
         ],
-        getValue: (row) => row.resource.type,
+        getValue: row => row.resource.type,
       },
-      render: (row) => {
+      render: row => {
         const type = row.resource.type as ResourceType;
         const name = resolveRbacResourceLabel(row, agentById, instanceById);
         const tone = RBAC_RESOURCE_TYPE_TONES[type] ?? 'neutral';
@@ -153,7 +173,7 @@ export function buildRbacRuleColumns({
       label: 'Статус',
       width: 150,
       sortable: true,
-      sortValue: (row) => row.lifecycle_status ?? 'active',
+      sortValue: row => row.lifecycle_status ?? 'active',
       filter: {
         kind: 'select',
         placeholder: 'Все статусы',
@@ -161,9 +181,9 @@ export function buildRbacRuleColumns({
           { value: 'active', label: 'Active' },
           { value: 'deprecated', label: 'Deprecated' },
         ],
-        getValue: (row) => row.lifecycle_status ?? 'active',
+        getValue: row => row.lifecycle_status ?? 'active',
       },
-      render: (row) => (
+      render: row => (
         <LifecycleStatusBadge
           lifecycleStatus={row.lifecycle_status}
           deprecatedAt={row.deprecated_at}
@@ -176,14 +196,14 @@ export function buildRbacRuleColumns({
       label: 'Создано',
       width: 170,
       sortable: true,
-      sortValue: (row) => row.created_at,
+      sortValue: row => row.created_at,
       filter: {
         kind: 'date-range',
         fromPlaceholder: 'От',
         toPlaceholder: 'До',
-        getValue: (row) => row.created_at,
+        getValue: row => row.created_at,
       },
-      render: (row) => (
+      render: row => (
         <span style={{ color: 'var(--text-secondary)' }}>
           {new Date(row.created_at).toLocaleString('ru-RU', {
             year: 'numeric',
@@ -194,7 +214,7 @@ export function buildRbacRuleColumns({
           })}
         </span>
       ),
-    },
+    }
   );
 
   return columns;

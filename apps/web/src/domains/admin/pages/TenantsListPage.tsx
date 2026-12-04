@@ -8,8 +8,18 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTenants } from '@shared/hooks/useTenants';
 import { EntityPageV2, Tab } from '@/shared/ui/EntityPage';
-import { DataTable, type DataTableColumn, Badge, Button, Input, LifecycleStatusBadge } from '@/shared/ui';
-import { ADMIN_ACTION_LABELS, ADMIN_ENTITY_LABELS } from '@/shared/constants/adminLabels';
+import {
+  DataTable,
+  type DataTableColumn,
+  Badge,
+  Button,
+  Input,
+  LifecycleStatusBadge,
+} from '@/shared/ui';
+import {
+  ADMIN_ACTION_LABELS,
+  ADMIN_ENTITY_LABELS,
+} from '@/shared/constants/adminLabels';
 import type { Tenant } from '@shared/api/tenant';
 
 function TenantsListPage() {
@@ -43,9 +53,9 @@ function TenantsListPage() {
       filter: {
         kind: 'text',
         placeholder: 'Название',
-        getValue: (tenant) => tenant.name,
+        getValue: tenant => tenant.name,
       },
-      render: (tenant) => (
+      render: tenant => (
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <span style={{ fontWeight: 500 }}>{tenant.name}</span>
           {tenant.is_default && <Badge tone="info">Default</Badge>}
@@ -58,13 +68,14 @@ function TenantsListPage() {
       filter: {
         kind: 'text',
         placeholder: 'Описание',
-        getValue: (tenant) => tenant.description ?? '',
+        getValue: tenant => tenant.description ?? '',
       },
-      render: (tenant) => tenant.description ? (
-        <span style={{ color: 'var(--muted)' }}>{tenant.description}</span>
-      ) : (
-        <span style={{ color: 'var(--muted)' }}>—</span>
-      ),
+      render: tenant =>
+        tenant.description ? (
+          <span style={{ color: 'var(--muted)' }}>{tenant.description}</span>
+        ) : (
+          <span style={{ color: 'var(--muted)' }}>—</span>
+        ),
     },
     {
       key: 'is_active',
@@ -78,9 +89,9 @@ function TenantsListPage() {
           { value: 'true', label: 'Активен' },
           { value: 'false', label: 'Неактивен' },
         ],
-        getValue: (tenant) => String(tenant.is_active),
+        getValue: tenant => String(tenant.is_active),
       },
-      render: (tenant) => (
+      render: tenant => (
         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
           <Badge tone={tenant.is_active ? 'success' : 'neutral'}>
             {tenant.is_active ? 'Активен' : 'Неактивен'}
@@ -100,7 +111,7 @@ function TenantsListPage() {
       label: 'СОЗДАН',
       width: 120,
       sortable: true,
-      render: (tenant) => (
+      render: tenant => (
         <span style={{ color: 'var(--muted)' }}>
           {new Date(tenant.created_at).toLocaleDateString('ru-RU')}
         </span>
@@ -118,7 +129,7 @@ function TenantsListPage() {
           <Input
             placeholder="Поиск рабочих групп..."
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={e => setQ(e.target.value)}
           />
         </div>
       }
@@ -128,12 +139,16 @@ function TenantsListPage() {
         </Button>
       }
     >
-      <Tab
-        title="Рабочие группы"
-        layout="full"
-      >
+      <Tab title="Рабочие группы" layout="full">
         {error && (
-          <div style={{ padding: '16px', background: 'var(--danger-bg)', borderRadius: '8px', marginBottom: '16px' }}>
+          <div
+            style={{
+              padding: '16px',
+              background: 'var(--danger-bg)',
+              borderRadius: '8px',
+              marginBottom: '16px',
+            }}
+          >
             Не удалось загрузить рабочие группы. Попробуйте снова.
           </div>
         )}
@@ -149,8 +164,14 @@ function TenantsListPage() {
           onRowClick={handleRowClick}
         />
         {hasNextPage && (
-          <div style={{ display: 'flex', justifyContent: 'center', padding: 16 }}>
-            <Button variant="outline" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+          <div
+            style={{ display: 'flex', justifyContent: 'center', padding: 16 }}
+          >
+            <Button
+              variant="outline"
+              disabled={isFetchingNextPage}
+              onClick={() => void fetchNextPage()}
+            >
               {isFetchingNextPage ? 'Загрузка…' : 'Загрузить ещё'}
             </Button>
           </div>

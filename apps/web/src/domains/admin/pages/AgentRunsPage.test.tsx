@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 
-import AgentRunsPage from './AgentRunsPage';
+import AgentRunsPage, { ExternalRequestsPage } from './AgentRunsPage';
 import ExternalRequestPage from './ExternalRequestPage';
 
 const { getExternalRequest, listExternalRequests } = vi.hoisted(() => ({
@@ -91,7 +91,7 @@ vi.mock('@/shared/api/externalRequests', () => ({
   listExternalRequests,
 }));
 
-it('opens an assignment from its row and returns to the external requests tab', async () => {
+it('opens an assignment from its row and returns to the assignments list', async () => {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter
@@ -99,8 +99,9 @@ it('opens an assignment from its row and returns to the external requests tab', 
       >
         <Routes>
           <Route path="/admin/agent-runs" element={<AgentRunsPage />} />
+          <Route path="/admin/assignments" element={<ExternalRequestsPage />} />
           <Route
-            path="/admin/agent-runs/external-requests/:id"
+            path="/admin/assignments/:id"
             element={<ExternalRequestPage />}
           />
         </Routes>
@@ -114,7 +115,7 @@ it('opens an assignment from its row and returns to the external requests tab', 
   expect(listExternalRequests).toHaveBeenCalledWith(25, 0);
   expect(screen.getByRole('link', { name: 'run-1' })).toHaveAttribute(
     'href',
-    '/admin/agent-runs/external-requests/run-1'
+    '/admin/assignments/run-1'
   );
 
   fireEvent.click(screen.getByText('Проверить завтра'));
@@ -163,8 +164,6 @@ it('opens an assignment from its row and returns to the external requests tab', 
   expect(screen.getByText('Нет')).toBeInTheDocument();
   expect(screen.getByText('Ожидает доставки')).toBeInTheDocument();
 
-  fireEvent.click(
-    screen.getByRole('button', { name: 'Назад: Внешние запросы' })
-  );
+  fireEvent.click(screen.getByRole('button', { name: 'Назад: Поручения' }));
   expect(await screen.findByText('Проверить завтра')).toBeInTheDocument();
 });

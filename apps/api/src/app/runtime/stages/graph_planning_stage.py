@@ -232,6 +232,7 @@ class GraphPlanningStage:
             "runtime_state": runtime_state,
             "messages": request.messages,
             "ctx": ctx,
+            "a2a_launch": ctx.extra.get("a2a_launch"),
             "platform_config": platform_config,
             "model": request.model,
             "planner_rbac_audit": dict(planner_rbac_audit or {}),

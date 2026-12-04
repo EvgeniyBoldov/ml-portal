@@ -26,7 +26,7 @@ export function AssistantMessage({
           ? 'Ответ завершён с ошибкой'
           : message.outcome === 'partial'
             ? 'Ответ частичный'
-          : null;
+            : null;
   const copy = async () => {
     await window.navigator.clipboard.writeText(message.content);
     setCopied(true);

@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router-dom';
 import { collectionsApi, type Collection } from '@/shared/api/collections';
@@ -34,7 +40,10 @@ function setup(workspaces = [{ id: 'tenant-id', name: 'Рабочая групп
       >
         <Routes>
           <Route path="/gpt/collections" element={<CollectionsListPage />} />
-          <Route path="/gpt/collections/:slug" element={<CollectionLinkProbe />} />
+          <Route
+            path="/gpt/collections/:slug"
+            element={<CollectionLinkProbe />}
+          />
           <Route
             path="/gpt/collections/glossary"
             element={<p>Каталог терминов</p>}
@@ -149,11 +158,16 @@ it('scopes the catalogue request and collection link to the selected tenant', as
     { id: 'tenant-id', name: 'Первая группа' },
     { id: 'tenant-two', name: 'Вторая группа' },
   ]);
-  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value: vi.fn(),
+  });
   const tenantPicker = await screen.findByLabelText('Рабочая группа');
   fireEvent.click(tenantPicker);
   fireEvent.click(await screen.findByRole('option', { name: 'Вторая группа' }));
   await waitFor(() => expect(list).toHaveBeenCalledWith(true, 'tenant-two'));
-  fireEvent.click(await screen.findByRole('row', { name: /Настоящая коллекция/ }));
+  fireEvent.click(
+    await screen.findByRole('row', { name: /Настоящая коллекция/ })
+  );
   expect(await screen.findByText('?tenant_id=tenant-two')).toBeInTheDocument();
 });

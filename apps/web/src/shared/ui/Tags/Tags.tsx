@@ -27,7 +27,8 @@ export function Tags({
     setDraft('');
   };
 
-  const labelFor = (tag: string) => options?.find(option => option.value === tag)?.label ?? tag;
+  const labelFor = (tag: string) =>
+    options?.find(option => option.value === tag)?.label ?? tag;
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
@@ -46,7 +47,10 @@ export function Tags({
     return (
       <div className={styles.badges}>
         {tags.map((tag, i) => (
-          <span key={tag} className={`${styles.badge} ${styles[`tone-${i % 5}`]}`}>
+          <span
+            key={tag}
+            className={`${styles.badge} ${styles[`tone-${i % 5}`]}`}
+          >
             {labelFor(tag)}
           </span>
         ))}
@@ -60,7 +64,10 @@ export function Tags({
       {tags.length > 0 && (
         <div className={styles.badges}>
           {tags.map((tag, i) => (
-            <span key={tag} className={`${styles.badge} ${styles[`tone-${i % 5}`]}`}>
+            <span
+              key={tag}
+              className={`${styles.badge} ${styles[`tone-${i % 5}`]}`}
+            >
               {labelFor(tag)}
               <button
                 type="button"
@@ -80,13 +87,20 @@ export function Tags({
           aria-label={placeholder}
           onChange={event => {
             const selected = event.target.value;
-            if (selected && !tags.includes(selected)) onChange([...tags, selected]);
+            if (selected && !tags.includes(selected))
+              onChange([...tags, selected]);
           }}
         >
-          <option value="" disabled>{placeholder}</option>
-          {options.filter(option => !tags.includes(option.value)).map(option => (
-            <option key={option.value} value={option.value}>{option.label}</option>
-          ))}
+          <option value="" disabled>
+            {placeholder}
+          </option>
+          {options
+            .filter(option => !tags.includes(option.value))
+            .map(option => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
         </select>
       ) : (
         <input
@@ -101,4 +115,3 @@ export function Tags({
     </div>
   );
 }
-

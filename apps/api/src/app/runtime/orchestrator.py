@@ -170,6 +170,7 @@ class OrchestratorEvent(dict):
                 "timer_paused", entity_type="plan", entity_id=plan_id,
                 pause_id=self.get("pause_id"), wake_at=self.get("wake_at"),
                 reason=self.get("reason"), user_update=self.get("user_update"),
+                iteration_id=self.get("iteration_id"), checkpoint_id=self.get("checkpoint_id"),
             )
         if event_name in {"task_started", "task_completed", "task_needs_dependency", "task_unfulfillable"}:
             outcome = str(self.get("outcome") or "")
@@ -844,7 +845,9 @@ class GraphOrchestrator:
                 "interaction": interaction.model_dump(mode="json"),
                 **(interaction.operation or {}),
             }))
-        async def pause_timer(exc: TimerPauseRequired) -> OrchestratorEvent:
+        async def pause_timer(
+            exc: TimerPauseRequired, iteration_id: str, checkpoint_id: str | None = None,
+        ) -> OrchestratorEvent:
             if planner_kwargs.get("timer_enabled") is not True:
                 raise PlanValidationError("timer pause is only available for durable runs")
             pause_context = {**exc.payload, "checkpoint": exc.checkpoint}
@@ -854,7 +857,8 @@ class GraphOrchestrator:
             pause_id = await self.store.pause_timer(plan_id, pause_context, commit=False)
             return OrchestratorEvent(type="timer_pause", plan_id=str(plan_id), pause_id=pause_id,
                                      wake_at=exc.payload["wake_at"], reason=exc.payload["reason"],
-                                     user_update=exc.payload.get("user_update"), checkpoint=exc.checkpoint)
+                                     user_update=exc.payload.get("user_update"), checkpoint=exc.checkpoint,
+                                     iteration_id=iteration_id, checkpoint_id=checkpoint_id)
         async def fail(code: str, exc: BaseException | str) -> None:
             await self.store.mark_failed(plan_id, code, str(exc))
         runtime_limits = planner_kwargs.get("runtime_limits") if isinstance(planner_kwargs.get("runtime_limits"), dict) else {}
@@ -901,7 +905,7 @@ class GraphOrchestrator:
                 yield OrchestratorEvent(type="_runtime_event", runtime_event=RuntimeEvent.planner_iteration_end(
                     iteration_id=trace_iteration_id, orchestrator_id=planner_parent, iteration=1,
                     status="paused", outcome="waiting_timer"))
-                yield await pause_timer(exc)
+                yield await pause_timer(exc, trace_iteration_id)
                 yield OrchestratorEvent(type="plan_terminal", plan_id=str(plan_id), status="waiting_timer")
                 return
             except Exception as exc:
@@ -1031,7 +1035,10 @@ class GraphOrchestrator:
                     yield OrchestratorEvent(type="_runtime_event", runtime_event=RuntimeEvent.planner_iteration_end(
                         iteration_id=trace_iteration_id, orchestrator_id=planner_parent,
                         iteration=next_iteration_number, status="paused", outcome="waiting_timer"))
-                    yield await pause_timer(exc)
+                    yield await pause_timer(
+                        exc, trace_iteration_id,
+                        iteration_checkpoint_id(str(current_snapshot["root_run_id"]), str(decision.iteration_id)),
+                    )
                     yield OrchestratorEvent(type="plan_terminal", plan_id=str(plan_id), status="waiting_timer")
                     return
                 except InteractionRequired as exc:
@@ -1191,6 +1198,8 @@ class GraphOrchestrator:
                 yield OrchestratorEvent(type="task_attempt_started", plan_id=str(plan_id), task_id=task_id, attempt=attempt, **trace_links)
                 task_executor = task.executor if hasattr(task, "executor") else task.get("executor")
                 task_intent = task.intent if hasattr(task, "intent") else task.get("intent")
+                a2a_launch = planner_kwargs.get("a2a_launch")
+                launch_fields = dict(a2a_launch) if isinstance(a2a_launch, dict) else {}
                 yield OrchestratorEvent(type="_runtime_event", runtime_event=RuntimeEvent.agent_start(
                     agent_execution_id=execution_id,
                     parent_entity_type="step",
@@ -1202,6 +1211,7 @@ class GraphOrchestrator:
                     step_id=current_step_id,
                     task_id=task_id,
                     attempt=attempt,
+                    **launch_fields,
                 ))
                 try:
                     request = TaskRequest.model_validate(await self.store.task_request(

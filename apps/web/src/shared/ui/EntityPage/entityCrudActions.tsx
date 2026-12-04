@@ -57,23 +57,28 @@ export function buildEntityCrudActions({
     const actions: ReactNode[] = [];
     if (lifecycleStatus === 'deprecated' && onRestore) {
       actions.push(
-        <Button key="restore" variant="outline" onClick={onRestore} disabled={restorePending}>
+        <Button
+          key="restore"
+          variant="outline"
+          onClick={onRestore}
+          disabled={restorePending}
+        >
           {restoreLabel}
-        </Button>,
+        </Button>
       );
     }
     if (onEdit && lifecycleStatus !== 'deprecated') {
       actions.push(
         <Button key="edit" variant={primaryVariant} onClick={onEdit}>
           {editLabel}
-        </Button>,
+        </Button>
       );
     }
     if (showDeleteInView && onDelete) {
       actions.push(
         <Button key="delete" variant="danger" onClick={onDelete}>
           {deleteLabel}
-        </Button>,
+        </Button>
       );
     }
     return actions;
@@ -81,7 +86,12 @@ export function buildEntityCrudActions({
 
   if (mode === 'edit') {
     return [
-      <Button key="save" variant={primaryVariant} onClick={onSave} disabled={saving}>
+      <Button
+        key="save"
+        variant={primaryVariant}
+        onClick={onSave}
+        disabled={saving}
+      >
         {saving ? 'Сохранение...' : saveLabel}
       </Button>,
       <Button key="cancel" variant="outline" onClick={onCancel}>
@@ -92,10 +102,20 @@ export function buildEntityCrudActions({
 
   if (mode === 'create') {
     return [
-      <Button key="cancel" variant="outline" onClick={onCancel} disabled={saving}>
+      <Button
+        key="cancel"
+        variant="outline"
+        onClick={onCancel}
+        disabled={saving}
+      >
         {cancelLabel}
       </Button>,
-      <Button key="create" variant={primaryVariant} onClick={onSave} disabled={saving}>
+      <Button
+        key="create"
+        variant={primaryVariant}
+        onClick={onSave}
+        disabled={saving}
+      >
         {saving ? 'Создание...' : createLabel}
       </Button>,
     ];

@@ -38,8 +38,12 @@ function FlowNodeButton({
 }) {
   const statusColor = STATUS_COLORS[node.status];
   const isActive = node.status === 'processing' || isControlActive;
-  const className = compact ? `${styles.nodeButton} ${styles.compactNodeButton}` : styles.nodeButton;
-  const iconClass = compact ? `${styles.nodeIcon} ${styles.compactNodeIcon}` : styles.nodeIcon;
+  const className = compact
+    ? `${styles.nodeButton} ${styles.compactNodeButton}`
+    : styles.nodeButton;
+  const iconClass = compact
+    ? `${styles.nodeIcon} ${styles.compactNodeIcon}`
+    : styles.nodeIcon;
   const labelClass = styles.nodeLabel;
 
   return (
@@ -61,13 +65,23 @@ function FlowNodeButton({
   );
 }
 
-function FlowConnector({ status, compact = false }: { status: FlowStatus; compact?: boolean }) {
+function FlowConnector({
+  status,
+  compact = false,
+}: {
+  status: FlowStatus;
+  compact?: boolean;
+}) {
   const color = STATUS_COLORS[status];
   const isActive = status === 'processing';
 
   return (
     <div className={`${styles.connector} ${isActive ? styles.active : ''}`}>
-      <svg width={compact ? 28 : 40} height="2" viewBox={`0 0 ${compact ? 28 : 40} 2`}>
+      <svg
+        width={compact ? 28 : 40}
+        height="2"
+        viewBox={`0 0 ${compact ? 28 : 40} 2`}
+      >
         <line
           x1="0"
           y1="1"
@@ -105,7 +119,11 @@ function FlowBranchConnector({
         : STATUS_COLORS[fromStatus || 'pending'];
     return (
       <div className={styles.connector}>
-        <svg width={compact ? 28 : 40} height="2" viewBox={`0 0 ${compact ? 28 : 40} 2`}>
+        <svg
+          width={compact ? 28 : 40}
+          height="2"
+          viewBox={`0 0 ${compact ? 28 : 40} 2`}
+        >
           <line
             x1="0"
             y1="1"
@@ -127,7 +145,11 @@ function FlowBranchConnector({
 
   return (
     <div className={styles.branchConnector}>
-      <svg width={compact ? 28 : 40} height={height} viewBox={`0 0 ${compact ? 28 : 40} ${height}`}>
+      <svg
+        width={compact ? 28 : 40}
+        height={height}
+        viewBox={`0 0 ${compact ? 28 : 40} ${height}`}
+      >
         {statuses.map((status, index) => {
           const y = index * (itemHeight + gap) + itemHeight / 2;
           const color = STATUS_COLORS[status];
@@ -195,111 +217,121 @@ export function StatusFlowView({
   }
 
   return (
-    <div className={`${styles.pipeline} ${compact ? styles.compactPipeline : ''}`}>
+    <div
+      className={`${styles.pipeline} ${compact ? styles.compactPipeline : ''}`}
+    >
       <div
         className={compact ? styles.graphViewport : undefined}
         role={compact ? 'region' : undefined}
         aria-label={compact ? 'Этапы обработки шаблона' : undefined}
         tabIndex={compact ? 0 : undefined}
       >
-      <div className={`${styles.mainRow} ${compact ? styles.compactMainRow : ''}`}>
-        {model.pipeline.map((node, index) => (
-          <React.Fragment key={node.key}>
-            <FlowNodeButton
-              node={node}
-              isControlActive={activeSet.has(node.key)}
-              isSelected={selection.nodeKey === node.key && !selection.laneKey}
-              compact={compact}
-              onClick={() =>
-                onSelect({ nodeKey: node.key, laneKey: null, itemKey: null })
-              }
-            />
-            {index < model.pipeline.length - 1 ? (
-              <FlowConnector
-                status={getConnectorStatus(node, model.pipeline[index + 1])}
+        <div
+          className={`${styles.mainRow} ${compact ? styles.compactMainRow : ''}`}
+        >
+          {model.pipeline.map((node, index) => (
+            <React.Fragment key={node.key}>
+              <FlowNodeButton
+                node={node}
+                isControlActive={activeSet.has(node.key)}
+                isSelected={
+                  selection.nodeKey === node.key && !selection.laneKey
+                }
+                compact={compact}
+                onClick={() =>
+                  onSelect({ nodeKey: node.key, laneKey: null, itemKey: null })
+                }
+              />
+              {index < model.pipeline.length - 1 ? (
+                <FlowConnector
+                  status={getConnectorStatus(node, model.pipeline[index + 1])}
+                  compact={compact}
+                />
+              ) : null}
+            </React.Fragment>
+          ))}
+
+          {showLanes ? (
+            <>
+              <FlowBranchConnector
+                count={maxItems}
+                statuses={Array.from({ length: maxItems }, (_, rowIndex) => {
+                  const rowStatuses = lanes
+                    .map(lane => lane.items[rowIndex]?.status)
+                    .filter((status): status is FlowStatus => Boolean(status));
+                  return rowStatuses[0] ?? 'pending';
+                })}
+                fromStatus={model.pipeline[model.pipeline.length - 1]?.status}
                 compact={compact}
               />
-            ) : null}
-          </React.Fragment>
-        ))}
-
-        {showLanes ? (
-          <>
-            <FlowBranchConnector
-              count={maxItems}
-              statuses={Array.from({ length: maxItems }, (_, rowIndex) => {
-                const rowStatuses = lanes
-                  .map(lane => lane.items[rowIndex]?.status)
-                  .filter((status): status is FlowStatus => Boolean(status));
-                return rowStatuses[0] ?? 'pending';
-              })}
-              fromStatus={model.pipeline[model.pipeline.length - 1]?.status}
-              compact={compact}
-            />
-            <div className={styles.lanesWrapper}>
-              <div
-                className={styles.lanesHeader}
-                style={{
-                  gridTemplateColumns: lanes.map(() => '208px').join(' 48px '),
-                }}
-              >
-                {lanes.map((lane, index) => (
-                  <React.Fragment key={lane.key}>
-                    {index > 0 ? <div /> : null}
-                    <div className={styles.laneHeaderCell}>{lane.label}</div>
-                  </React.Fragment>
-                ))}
+              <div className={styles.lanesWrapper}>
+                <div
+                  className={styles.lanesHeader}
+                  style={{
+                    gridTemplateColumns: lanes
+                      .map(() => '208px')
+                      .join(' 48px '),
+                  }}
+                >
+                  {lanes.map((lane, index) => (
+                    <React.Fragment key={lane.key}>
+                      {index > 0 ? <div /> : null}
+                      <div className={styles.laneHeaderCell}>{lane.label}</div>
+                    </React.Fragment>
+                  ))}
+                </div>
+                <div
+                  className={styles.lanesGrid}
+                  style={{
+                    gridTemplateColumns: lanes
+                      .map(() => '208px')
+                      .join(' 48px '),
+                  }}
+                >
+                  {Array.from({ length: maxItems }).map((_, rowIndex) => (
+                    <React.Fragment key={`row-${rowIndex}`}>
+                      {lanes.map((lane, laneIndex) => {
+                        const item = lane.items[rowIndex];
+                        const prevLane = lanes[laneIndex - 1];
+                        const prevItem = prevLane?.items[rowIndex];
+                        return (
+                          <React.Fragment key={`${lane.key}-${rowIndex}`}>
+                            {laneIndex > 0 ? (
+                              <FlowConnector
+                                status={prevItem?.status || 'pending'}
+                                compact={compact}
+                              />
+                            ) : null}
+                            {item ? (
+                              <FlowNodeButton
+                                node={item}
+                                isControlActive={activeSet.has(item.key)}
+                                compact={compact}
+                                isSelected={
+                                  selection.nodeKey === item.key &&
+                                  selection.laneKey === lane.key
+                                }
+                                onClick={() =>
+                                  onSelect({
+                                    nodeKey: item.key,
+                                    laneKey: lane.key,
+                                    itemKey: item.key,
+                                  })
+                                }
+                              />
+                            ) : (
+                              <div className={styles.laneNodePlaceholder} />
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+                    </React.Fragment>
+                  ))}
+                </div>
               </div>
-              <div
-                className={styles.lanesGrid}
-                style={{
-                  gridTemplateColumns: lanes.map(() => '208px').join(' 48px '),
-                }}
-              >
-                {Array.from({ length: maxItems }).map((_, rowIndex) => (
-                  <React.Fragment key={`row-${rowIndex}`}>
-                    {lanes.map((lane, laneIndex) => {
-                      const item = lane.items[rowIndex];
-                      const prevLane = lanes[laneIndex - 1];
-                      const prevItem = prevLane?.items[rowIndex];
-                      return (
-                        <React.Fragment key={`${lane.key}-${rowIndex}`}>
-                          {laneIndex > 0 ? (
-                            <FlowConnector
-                              status={prevItem?.status || 'pending'}
-                              compact={compact}
-                            />
-                          ) : null}
-                          {item ? (
-                            <FlowNodeButton
-                              node={item}
-                              isControlActive={activeSet.has(item.key)}
-                              compact={compact}
-                              isSelected={
-                                selection.nodeKey === item.key &&
-                                selection.laneKey === lane.key
-                              }
-                              onClick={() =>
-                                onSelect({
-                                  nodeKey: item.key,
-                                  laneKey: lane.key,
-                                  itemKey: item.key,
-                                })
-                              }
-                            />
-                          ) : (
-                            <div className={styles.laneNodePlaceholder} />
-                          )}
-                        </React.Fragment>
-                      );
-                    })}
-                  </React.Fragment>
-                ))}
-              </div>
-            </div>
-          </>
-        ) : null}
-      </div>
+            </>
+          ) : null}
+        </div>
       </div>
 
       {showLegend ? (
@@ -328,4 +360,3 @@ export function StatusFlowView({
     </div>
   );
 }
-

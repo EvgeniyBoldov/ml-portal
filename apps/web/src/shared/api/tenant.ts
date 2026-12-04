@@ -2,8 +2,18 @@
  * Tenant API client
  */
 import { apiRequest } from './http';
-export type { Tenant, TenantCreate, TenantUpdate, TenantListResponse } from './admin';
-import type { Tenant, TenantCreate, TenantUpdate, TenantListResponse } from './admin';
+export type {
+  Tenant,
+  TenantCreate,
+  TenantUpdate,
+  TenantListResponse,
+} from './admin';
+import type {
+  Tenant,
+  TenantCreate,
+  TenantUpdate,
+  TenantListResponse,
+} from './admin';
 
 export const tenantApi = {
   // List tenants
@@ -48,5 +58,4 @@ export const tenantApi = {
       body: JSON.stringify(tenant),
     });
   },
-
 };

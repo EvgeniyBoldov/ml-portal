@@ -31,13 +31,19 @@ export default function AccordionSection({
             {title}
             {count !== undefined ? ` (${count})` : ''}
           </span>
-          <span className={`${styles['section-toggle']} ${expanded ? styles.expanded : ''}`}>
+          <span
+            className={`${styles['section-toggle']} ${expanded ? styles.expanded : ''}`}
+          >
             ▾
           </span>
         </button>
-        {actions ? <div className={styles['section-actions']}>{actions}</div> : null}
+        {actions ? (
+          <div className={styles['section-actions']}>{actions}</div>
+        ) : null}
       </div>
-      {expanded ? <div className={styles['section-content']}>{children}</div> : null}
+      {expanded ? (
+        <div className={styles['section-content']}>{children}</div>
+      ) : null}
     </section>
   );
 }

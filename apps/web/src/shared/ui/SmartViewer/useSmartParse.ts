@@ -59,17 +59,19 @@ function parseValue(value: unknown, embedDepth: number): ParsedNode {
   if (Array.isArray(value)) {
     return {
       type: 'array',
-      items: value.map((item) => parseValue(item, embedDepth)),
+      items: value.map(item => parseValue(item, embedDepth)),
     };
   }
 
   if (typeof value === 'object') {
     return {
       type: 'object',
-      entries: Object.entries(value as Record<string, unknown>).map(([key, val]) => ({
-        key,
-        node: parseValue(val, embedDepth),
-      })),
+      entries: Object.entries(value as Record<string, unknown>).map(
+        ([key, val]) => ({
+          key,
+          node: parseValue(val, embedDepth),
+        })
+      ),
     };
   }
 
@@ -79,4 +81,3 @@ function parseValue(value: unknown, embedDepth: number): ParsedNode {
 export function useSmartParse(value: unknown): ParsedNode {
   return useMemo(() => parseValue(value, 0), [value]);
 }
-

@@ -25,7 +25,8 @@ export const config = {
     detail: 30000, // 30 seconds for detail
     sse: 0, // SSE-driven, no cache
   },
-  
+
   // Dev proxy target (for Vite dev server)
-  devProxyTarget: import.meta.env.VITE_API_PROXY_TARGET || 'http://localhost:8000',
+  devProxyTarget:
+    import.meta.env.VITE_API_PROXY_TARGET || 'http://localhost:8000',
 };

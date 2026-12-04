@@ -1,7 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HumanPlanView } from './PlanView';
-import type { PlanTaskViewModel } from '../../planInspection';
+import type { PlanTaskViewModel } from '@domains/sandbox/planInspection';
 
 const task = (
   taskId: string,
@@ -54,9 +54,15 @@ describe('HumanPlanView', () => {
       />
     );
     expect(screen.getByText('Продолжена новой задачей')).toBeInTheDocument();
-    expect(screen.getByText('Продолжена новой задачей').closest('article')?.className).toContain('inactive');
-    expect(screen.getByText('Продолжение').closest('article')?.className).toContain('continuation');
-    expect(screen.getByText('Новая').closest('article')?.className).toContain('new');
+    expect(
+      screen.getByText('Продолжена новой задачей').closest('article')?.className
+    ).toContain('inactive');
+    expect(
+      screen.getByText('Продолжение').closest('article')?.className
+    ).toContain('continuation');
+    expect(screen.getByText('Новая').closest('article')?.className).toContain(
+      'new'
+    );
     expect(screen.getByText('Продолжает: old')).toBeInTheDocument();
     expect(screen.getByText('Продолжение: new')).toBeInTheDocument();
     expect(

@@ -88,7 +88,10 @@ async def test_durable_timer_pause_before_initial_plan_and_after_task(after_task
     )]
     snapshot = await store.snapshot(store.plan["id"])
     assert snapshot["status"] == "waiting_timer"
-    assert len([event for event in events if event.get("type") == "timer_pause"]) == 1
+    timer_events = [event.to_runtime_event() for event in events if event.get("type") == "timer_pause"]
+    assert len(timer_events) == 1
+    assert timer_events[0].data["iteration_id"]
+    assert bool(timer_events[0].data["checkpoint_id"]) == after_task
     assert snapshot["pauses"][0]["kind"] == "timer"
     if after_task:
         assert snapshot["tasks"]["inspect"]["status"] == "completed"
@@ -332,6 +335,36 @@ async def test_task_trace_closes_the_agent_and_step_under_the_persisted_iteratio
     assert agent_start.data["parent_entity_id"] == step_start.data["entity_id"]
     assert agent_end.data["entity_id"] == agent_start.data["entity_id"]
     assert step_end.data["entity_id"] == step_start.data["entity_id"]
+
+
+@pytest.mark.asyncio
+async def test_a2a_launch_identity_is_stamped_on_agent_start() -> None:
+    class TaskPlanner:
+        async def plan(self, *, request, **kwargs):
+            return IterationProposal(
+                tasks=[PlannedTask(
+                    task_id="work", executor="research", intent="inspect", instructions="inspect",
+                )],
+                terminal=TerminalKind.SYNTHESIS,
+                synthesis_brief=SynthesisBrief(
+                    user_question="goal", planned_work="inspect", purpose="answer", answer_requirements="short",
+                ),
+            )
+
+    store = AsyncMemoryStore()
+    events = [event async for event in GraphOrchestrator(
+        store=store, planner=TaskPlanner(), executor=Executor(), synthesizer=Synthesizer(),
+    ).run(
+        plan_id=store.plan["id"], goal="goal", available_agents=[{"slug": "research"}],
+        planner_kwargs={"runtime_state": State(), "a2a_launch": {
+            "launch_source": "a2a", "a2a_task_id": "task-7", "a2a_conversation_id": "conv-7",
+        }},
+    )]
+    runtime_events = [event["runtime_event"] for event in events if event.get("type") == "_runtime_event"]
+    agent_start = next(event for event in runtime_events if event.type.value == "agent_start")
+    assert agent_start.data["launch_source"] == "a2a"
+    assert agent_start.data["a2a_task_id"] == "task-7"
+    assert agent_start.data["a2a_conversation_id"] == "conv-7"
 
 
 @pytest.mark.asyncio

@@ -46,7 +46,13 @@ export function SmartViewerModal({
   };
 
   return (
-    <Modal open={open} title={title} onClose={onClose} size="xl" bodyClassName={styles.modalBody}>
+    <Modal
+      open={open}
+      title={title}
+      onClose={onClose}
+      size="xl"
+      bodyClassName={styles.modalBody}
+    >
       <div className={styles.modalHeader}>
         <button type="button" className={styles.copyBtn} onClick={handleCopy}>
           {copied ? '✓ Copied' : 'Copy'}
@@ -66,7 +72,7 @@ export function SmartViewerModal({
             <textarea
               className={styles.modalEditTextarea}
               value={draft}
-              onChange={(e) => {
+              onChange={e => {
                 const next = e.target.value;
                 setDraft(next);
                 onChange?.(next);

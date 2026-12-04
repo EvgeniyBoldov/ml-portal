@@ -1,6 +1,6 @@
 /**
  * AppHeader - Unified header component for all layouts
- * 
+ *
  * Used in both GPTLayout and AdminLayout.
  * Supports different visual modes via `variant` prop.
  */
@@ -61,14 +61,19 @@ export function AppHeader({
   showSandboxButton,
   onSandboxClick,
 }: AppHeaderProps) {
-  const headerClass = variant === 'contained' 
-    ? `${styles.header} ${styles.contained}` 
-    : styles.header;
+  const headerClass =
+    variant === 'contained'
+      ? `${styles.header} ${styles.contained}`
+      : styles.header;
 
   return (
     <header className={headerClass}>
       {/* Left: logo + brand */}
-      <Link to={brandTo || '/gpt/chat'} className={styles.brand} aria-label={`${brandName} — на главную`}>
+      <Link
+        to={brandTo || '/gpt/chat'}
+        className={styles.brand}
+        aria-label={`${brandName} — на главную`}
+      >
         <img
           src={logoSrc}
           alt={`${brandName} logo`}
@@ -82,9 +87,7 @@ export function AppHeader({
 
       {/* Center: navigation or spacer to push right content */}
       {centerContent ? (
-        <div className={styles.center}>
-          {centerContent}
-        </div>
+        <div className={styles.center}>{centerContent}</div>
       ) : (
         <div className={styles.spacer} />
       )}
@@ -99,28 +102,39 @@ export function AppHeader({
             Песочница
           </Button>
         )}
-        
+
         {showAdminButton && onAdminClick && (
           <Button variant="outline" onClick={onAdminClick}>
             Админка
           </Button>
         )}
-        
+
         {showBackToApp && onBackToAppClick && (
           <Button variant="outline" onClick={onBackToAppClick}>
             К приложению
           </Button>
         )}
-        
+
         {showProfileButton && onProfileClick && (
-          <Button variant="ghost" onClick={onProfileClick} title="Личный кабинет">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+          <Button
+            variant="ghost"
+            onClick={onProfileClick}
+            title="Личный кабинет"
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+            >
               <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
               <circle cx="12" cy="7" r="4" />
             </svg>
           </Button>
         )}
-        
+
         {onLogout && (
           <Button variant="ghost" onClick={onLogout}>
             Выход
@@ -130,4 +144,3 @@ export function AppHeader({
     </header>
   );
 }
-

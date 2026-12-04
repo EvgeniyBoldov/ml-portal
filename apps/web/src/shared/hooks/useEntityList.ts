@@ -9,7 +9,12 @@
  */
 import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+  type QueryKey,
+} from '@tanstack/react-query';
 import { useErrorToast, useSuccessToast } from '@/shared/ui/Toast';
 
 export interface EntityListConfig<TItem> {
@@ -35,7 +40,11 @@ export function useEntityList<TItem extends Record<string, any>>(
 
   const [search, setSearch] = useState('');
 
-  const { data: items = [], isLoading, error } = useQuery({
+  const {
+    data: items = [],
+    isLoading,
+    error,
+  } = useQuery({
     queryKey: config.queryKey,
     queryFn: config.queryFn,
   });
@@ -43,9 +52,11 @@ export function useEntityList<TItem extends Record<string, any>>(
   const filtered = useMemo(() => {
     if (!search.trim() || !config.searchFields?.length) return items;
     const q = search.toLowerCase();
-    return items.filter((item) =>
-      config.searchFields!.some((field) =>
-        String(item[field] ?? '').toLowerCase().includes(q)
+    return items.filter(item =>
+      config.searchFields!.some(field =>
+        String(item[field] ?? '')
+          .toLowerCase()
+          .includes(q)
       )
     );
   }, [items, search, config.searchFields]);
@@ -57,7 +68,9 @@ export function useEntityList<TItem extends Record<string, any>>(
     },
     onSuccess: () => {
       const keys = config.invalidateKeys ?? [config.queryKey];
-      keys.forEach((key) => queryClient.invalidateQueries({ queryKey: [...key] as unknown[] }));
+      keys.forEach(key =>
+        queryClient.invalidateQueries({ queryKey: [...key] as unknown[] })
+      );
       showSuccess(config.messages?.deleted ?? 'Удалено');
     },
     onError: (err: Error) => showError(err.message),

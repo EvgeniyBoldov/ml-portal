@@ -20,7 +20,9 @@ const HIDDEN_FIELDS = new Set(['kind', 'rationale']);
 const MAX_RECURSION_DEPTH = 4;
 
 function asRecord(value: unknown): Record<string, unknown> {
-  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 }
 
 function asStringArray(value: unknown): string[] {
@@ -31,7 +33,9 @@ function asStringArray(value: unknown): string[] {
 function normalizeType(value: unknown): string {
   if (typeof value === 'string') return value;
   if (Array.isArray(value)) {
-    const filtered = value.filter((item): item is string => typeof item === 'string');
+    const filtered = value.filter(
+      (item): item is string => typeof item === 'string'
+    );
     return filtered.join(' | ');
   }
   return 'object';
@@ -41,7 +45,7 @@ function buildChildren(
   schema: Record<string, unknown>,
   basePath: string,
   depth: number,
-  inheritedRequired = false,
+  inheritedRequired = false
 ): RenderNode[] {
   if (depth > MAX_RECURSION_DEPTH) return [];
   const result: RenderNode[] = [];
@@ -56,7 +60,14 @@ function buildChildren(
     const childNodes: RenderNode[] = [];
 
     if (Object.keys(asRecord(child.properties)).length > 0) {
-      childNodes.push(...buildChildren(child, path, depth + 1, inheritedRequired || requiredSet.has(name)));
+      childNodes.push(
+        ...buildChildren(
+          child,
+          path,
+          depth + 1,
+          inheritedRequired || requiredSet.has(name)
+        )
+      );
     }
 
     const items = asRecord(child.items);
@@ -65,7 +76,12 @@ function buildChildren(
       const itemPath = `${path}[]`;
       const itemChildren =
         Object.keys(asRecord(items.properties)).length > 0
-          ? buildChildren(items, itemPath, depth + 1, inheritedRequired || requiredSet.has(name))
+          ? buildChildren(
+              items,
+              itemPath,
+              depth + 1,
+              inheritedRequired || requiredSet.has(name)
+            )
           : [];
       childNodes.push({
         key: `${itemPath}-items`,
@@ -73,7 +89,8 @@ function buildChildren(
         path: itemPath,
         typeLabel: itemType,
         required: inheritedRequired || requiredSet.has(name),
-        description: typeof items.description === 'string' ? items.description : '',
+        description:
+          typeof items.description === 'string' ? items.description : '',
         enumValues: asStringArray(items.enum),
         condition: typeof items.x_when === 'string' ? items.x_when : '',
         children: itemChildren,
@@ -86,7 +103,8 @@ function buildChildren(
       path,
       typeLabel,
       required: inheritedRequired || requiredSet.has(name),
-      description: typeof child.description === 'string' ? child.description : '',
+      description:
+        typeof child.description === 'string' ? child.description : '',
       enumValues: asStringArray(child.enum),
       condition: typeof child.x_when === 'string' ? child.x_when : '',
       children: childNodes,
@@ -134,35 +152,57 @@ function NodeRow({
     >
       <div className={styles.fieldRowMain}>
         {hasChildren ? (
-          <button type="button" className={styles.expandNodeBtn} onClick={() => setOpen((v: boolean) => !v)} title={open ? 'Свернуть' : 'Развернуть'}>
+          <button
+            type="button"
+            className={styles.expandNodeBtn}
+            onClick={() => setOpen((v: boolean) => !v)}
+            title={open ? 'Свернуть' : 'Развернуть'}
+          >
             {open ? '▾' : '▸'}
           </button>
         ) : (
           <span className={styles.expandNodeSpacer} />
         )}
-        <button type="button" className={styles.fieldName} onClick={() => onInsert?.(node.name)} title="Вставить имя поля">
+        <button
+          type="button"
+          className={styles.fieldName}
+          onClick={() => onInsert?.(node.name)}
+          title="Вставить имя поля"
+        >
           <span
             onMouseEnter={() => onHoverField?.(node.name)}
             onMouseLeave={() => onHoverField?.(null)}
           >
-          {node.name}
+            {node.name}
           </span>
         </button>
         {node.required ? <span className={styles.fieldRequired}>*</span> : null}
         <span className={styles.fieldType}>{node.typeLabel}</span>
-        {node.condition ? <span className={styles.fieldCondition}>{node.condition}</span> : null}
+        {node.condition ? (
+          <span className={styles.fieldCondition}>{node.condition}</span>
+        ) : null}
         {showCoverage ? (
-          <span className={`${styles.fieldCoverage} ${covered ? styles.fieldCoverageCovered : styles.fieldCoverageUncovered}`}>
+          <span
+            className={`${styles.fieldCoverage} ${covered ? styles.fieldCoverageCovered : styles.fieldCoverageUncovered}`}
+          >
             {covered ? '✓' : '⚠'}
           </span>
         ) : null}
       </div>
 
-      {node.description ? <div className={styles.fieldDescription}>{node.description}</div> : null}
+      {node.description ? (
+        <div className={styles.fieldDescription}>{node.description}</div>
+      ) : null}
       {node.enumValues.length > 0 ? (
         <div className={styles.enumChips}>
-          {node.enumValues.slice(0, 5).map((val) => (
-            <button key={`${node.path}-${val}`} type="button" className={styles.enumChip} onClick={() => onInsert?.(val)} title={`Вставить "${val}"`}>
+          {node.enumValues.slice(0, 5).map(val => (
+            <button
+              key={`${node.path}-${val}`}
+              type="button"
+              className={styles.enumChip}
+              onClick={() => onInsert?.(val)}
+              title={`Вставить "${val}"`}
+            >
               {val}
             </button>
           ))}
@@ -171,8 +211,17 @@ function NodeRow({
 
       {hasChildren && open ? (
         <div className={styles.fieldChildren}>
-          {node.children.map((child) => (
-            <NodeRow key={child.key} node={child} depth={depth + 1} coverageMap={coverageMap} showCoverage={showCoverage} onInsert={onInsert} onHoverField={onHoverField} activeField={activeField} />
+          {node.children.map(child => (
+            <NodeRow
+              key={child.key}
+              node={child}
+              depth={depth + 1}
+              coverageMap={coverageMap}
+              showCoverage={showCoverage}
+              onInsert={onInsert}
+              onHoverField={onHoverField}
+              activeField={activeField}
+            />
           ))}
         </div>
       ) : null}
@@ -199,8 +248,17 @@ function SchemaTreeRenderer({
   if (nodes.length === 0) return null;
   return (
     <div className={styles.legendSection}>
-      {nodes.map((node) => (
-        <NodeRow key={node.key} node={node} depth={0} coverageMap={coverageMap} showCoverage={showCoverage} onInsert={onInsert} onHoverField={onHoverField} activeField={activeField} />
+      {nodes.map(node => (
+        <NodeRow
+          key={node.key}
+          node={node}
+          depth={0}
+          coverageMap={coverageMap}
+          showCoverage={showCoverage}
+          onInsert={onInsert}
+          onHoverField={onHoverField}
+          activeField={activeField}
+        />
       ))}
     </div>
   );
@@ -224,35 +282,62 @@ export function ResponseContractSchemaSummary({
   const oneOf = Array.isArray(schema.oneOf) ? schema.oneOf : [];
 
   if (oneOf.length === 0) {
-    return <SchemaTreeRenderer schema={schema} coverageMap={coverageMap} showCoverage onInsert={onInsert} onHoverField={onHoverField} activeField={activeField} />;
+    return (
+      <SchemaTreeRenderer
+        schema={schema}
+        coverageMap={coverageMap}
+        showCoverage
+        onInsert={onInsert}
+        onHoverField={onHoverField}
+        activeField={activeField}
+      />
+    );
   }
 
   return (
     <div className={styles.legendSection}>
       {oneOf.map((variant, index) => {
         const variantSchema = asRecord(variant);
-        const title = typeof variantSchema.title === 'string' && variantSchema.title.trim().length > 0
-          ? variantSchema.title
-          : `variant-${index + 1}`;
+        const title =
+          typeof variantSchema.title === 'string' &&
+          variantSchema.title.trim().length > 0
+            ? variantSchema.title
+            : `variant-${index + 1}`;
         const variantKinds = getVariantKinds(variantSchema);
         const filteredProperties = filterPropertiesByVariant(
           asRecord(schema.properties),
           asRecord(variantSchema.properties),
-          variantKinds,
+          variantKinds
         );
         const merged: Record<string, unknown> = {
           ...schema,
           properties: filteredProperties,
-          required: [...new Set([...asStringArray(schema.required), ...asStringArray(variantSchema.required)])],
+          required: [
+            ...new Set([
+              ...asStringArray(schema.required),
+              ...asStringArray(variantSchema.required),
+            ]),
+          ],
         };
         return (
-          <details key={title} open={index === 0} className={styles.variantCard}>
+          <details
+            key={title}
+            open={index === 0}
+            className={styles.variantCard}
+          >
             <summary className={styles.variantSummary}>
               <span>{title}</span>
               <span className={styles.variantChevron}>▶</span>
             </summary>
             <div className={styles.variantBody}>
-              <SchemaTreeRenderer schema={merged} coverageMap={coverageMap} showCoverage onInsert={onInsert} onHoverField={onHoverField} activeField={activeField} />
+              <SchemaTreeRenderer
+                schema={merged}
+                coverageMap={coverageMap}
+                showCoverage
+                onInsert={onInsert}
+                onHoverField={onHoverField}
+                activeField={activeField}
+              />
             </div>
           </details>
         );
@@ -271,13 +356,18 @@ function getVariantKinds(variantSchema: Record<string, unknown>): Set<string> {
 function parseXWhenKinds(value: string): Set<string> {
   const match = /^kind\s*=\s*(.+)$/.exec(value.trim());
   if (!match) return new Set();
-  return new Set(match[1].split('|').map((s) => s.trim()).filter(Boolean));
+  return new Set(
+    match[1]
+      .split('|')
+      .map(s => s.trim())
+      .filter(Boolean)
+  );
 }
 
 function filterPropertiesByVariant(
   topProperties: Record<string, unknown>,
   variantProperties: Record<string, unknown>,
-  variantKinds: Set<string>,
+  variantKinds: Set<string>
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   // Variant-specific properties always included (e.g. kind discriminator override)
@@ -287,7 +377,8 @@ function filterPropertiesByVariant(
   for (const [key, rawValue] of Object.entries(topProperties)) {
     if (key in result) continue;
     const propSchema = asRecord(rawValue);
-    const xWhen = typeof propSchema.x_when === 'string' ? propSchema.x_when.trim() : '';
+    const xWhen =
+      typeof propSchema.x_when === 'string' ? propSchema.x_when.trim() : '';
     if (!xWhen) {
       // No condition → field is shared, applies to every variant
       result[key] = rawValue;
@@ -320,7 +411,8 @@ export function PlainTextContractLegend({
   contract: ResponseContract | null;
 }) {
   if (!contract) return null;
-  const plain = contract.format === 'plain_text' ? contract.plain_text : contract.markdown;
+  const plain =
+    contract.format === 'plain_text' ? contract.plain_text : contract.markdown;
   if (!plain || typeof plain !== 'object') return null;
   const criteria = asStringArray((plain as Record<string, unknown>).criteria);
   const forbidden = asStringArray((plain as Record<string, unknown>).forbidden);
@@ -331,13 +423,21 @@ export function PlainTextContractLegend({
       {criteria.length > 0 ? (
         <div className={styles.safetyGroup}>
           <div className={styles.safetyTitle}>Safety criteria</div>
-          {criteria.map((item) => <div key={item} className={styles.safetyItem}>• {item}</div>)}
+          {criteria.map(item => (
+            <div key={item} className={styles.safetyItem}>
+              • {item}
+            </div>
+          ))}
         </div>
       ) : null}
       {forbidden.length > 0 ? (
         <div className={styles.safetyGroup}>
           <div className={styles.safetyTitle}>Forbidden</div>
-          {forbidden.map((item) => <div key={item} className={styles.safetyItem}>• {item}</div>)}
+          {forbidden.map(item => (
+            <div key={item} className={styles.safetyItem}>
+              • {item}
+            </div>
+          ))}
         </div>
       ) : null}
     </div>

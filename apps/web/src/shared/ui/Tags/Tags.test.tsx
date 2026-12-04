@@ -16,7 +16,9 @@ it('renders selected option labels and only allows adding a catalog option', () 
   );
 
   expect(screen.getByText('Компания')).toBeInTheDocument();
-  const selector = screen.getByRole('combobox', { name: 'Выберите проект памяти…' });
+  const selector = screen.getByRole('combobox', {
+    name: 'Выберите проект памяти…',
+  });
   expect(selector).toHaveTextContent('Разработка');
   expect(selector).not.toHaveTextContent('Компания');
 

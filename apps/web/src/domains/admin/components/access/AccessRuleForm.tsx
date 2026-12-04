@@ -38,7 +38,10 @@ export function AccessRuleForm({
   const success = useSuccessToast();
   const [level, setLevel] = useState<RbacLevel | ''>(rule?.owner.level ?? '');
   const [owner, setOwner] = useState<Choice | undefined>(() => {
-    const id = rule?.owner.user_id || rule?.owner.tenant_id || rule?.owner.integration_id;
+    const id =
+      rule?.owner.user_id ||
+      rule?.owner.tenant_id ||
+      rule?.owner.integration_id;
     return rule && id ? { value: id, label: ownerName(rule.owner) } : undefined;
   });
   const [type, setType] = useState<ResourceType | ''>(
@@ -132,7 +135,9 @@ export function AccessRuleForm({
             setOwner(undefined);
           }}
         />
-        {(level === 'user' || level === 'tenant' || level === 'integration') && (
+        {(level === 'user' ||
+          level === 'tenant' ||
+          level === 'integration') && (
           <AccessOwnerPicker
             kind={level}
             selected={owner}

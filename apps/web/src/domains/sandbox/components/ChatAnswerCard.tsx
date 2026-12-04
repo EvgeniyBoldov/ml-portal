@@ -10,9 +10,15 @@ interface Props {
   error?: string;
 }
 
-export default function ChatAnswerCard({ text, isRunning, attachments = [], error }: Props) {
+export default function ChatAnswerCard({
+  text,
+  isRunning,
+  attachments = [],
+  error,
+}: Props) {
   const hasContent = text.length > 0;
-  if (!hasContent && !isRunning && attachments.length === 0 && !error) return null;
+  if (!hasContent && !isRunning && attachments.length === 0 && !error)
+    return null;
 
   return (
     <article className={`${styles.card} ${isRunning ? styles.streaming : ''}`}>
@@ -28,7 +34,10 @@ export default function ChatAnswerCard({ text, isRunning, attachments = [], erro
       </div>
       <div className={styles.content}>
         {hasContent ? (
-          <MarkdownRenderer content={text} enableSyntaxHighlighting={!isRunning} />
+          <MarkdownRenderer
+            content={text}
+            enableSyntaxHighlighting={!isRunning}
+          />
         ) : (
           <span className={styles.placeholder}>Формируем ответ...</span>
         )}

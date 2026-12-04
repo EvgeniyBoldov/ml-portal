@@ -3,9 +3,7 @@ import { ApiError, toApiError } from '@/shared/api/errors';
 import { idempotencyKey } from '@/shared/lib/idempotency';
 
 export interface RequestOptions extends Omit<RequestInit, 'body'> {
-  body?:
-    | unknown
-    | null;
+  body?: unknown | null;
   idempotent?: boolean;
   timeout?: number;
   query?: Record<string, string | number | boolean | null | undefined>;
@@ -116,7 +114,12 @@ export async function apiRequest<T>(
 
   // Serialize body to JSON if it's an object (not FormData or string)
   let body = opts.body;
-  if (body && typeof body === 'object' && !(body instanceof FormData) && !(body instanceof Blob)) {
+  if (
+    body &&
+    typeof body === 'object' &&
+    !(body instanceof FormData) &&
+    !(body instanceof Blob)
+  ) {
     body = JSON.stringify(body);
   }
   const requestBody = body as BodyInit | null | undefined;

@@ -9,15 +9,26 @@ import { AccessCheck } from './AccessCheck';
 const { explainAccess } = vi.hoisted(() => ({
   explainAccess: vi.fn().mockResolvedValue({
     effect: 'allow',
-    layers: [{ level: 'integration', owner_name: 'Клаудс', effect: 'allow', rule_id: null }],
+    layers: [
+      {
+        level: 'integration',
+        owner_name: 'Клаудс',
+        effect: 'allow',
+        rule_id: null,
+      },
+    ],
   }),
 }));
 
 vi.mock('@/shared/api/rbac', () => ({ rbacApi: { explainAccess } }));
 vi.mock('@/shared/api/assignmentIntegrations', () => ({
-  assignmentIntegrationsApi: { subjects: async () => [{ id: 'clouds', name: 'Клаудс' }] },
+  assignmentIntegrationsApi: {
+    subjects: async () => [{ id: 'clouds', name: 'Клаудс' }],
+  },
 }));
-vi.mock('@/shared/api/admin', () => ({ adminApi: { getUsers: async () => ({ users: [] }) } }));
+vi.mock('@/shared/api/admin', () => ({
+  adminApi: { getUsers: async () => ({ users: [] }) },
+}));
 vi.mock('@/shared/api/agents', () => ({
   agentsApi: { list: async () => [{ id: 'agent', name: 'Отчёты' }] },
 }));
@@ -27,7 +38,9 @@ it('checks access for the selected integration and displays its rule', async () 
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+      <MemoryRouter
+        future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+      >
         <AccessCheck />
       </MemoryRouter>
     </QueryClientProvider>

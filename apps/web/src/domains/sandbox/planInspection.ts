@@ -13,7 +13,14 @@ export interface PlanTaskViewModel {
   responseFormat?: string;
   inputs?: unknown;
   iterationNumber?: number;
-  change?: 'new' | 'continuation' | 'superseded' | 'excluded' | 'cancelled' | 'partial' | 'unresolved';
+  change?:
+    | 'new'
+    | 'continuation'
+    | 'superseded'
+    | 'excluded'
+    | 'cancelled'
+    | 'partial'
+    | 'unresolved';
   relatedTaskIds?: string[];
   changeReason?: string;
   inactive?: boolean;
@@ -28,7 +35,9 @@ export interface PlanCheckpointViewModel {
   decided: boolean;
 }
 
-export type PlanEntry = { kind: 'task'; task: PlanTaskViewModel } | { kind: 'checkpoint'; checkpoint: PlanCheckpointViewModel };
+export type PlanEntry =
+  | { kind: 'task'; task: PlanTaskViewModel }
+  | { kind: 'checkpoint'; checkpoint: PlanCheckpointViewModel };
 
 export interface PlanViewModel {
   iteration?: number;
@@ -110,12 +119,14 @@ export function projectPlanTask(
     record(task.response_spec ?? record(task.contract).response_spec).mode
   );
   const responseFormat = responseMode
-    ? ({
-        any: 'Свободный ответ',
-        text: 'Текст',
-        structured: 'Структурированные данные',
-        artifact: 'Файл',
-      } as Record<string, string>)[responseMode]
+    ? (
+        {
+          any: 'Свободный ответ',
+          text: 'Текст',
+          structured: 'Структурированные данные',
+          artifact: 'Файл',
+        } as Record<string, string>
+      )[responseMode]
     : undefined;
   const expectedResultDescriptions = Array.isArray(task.expected_outputs)
     ? task.expected_outputs
@@ -157,7 +168,9 @@ export function projectPlanTask(
             )
             .filter(Boolean)
         : [],
-    ...(expectedResultDescriptions.length ? { expectedResultDescriptions } : {}),
+    ...(expectedResultDescriptions.length
+      ? { expectedResultDescriptions }
+      : {}),
     ...(responseFormat ? { responseFormat } : {}),
     inputs: kind === 'agent' ? (task.inputs ?? task.task_inputs) : undefined,
   };

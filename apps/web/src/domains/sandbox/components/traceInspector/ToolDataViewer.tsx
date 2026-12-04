@@ -102,29 +102,41 @@ export function ToolDataViewer({ result }: { result: TraceToolResult }) {
   } else if (presentation.kind === 'records') {
     const labels = presentation.columns;
     const metadataEntries = Object.entries(presentation.pageMetadata ?? {})
-      .filter(([key]) => !(result.sourceTotal !== undefined && ['total', 'count', 'source_total'].includes(key))
-        && !(result.sourceComplete !== undefined && ['complete', 'source_complete'].includes(key))
-        && !(result.returnedCount !== undefined && ['returned_count', 'row_count'].includes(key))
-        && !(result.queryComplete !== undefined && key === 'query_complete')
-        && !(result.truncated && key === 'truncated'))
+      .filter(
+        ([key]) =>
+          !(
+            result.sourceTotal !== undefined &&
+            ['total', 'count', 'source_total'].includes(key)
+          ) &&
+          !(
+            result.sourceComplete !== undefined &&
+            ['complete', 'source_complete'].includes(key)
+          ) &&
+          !(
+            result.returnedCount !== undefined &&
+            ['returned_count', 'row_count'].includes(key)
+          ) &&
+          !(result.queryComplete !== undefined && key === 'query_complete') &&
+          !(result.truncated && key === 'truncated')
+      )
       .slice(0, 6);
     content = (
       <>
         {metadataEntries.length > 0 ? (
           <InspectorFieldGroup>
             {metadataEntries.map(([key, value]) => (
-                <InspectorFieldRow key={key} label={toolDataLabel(key)}>
-                  <InspectorScalar
-                    value={
-                      typeof value === 'string' ||
-                      typeof value === 'number' ||
-                      typeof value === 'boolean'
-                        ? value
-                        : toolDataValuePreview(value)
-                    }
-                  />
-                </InspectorFieldRow>
-              ))}
+              <InspectorFieldRow key={key} label={toolDataLabel(key)}>
+                <InspectorScalar
+                  value={
+                    typeof value === 'string' ||
+                    typeof value === 'number' ||
+                    typeof value === 'boolean'
+                      ? value
+                      : toolDataValuePreview(value)
+                  }
+                />
+              </InspectorFieldRow>
+            ))}
           </InspectorFieldGroup>
         ) : null}
         <div className={styles.tableWrap}>
@@ -216,11 +228,15 @@ export function ToolDataViewer({ result }: { result: TraceToolResult }) {
       {content}
       {result.inlineDataContext !== undefined ? (
         <InspectorSection title="Покрытие и предупреждения модели">
-          <pre className={styles.fallback}>{toolDataValuePreview(result.inlineDataContext)}</pre>
+          <pre className={styles.fallback}>
+            {toolDataValuePreview(result.inlineDataContext)}
+          </pre>
         </InspectorSection>
       ) : null}
       {result.inlineComplete === false && result.inlineDataAvailable ? (
-        <p className={styles.coverage}>Модель получила только представленный фрагмент результата.</p>
+        <p className={styles.coverage}>
+          Модель получила только представленный фрагмент результата.
+        </p>
       ) : null}
       {fullButton}
       <SmartViewerModal

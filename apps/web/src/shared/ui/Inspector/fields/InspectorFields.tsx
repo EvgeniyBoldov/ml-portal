@@ -9,7 +9,13 @@ export function InspectorFieldGroup({ children }: { children: ReactNode }) {
   return <div className={styles.fields}>{children}</div>;
 }
 
-export function InspectorFieldRow({ label, children }: { label: string; children: ReactNode }) {
+export function InspectorFieldRow({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
   return (
     <div className={styles.field}>
       <span className={styles.label}>{label}</span>
@@ -18,12 +24,19 @@ export function InspectorFieldRow({ label, children }: { label: string; children
   );
 }
 
-export function InspectorScalar({ value }: { value: string | number | boolean | null | undefined }) {
-  const text = value === null || value === undefined || value === ''
-    ? '—'
-    : typeof value === 'boolean'
-      ? value ? 'Да' : 'Нет'
-      : String(value);
+export function InspectorScalar({
+  value,
+}: {
+  value: string | number | boolean | null | undefined;
+}) {
+  const text =
+    value === null || value === undefined || value === ''
+      ? '—'
+      : typeof value === 'boolean'
+        ? value
+          ? 'Да'
+          : 'Нет'
+        : String(value);
   return <span className={styles.scalar}>{text}</span>;
 }
 
@@ -34,22 +47,34 @@ export function InspectorStatus({
   label: string;
   tone?: 'neutral' | 'success' | 'warn' | 'danger' | 'info';
 }) {
-  return <Badge size="small" tone={tone}>{label}</Badge>;
+  return (
+    <Badge size="small" tone={tone}>
+      {label}
+    </Badge>
+  );
 }
-
-
 
 export function InspectorJsonBlock({ value }: { value: unknown }) {
   const [open, setOpen] = useState(false);
   return (
     <div className={styles.code}>
       <div className={styles.jsonActions}>
-        <button type="button" className={styles.jsonExpandBtn} onClick={() => setOpen(true)} title="Открыть просмотр">
+        <button
+          type="button"
+          className={styles.jsonExpandBtn}
+          onClick={() => setOpen(true)}
+          title="Открыть просмотр"
+        >
           ↗
         </button>
       </div>
       <SmartViewer value={value} />
-      <SmartViewerModal value={value} open={open} onClose={() => setOpen(false)} title="JSON Viewer" />
+      <SmartViewerModal
+        value={value}
+        open={open}
+        onClose={() => setOpen(false)}
+        title="JSON Viewer"
+      />
     </div>
   );
 }
@@ -59,12 +84,22 @@ export function InspectorTextBlock({ text }: { text: string }) {
   return (
     <div className={styles.code}>
       <div className={styles.jsonActions}>
-        <button type="button" className={styles.jsonExpandBtn} onClick={() => setOpen(true)} title="Открыть просмотр">
+        <button
+          type="button"
+          className={styles.jsonExpandBtn}
+          onClick={() => setOpen(true)}
+          title="Открыть просмотр"
+        >
           ↗
         </button>
       </div>
       <SmartViewer value={text} />
-      <SmartViewerModal value={text} open={open} onClose={() => setOpen(false)} title="Viewer" />
+      <SmartViewerModal
+        value={text}
+        open={open}
+        onClose={() => setOpen(false)}
+        title="Viewer"
+      />
     </div>
   );
 }
@@ -87,11 +122,20 @@ export function InspectorExpandableValue({
         <SmartViewer value={value} />
       </div>
       <div className={styles.expandableActions}>
-        <button type="button" className={styles.expandableButton} onClick={() => setOpen(true)}>
+        <button
+          type="button"
+          className={styles.expandableButton}
+          onClick={() => setOpen(true)}
+        >
           Развернуть
         </button>
       </div>
-      <SmartViewerModal value={value} open={open} onClose={() => setOpen(false)} title={title} />
+      <SmartViewerModal
+        value={value}
+        open={open}
+        onClose={() => setOpen(false)}
+        title={title}
+      />
     </div>
   );
 }

@@ -12,7 +12,12 @@ import styles from './ProfileTenantManagement.module.css';
 type TenantManagement = {
   tenant_id: string;
   memory_scope_keys: string[];
-  data_editors: Array<{ id: string; login: string; full_name: string | null; is_data_editor: boolean }>;
+  data_editors: Array<{
+    id: string;
+    login: string;
+    full_name: string | null;
+    is_data_editor: boolean;
+  }>;
 };
 
 export function ProfileTenantManagement({ tenantId }: { tenantId: string }) {
@@ -30,16 +35,26 @@ export function ProfileTenantManagement({ tenantId }: { tenantId: string }) {
   useEffect(() => {
     if (!data || editing) return;
     setScopeKeys(data.memory_scope_keys);
-    setEditorIds(data.data_editors.filter(editor => editor.is_data_editor).map(editor => editor.id));
+    setEditorIds(
+      data.data_editors
+        .filter(editor => editor.is_data_editor)
+        .map(editor => editor.id)
+    );
   }, [data, editing]);
 
   const save = useMutation({
-    mutationFn: () => apiRequest('/profile/tenant-management', {
-      method: 'PUT',
-      body: JSON.stringify({ memory_scope_keys: scopeKeys, data_editor_user_ids: editorIds }),
-    }),
+    mutationFn: () =>
+      apiRequest('/profile/tenant-management', {
+        method: 'PUT',
+        body: JSON.stringify({
+          memory_scope_keys: scopeKeys,
+          data_editor_user_ids: editorIds,
+        }),
+      }),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: qk.profile.tenantManagement(tenantId) });
+      void queryClient.invalidateQueries({
+        queryKey: qk.profile.tenantManagement(tenantId),
+      });
       void queryClient.invalidateQueries({ queryKey: qk.profile.all() });
       setEditing(false);
       showSuccess('Настройки рабочей группы сохранены');
@@ -54,7 +69,11 @@ export function ProfileTenantManagement({ tenantId }: { tenantId: string }) {
 
   const cancelEdit = useCallback(() => {
     setScopeKeys(data?.memory_scope_keys ?? []);
-    setEditorIds(data?.data_editors.filter(editor => editor.is_data_editor).map(editor => editor.id) ?? []);
+    setEditorIds(
+      data?.data_editors
+        .filter(editor => editor.is_data_editor)
+        .map(editor => editor.id) ?? []
+    );
     setEditing(false);
   }, [data]);
 
@@ -72,20 +91,34 @@ export function ProfileTenantManagement({ tenantId }: { tenantId: string }) {
         <div className={styles.sectionHeader}>
           <div>
             <h2 className={styles.title}>Настройки рабочей группы</h2>
-            <p className={styles.description}>Настройки применяются к участникам рабочей группы вместе с их личными параметрами.</p>
+            <p className={styles.description}>
+              Настройки применяются к участникам рабочей группы вместе с их
+              личными параметрами.
+            </p>
           </div>
           <div className={styles.actions}>
             {editing ? (
               <>
-                <Button variant="outline" onClick={cancelEdit} disabled={save.isPending}>
+                <Button
+                  variant="outline"
+                  onClick={cancelEdit}
+                  disabled={save.isPending}
+                >
                   Отмена
                 </Button>
-                <Button onClick={() => save.mutate()} disabled={save.isPending || !data}>
+                <Button
+                  onClick={() => save.mutate()}
+                  disabled={save.isPending || !data}
+                >
                   {save.isPending ? 'Сохранение…' : 'Сохранить'}
                 </Button>
               </>
             ) : (
-              <Button variant="outline" onClick={() => setEditing(true)} disabled={!data}>
+              <Button
+                variant="outline"
+                onClick={() => setEditing(true)}
+                disabled={!data}
+              >
                 Редактировать
               </Button>
             )}
@@ -95,7 +128,10 @@ export function ProfileTenantManagement({ tenantId }: { tenantId: string }) {
           <div className={styles.settingBlock}>
             <div>
               <h3 className={styles.blockTitle}>Редакторы данных</h3>
-              <p className={styles.description}>Участники, которым разрешено добавлять и изменять данные рабочей группы.</p>
+              <p className={styles.description}>
+                Участники, которым разрешено добавлять и изменять данные рабочей
+                группы.
+              </p>
             </div>
             <MultiSelectTagPicker
               label="Редакторы данных"
@@ -109,7 +145,10 @@ export function ProfileTenantManagement({ tenantId }: { tenantId: string }) {
           <div className={styles.settingBlock}>
             <div>
               <h3 className={styles.blockTitle}>Проекты для памяти чатов</h3>
-              <p className={styles.description}>Проекты рабочей группы объединяются с личными проектами участника; если оба списка пусты, используется «Компания».</p>
+              <p className={styles.description}>
+                Проекты рабочей группы объединяются с личными проектами
+                участника; если оба списка пусты, используется «Компания».
+              </p>
             </div>
             <MemoryScopeSelect
               value={scopeKeys}

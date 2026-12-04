@@ -15,12 +15,18 @@ interface InspectorTabsProps {
   onActiveTabChange?: (activeTab: string) => void;
 }
 
-export function InspectorTabs({ entityId, tabs, defaultTab = 'info', render, onActiveTabChange }: InspectorTabsProps) {
+export function InspectorTabs({
+  entityId,
+  tabs,
+  defaultTab = 'info',
+  render,
+  onActiveTabChange,
+}: InspectorTabsProps) {
   const [activeTab, setActiveTab] = useState(defaultTab);
 
   const normalizedTabs = useMemo(
-    () => tabs.map((tab) => ({ id: tab.key, label: tab.label })),
-    [tabs],
+    () => tabs.map(tab => ({ id: tab.key, label: tab.label })),
+    [tabs]
   );
 
   useEffect(() => {
@@ -28,7 +34,7 @@ export function InspectorTabs({ entityId, tabs, defaultTab = 'info', render, onA
   }, [entityId, defaultTab]);
 
   useEffect(() => {
-    if (!tabs.some((tab) => tab.key === activeTab)) {
+    if (!tabs.some(tab => tab.key === activeTab)) {
       setActiveTab(defaultTab);
     }
   }, [tabs, activeTab, defaultTab]);

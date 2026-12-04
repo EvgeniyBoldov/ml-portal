@@ -1,7 +1,11 @@
 import { useState } from 'react';
 import { GutterRow } from '../GutterRow';
 import styles from '../SmartViewer.module.css';
-import type { BooleanParsedNode, NullParsedNode, NumberParsedNode } from './types';
+import type {
+  BooleanParsedNode,
+  NullParsedNode,
+  NumberParsedNode,
+} from './types';
 
 interface PrimitiveNodeProps {
   name?: string;

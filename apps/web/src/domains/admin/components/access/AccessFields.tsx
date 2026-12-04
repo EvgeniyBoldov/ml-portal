@@ -102,7 +102,10 @@ function AccessPicker({ kind, label, selected, onChange }: PickerProps) {
       value: tenant.id,
       label: tenant.name,
     })),
-    integration: integrations.data?.map(row => ({ value: row.id, label: row.name })),
+    integration: integrations.data?.map(row => ({
+      value: row.id,
+      label: row.name,
+    })),
     agent: agents.data?.map(agent => ({
       value: agent.id,
       label: agent.name || agent.slug,
@@ -184,13 +187,21 @@ function AccessPicker({ kind, label, selected, onChange }: PickerProps) {
 }
 
 export function AccessOwnerPicker(
-  props: Omit<PickerProps, 'label' | 'kind'> & { kind: 'user' | 'tenant' | 'integration' }
+  props: Omit<PickerProps, 'label' | 'kind'> & {
+    kind: 'user' | 'tenant' | 'integration';
+  }
 ) {
   return (
     <AccessPicker
       {...props}
       key={props.kind}
-      label={{ user: 'Пользователь', tenant: 'Рабочая группа', integration: 'Интеграция' }[props.kind]}
+      label={
+        {
+          user: 'Пользователь',
+          tenant: 'Рабочая группа',
+          integration: 'Интеграция',
+        }[props.kind]
+      }
     />
   );
 }

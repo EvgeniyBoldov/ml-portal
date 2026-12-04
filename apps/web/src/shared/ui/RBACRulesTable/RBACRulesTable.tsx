@@ -8,9 +8,19 @@ import { useQuery } from '@tanstack/react-query';
 import { DataTable, type DataTableColumn } from '@/shared/ui';
 import { qk } from '@/shared/api/keys';
 import { agentsApi, type Agent } from '@/shared/api/agents';
-import { toolInstancesApi, type ToolInstance } from '@/shared/api/toolInstances';
-import { rbacApi, type EnrichedRule, type EnrichedRulesFilters } from '@/shared/api/rbac';
-import { buildRbacRuleColumns, resolveRbacSearchText } from '@/domains/admin/shared/rbacRuleTable';
+import {
+  toolInstancesApi,
+  type ToolInstance,
+} from '@/shared/api/toolInstances';
+import {
+  rbacApi,
+  type EnrichedRule,
+  type EnrichedRulesFilters,
+} from '@/shared/api/rbac';
+import {
+  buildRbacRuleColumns,
+  resolveRbacSearchText,
+} from '@/domains/admin/shared/rbacRuleTable';
 
 type RBACTableMode = 'platform' | 'tenant' | 'user';
 
@@ -42,7 +52,10 @@ export function RBACRulesTable({
   }, [mode, ownerId]);
 
   const { data: rules = [], isLoading } = useQuery({
-    queryKey: [...qk.rbac.enrichedRules(apiFilters as Record<string, unknown>), mode],
+    queryKey: [
+      ...qk.rbac.enrichedRules(apiFilters as Record<string, unknown>),
+      mode,
+    ],
     queryFn: () => rbacApi.listEnrichedRules(apiFilters),
   });
 
@@ -57,24 +70,29 @@ export function RBACRulesTable({
   });
 
   const agentById = useMemo(
-    () => new Map<string, Agent>(agents.map((agent) => [agent.id, agent])),
-    [agents],
+    () => new Map<string, Agent>(agents.map(agent => [agent.id, agent])),
+    [agents]
   );
 
   const instanceById = useMemo(
-    () => new Map<string, ToolInstance>(instances.map((instance) => [instance.id, instance])),
-    [instances],
+    () =>
+      new Map<string, ToolInstance>(
+        instances.map(instance => [instance.id, instance])
+      ),
+    [instances]
   );
 
   const filteredRules = useMemo(() => {
     if (!search.trim()) return rules;
     const q = search.toLowerCase();
-    return rules.filter((row) => resolveRbacSearchText(row, agentById, instanceById).includes(q));
+    return rules.filter(row =>
+      resolveRbacSearchText(row, agentById, instanceById).includes(q)
+    );
   }, [rules, search, agentById, instanceById]);
 
   const columns: DataTableColumn<EnrichedRule>[] = useMemo(
     () => buildRbacRuleColumns({ showOwner, agentById, instanceById }),
-    [showOwner, agentById, instanceById],
+    [showOwner, agentById, instanceById]
   );
 
   return (
@@ -93,4 +111,3 @@ export function RBACRulesTable({
     />
   );
 }
-

@@ -8,16 +8,35 @@ import { modelTableColumns } from './ModelTableColumns';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { credentialsApi } from '@/shared/api/credentials';
-import { adminApi, type Model, type ModelListResponse, type PlatformSettings, type PlatformSettingsUpdate } from '@/shared/api/admin';
+import {
+  adminApi,
+  type Model,
+  type ModelListResponse,
+  type PlatformSettings,
+  type PlatformSettingsUpdate,
+} from '@/shared/api/admin';
 import { qk } from '@/shared/api/keys';
 import { DataTable, Button } from '@/shared/ui';
 import { EntityPageV2, Tab } from '@/shared/ui';
 import { buildEntityCrudActions } from '@/shared/ui/EntityPage/entityCrudActions';
-import { ADMIN_ACTION_LABELS, ADMIN_ENTITY_LABELS } from '@/shared/constants/adminLabels';
+import {
+  ADMIN_ACTION_LABELS,
+  ADMIN_ENTITY_LABELS,
+} from '@/shared/constants/adminLabels';
 import { IntegrationTokensPanel } from './IntegrationTokensPanel';
 import { CredentialsPanel } from '@/shared/ui/CredentialsPanel';
 import { Block, type FieldConfig } from '@/shared/ui/GridLayout';
-import { usePlatformSettings, useUpdatePlatformSettings, useFillPlatformSettingsDefaults, usePlatformExecutionLimits, useUpdatePlatformExecutionLimits, useAgentDefaultExecutionLimits, useUpdateAgentDefaultExecutionLimits, useOrchestratorDefaultExecutionLimits, useUpdateOrchestratorDefaultExecutionLimits } from '@/shared/api/hooks/usePlatformSettings';
+import {
+  usePlatformSettings,
+  useUpdatePlatformSettings,
+  useFillPlatformSettingsDefaults,
+  usePlatformExecutionLimits,
+  useUpdatePlatformExecutionLimits,
+  useAgentDefaultExecutionLimits,
+  useUpdateAgentDefaultExecutionLimits,
+  useOrchestratorDefaultExecutionLimits,
+  useUpdateOrchestratorDefaultExecutionLimits,
+} from '@/shared/api/hooks/usePlatformSettings';
 import { useState } from 'react';
 import ConfirmDialog from '@/shared/ui/ConfirmDialog';
 
@@ -32,7 +51,8 @@ const POLICY_TEXT_FIELDS: FieldConfig[] = [
     tooltip:
       'Markdown-текст правил платформы для planner и executor. Подмешивается в системные промпты агентов и влияет на их поведение. Рекомендуется краткий и однозначный список: безопасность, правила write-операций, запрещённые действия.',
     rows: 8,
-    placeholder: '# Правила платформы\n\n## Безопасность\n- Все write операции требуют подтверждения\n- Destructive операции запрещены...\n',
+    placeholder:
+      '# Правила платформы\n\n## Безопасность\n- Все write операции требуют подтверждения\n- Destructive операции запрещены...\n',
   },
 ];
 
@@ -210,22 +230,28 @@ export function PlatformSettingsPage() {
   const [searchParams] = useSearchParams();
   const [issuingIntegrationToken, setIssuingIntegrationToken] = useState(false);
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
-  const [pendingUpdates, setPendingUpdates] = useState<PlatformSettingsUpdate | null>(null);
+  const [pendingUpdates, setPendingUpdates] =
+    useState<PlatformSettingsUpdate | null>(null);
   const [mode, setMode] = useState<'view' | 'edit'>('view');
   const [formData, setFormData] = useState<Partial<PlatformSettings>>({});
 
   // Limits tab — execution limits
   const [limitsMode, setLimitsMode] = useState<'view' | 'edit'>('view');
   const [limitsForm, setLimitsForm] = useState<Record<string, unknown>>({});
-  const [agentDefaultsForm, setAgentDefaultsForm] = useState<Record<string, unknown>>({});
-  const [orchestratorDefaultsForm, setOrchestratorDefaultsForm] = useState<Record<string, unknown>>({});
+  const [agentDefaultsForm, setAgentDefaultsForm] = useState<
+    Record<string, unknown>
+  >({});
+  const [orchestratorDefaultsForm, setOrchestratorDefaultsForm] = useState<
+    Record<string, unknown>
+  >({});
 
   // ─── Queries ───────────────────────────────────────────────────────
 
-  const { data: modelsData, isLoading: modelsLoading } = useQuery<ModelListResponse>({
-    queryKey: qk.admin.models.list({}),
-    queryFn: () => adminApi.getModels({ size: 100 }),
-  });
+  const { data: modelsData, isLoading: modelsLoading } =
+    useQuery<ModelListResponse>({
+      queryKey: qk.admin.models.list({}),
+      queryFn: () => adminApi.getModels({ size: 100 }),
+    });
   const models: Model[] = modelsData?.items ?? [];
 
   // Platform settings
@@ -237,8 +263,10 @@ export function PlatformSettingsPage() {
   const updatePlatformLimits = useUpdatePlatformExecutionLimits();
   const { data: agentDefaultLimits } = useAgentDefaultExecutionLimits();
   const updateAgentDefaultLimits = useUpdateAgentDefaultExecutionLimits();
-  const { data: orchestratorDefaultLimits } = useOrchestratorDefaultExecutionLimits();
-  const updateOrchestratorDefaultLimits = useUpdateOrchestratorDefaultExecutionLimits();
+  const { data: orchestratorDefaultLimits } =
+    useOrchestratorDefaultExecutionLimits();
+  const updateOrchestratorDefaultLimits =
+    useUpdateOrchestratorDefaultExecutionLimits();
 
   // Credentials query
   const { data: credentials = [] } = useQuery({
@@ -281,33 +309,36 @@ export function PlatformSettingsPage() {
     setPendingUpdates(null);
   };
 
-  const fallbackTabActions = mode === 'view'
-    ? [
-        <Button
-          key="fill-defaults"
-          variant="outline"
-          onClick={() => fillPlatformDefaults.mutate()}
-          disabled={fillPlatformDefaults.isPending}
-        >
-          {fillPlatformDefaults.isPending ? 'Заполнение...' : 'Заполнить дефолтами'}
-        </Button>,
-        ...buildEntityCrudActions({
+  const fallbackTabActions =
+    mode === 'view'
+      ? [
+          <Button
+            key="fill-defaults"
+            variant="outline"
+            onClick={() => fillPlatformDefaults.mutate()}
+            disabled={fillPlatformDefaults.isPending}
+          >
+            {fillPlatformDefaults.isPending
+              ? 'Заполнение...'
+              : 'Заполнить дефолтами'}
+          </Button>,
+          ...buildEntityCrudActions({
+            mode,
+            saving: updateSettings.isPending,
+            tone: 'default',
+            onEdit: handleEdit,
+            onSave: handleSave,
+            onCancel: handleCancel,
+          }),
+        ]
+      : buildEntityCrudActions({
           mode,
           saving: updateSettings.isPending,
           tone: 'default',
           onEdit: handleEdit,
           onSave: handleSave,
           onCancel: handleCancel,
-        }),
-      ]
-    : buildEntityCrudActions({
-        mode,
-        saving: updateSettings.isPending,
-        tone: 'default',
-        onEdit: handleEdit,
-        onSave: handleSave,
-        onCancel: handleCancel,
-      });
+        });
 
   // ─── Render ────────────────────────────────────────────────────────
 
@@ -315,209 +346,301 @@ export function PlatformSettingsPage() {
     <>
       <EntityPageV2
         title="Настройки платформы"
-        defaultTab={searchParams.get('tab') === 'integrations' ? 'integrations' : undefined}
+        defaultTab={
+          searchParams.get('tab') === 'integrations'
+            ? 'integrations'
+            : undefined
+        }
         mode={mode}
         breadcrumbs={[{ label: 'Настройки платформы' }]}
       >
-      <Tab
-        title="Модели"
-        layout="full"
-        id="models"
-        badge={models.length}
-        actions={[
-          <Button key="add-model" variant="primary" onClick={() => navigate('/admin/platform/models/new')}>
-            {`${ADMIN_ACTION_LABELS.add} ${ADMIN_ENTITY_LABELS.model}`}
-          </Button>,
-        ]}
-      >
-        <DataTable
-          columns={modelTableColumns}
-          data={models}
-          keyField="id"
-          loading={modelsLoading}
-          emptyText="Модели не найдены."
-          paginated
-          pageSize={20}
-          onRowClick={(m: Model) => navigate(`/admin/platform/models/${m.id}`)}
-        />
-      </Tab>
-
-      {/* ── Tab 2: Ограничения — политики, gates, файлы ── */}
-      <Tab
-        title="Ограничения"
-        layout="grid"
-        id="restrictions"
-        actions={buildEntityCrudActions({
-          mode,
-          saving: updateSettings.isPending,
-          tone: 'default',
-          onEdit: handleEdit,
-          onSave: handleSave,
-          onCancel: handleCancel,
-        })}
-      >
-        <Block
-          title="Политики (текст)"
-          icon="file-text"
-          iconVariant="primary"
-          width="full"
-          fields={POLICY_TEXT_FIELDS}
-          data={mode === 'edit' ? formData : (platformSettings || {})}
-          editable={mode === 'edit'}
-          onChange={mode === 'edit' ? handleFieldChange : undefined}
-        />
-        
-        <Block
-          title="Policy Gates"
-          icon="shield"
-          iconVariant="primary"
-          width="1/2"
-          fields={POLICY_GATES_FIELDS}
-          data={mode === 'edit' ? formData : (platformSettings || {})}
-          editable={mode === 'edit'}
-          onChange={mode === 'edit' ? handleFieldChange : undefined}
-        />
-
-        <Block
-          title="Файлы чата"
-          icon="upload"
-          iconVariant="primary"
-          width="1/2"
-          fields={CHAT_UPLOAD_FIELDS}
-          data={mode === 'edit' ? formData : (platformSettings || {})}
-          editable={mode === 'edit'}
-          onChange={mode === 'edit' ? handleFieldChange : undefined}
-        />
-      </Tab>
-
-      {/* ── Tab 3: Фолбеки ── */}
-      <Tab
-        title="Фолбеки"
-        layout="grid"
-        id="fallbacks"
-        actions={fallbackTabActions}
-      >
-        <Block
-          title="Runtime правила"
-          icon="clipboard-list"
-          iconVariant="warning"
-          width="2/3"
-          fields={FALLBACK_RUNTIME_RULES_FIELDS}
-          data={mode === 'edit' ? formData : (platformSettings || {})}
-          editable={mode === 'edit'}
-          onChange={mode === 'edit' ? handleFieldChange : undefined}
-        />
-
-        <Block
-          title="Числовые фолбеки"
-          icon="settings"
-          iconVariant="success"
-          width="1/3"
-          fields={FALLBACK_NUMERIC_FIELDS}
-          data={mode === 'edit' ? formData : (platformSettings || {})}
-          editable={mode === 'edit'}
-          onChange={mode === 'edit' ? handleFieldChange : undefined}
-        />
-      </Tab>
-
-      {/* ── Tab 4: Runtime guards ── */}
-      <Tab
-        title="Лимиты runtime"
-        layout="grid"
-        id="limits"
-        actions={
-          limitsMode === 'view' ? [
-            <Button key="edit" onClick={() => { setLimitsForm({ ...(platformLimits || {}) }); setLimitsMode('edit'); }}>{ADMIN_ACTION_LABELS.edit}</Button>,
-          ] : [
+        <Tab
+          title="Модели"
+          layout="full"
+          id="models"
+          badge={models.length}
+          actions={[
             <Button
-              key="save"
-              onClick={async () => {
-                await updatePlatformLimits.mutateAsync(
-                  Object.fromEntries(RUN_LIMIT_FIELDS.map(field => [field.key, limitsForm[field.key]])),
-                );
-                setLimitsMode('view');
-              }}
-              disabled={updatePlatformLimits.isPending}
+              key="add-model"
+              variant="primary"
+              onClick={() => navigate('/admin/platform/models/new')}
             >
-              {updatePlatformLimits.isPending ? 'Сохранение...' : 'Сохранить'}
+              {`${ADMIN_ACTION_LABELS.add} ${ADMIN_ENTITY_LABELS.model}`}
             </Button>,
-            <Button key="cancel" variant="outline" onClick={() => setLimitsMode('view')}>Отмена</Button>,
-          ]
-        }
-      >
-        <Block
-          title="Лимиты run"
-          icon="settings"
-          iconVariant="info"
-          width="1/2"
-          tooltip="Ограничения, общие для одного выполнения графа."
-          fields={RUN_LIMIT_FIELDS}
-          data={limitsMode === 'edit' ? limitsForm : { ...(platformLimits || {}) }}
-          editable={limitsMode === 'edit'}
-          onChange={limitsMode === 'edit' ? (k, v) => setLimitsForm(prev => ({ ...prev, [k]: v })) : undefined}
-        />
-      </Tab>
+          ]}
+        >
+          <DataTable
+            columns={modelTableColumns}
+            data={models}
+            keyField="id"
+            loading={modelsLoading}
+            emptyText="Модели не найдены."
+            paginated
+            pageSize={20}
+            onRowClick={(m: Model) =>
+              navigate(`/admin/platform/models/${m.id}`)
+            }
+          />
+        </Tab>
 
-      <Tab
-        title="Лимиты по умолчанию"
-        layout="grid"
-        id="default-limits"
-        actions={[
-          <Button key="save-defaults" onClick={async () => {
-            await Promise.all([
-              updateAgentDefaultLimits.mutateAsync(agentDefaultsForm),
-              updateOrchestratorDefaultLimits.mutateAsync(orchestratorDefaultsForm),
-            ]);
-          }}>Сохранить</Button>,
-        ]}
-      >
-        <Block title="Агенты" icon="bot" iconVariant="info" width="1/2" fields={AGENT_LIMIT_FIELDS}
-          data={Object.keys(agentDefaultsForm).length ? agentDefaultsForm : (agentDefaultLimits?.effective || {})} editable
-          onChange={(key, value) => setAgentDefaultsForm(prev => ({ ...(Object.keys(prev).length ? prev : (agentDefaultLimits?.effective || {})), [key]: value }))} />
-        <Block title="Оркестраторы" icon="route" iconVariant="info" width="1/2" fields={ORCHESTRATOR_LIMIT_FIELDS}
-          data={Object.keys(orchestratorDefaultsForm).length ? orchestratorDefaultsForm : (orchestratorDefaultLimits?.effective || {})} editable
-          onChange={(key, value) => setOrchestratorDefaultsForm(prev => ({ ...(Object.keys(prev).length ? prev : (orchestratorDefaultLimits?.effective || {})), [key]: value }))} />
-      </Tab>
+        {/* ── Tab 2: Ограничения — политики, gates, файлы ── */}
+        <Tab
+          title="Ограничения"
+          layout="grid"
+          id="restrictions"
+          actions={buildEntityCrudActions({
+            mode,
+            saving: updateSettings.isPending,
+            tone: 'default',
+            onEdit: handleEdit,
+            onSave: handleSave,
+            onCancel: handleCancel,
+          })}
+        >
+          <Block
+            title="Политики (текст)"
+            icon="file-text"
+            iconVariant="primary"
+            width="full"
+            fields={POLICY_TEXT_FIELDS}
+            data={mode === 'edit' ? formData : platformSettings || {}}
+            editable={mode === 'edit'}
+            onChange={mode === 'edit' ? handleFieldChange : undefined}
+          />
 
-      <Tab
-        title="Общие доступы"
-        layout="single"
-        id="credentials"
-        badge={credentials?.length || 0}
-        actions={[
-          <Button key="add-credential" variant="primary" onClick={() => navigate('/admin/credentials/new')}>
-            {`${ADMIN_ACTION_LABELS.add} ${ADMIN_ENTITY_LABELS.access}`}
-          </Button>,
-        ]}
-      >
-        <CredentialsPanel mode="platform" />
-      </Tab>
+          <Block
+            title="Policy Gates"
+            icon="shield"
+            iconVariant="primary"
+            width="1/2"
+            fields={POLICY_GATES_FIELDS}
+            data={mode === 'edit' ? formData : platformSettings || {}}
+            editable={mode === 'edit'}
+            onChange={mode === 'edit' ? handleFieldChange : undefined}
+          />
 
-      <Tab
-        title="Токены интеграций"
-        layout="full"
-        id="integrations"
-        actions={[
-          <Button key="issue-integration-token" variant="primary" onClick={() => setIssuingIntegrationToken(true)}>
-            Выпустить токен
-          </Button>,
-        ]}
-      >
-        <IntegrationTokensPanel issuing={issuingIntegrationToken} onClose={() => setIssuingIntegrationToken(false)} />
-      </Tab>
-    </EntityPageV2>
+          <Block
+            title="Файлы чата"
+            icon="upload"
+            iconVariant="primary"
+            width="1/2"
+            fields={CHAT_UPLOAD_FIELDS}
+            data={mode === 'edit' ? formData : platformSettings || {}}
+            editable={mode === 'edit'}
+            onChange={mode === 'edit' ? handleFieldChange : undefined}
+          />
+        </Tab>
 
-    <ConfirmDialog
-      open={showConfirmDialog}
-      title="Подтвердите сохранение"
-      message="Вы уверены, что хотите сохранить изменения в глобальных настройках платформы? Это повлияет на всех пользователей и агентов."
-      confirmLabel={updateSettings.isPending ? 'Сохранение...' : 'Сохранить'}
-      cancelLabel="Отмена"
-      variant="warning"
-      onConfirm={handleConfirmSave}
-      onCancel={handleCancelSave}
-    />
+        {/* ── Tab 3: Фолбеки ── */}
+        <Tab
+          title="Фолбеки"
+          layout="grid"
+          id="fallbacks"
+          actions={fallbackTabActions}
+        >
+          <Block
+            title="Runtime правила"
+            icon="clipboard-list"
+            iconVariant="warning"
+            width="2/3"
+            fields={FALLBACK_RUNTIME_RULES_FIELDS}
+            data={mode === 'edit' ? formData : platformSettings || {}}
+            editable={mode === 'edit'}
+            onChange={mode === 'edit' ? handleFieldChange : undefined}
+          />
+
+          <Block
+            title="Числовые фолбеки"
+            icon="settings"
+            iconVariant="success"
+            width="1/3"
+            fields={FALLBACK_NUMERIC_FIELDS}
+            data={mode === 'edit' ? formData : platformSettings || {}}
+            editable={mode === 'edit'}
+            onChange={mode === 'edit' ? handleFieldChange : undefined}
+          />
+        </Tab>
+
+        {/* ── Tab 4: Runtime guards ── */}
+        <Tab
+          title="Лимиты runtime"
+          layout="grid"
+          id="limits"
+          actions={
+            limitsMode === 'view'
+              ? [
+                  <Button
+                    key="edit"
+                    onClick={() => {
+                      setLimitsForm({ ...(platformLimits || {}) });
+                      setLimitsMode('edit');
+                    }}
+                  >
+                    {ADMIN_ACTION_LABELS.edit}
+                  </Button>,
+                ]
+              : [
+                  <Button
+                    key="save"
+                    onClick={async () => {
+                      await updatePlatformLimits.mutateAsync(
+                        Object.fromEntries(
+                          RUN_LIMIT_FIELDS.map(field => [
+                            field.key,
+                            limitsForm[field.key],
+                          ])
+                        )
+                      );
+                      setLimitsMode('view');
+                    }}
+                    disabled={updatePlatformLimits.isPending}
+                  >
+                    {updatePlatformLimits.isPending
+                      ? 'Сохранение...'
+                      : 'Сохранить'}
+                  </Button>,
+                  <Button
+                    key="cancel"
+                    variant="outline"
+                    onClick={() => setLimitsMode('view')}
+                  >
+                    Отмена
+                  </Button>,
+                ]
+          }
+        >
+          <Block
+            title="Лимиты run"
+            icon="settings"
+            iconVariant="info"
+            width="1/2"
+            tooltip="Ограничения, общие для одного выполнения графа."
+            fields={RUN_LIMIT_FIELDS}
+            data={
+              limitsMode === 'edit' ? limitsForm : { ...(platformLimits || {}) }
+            }
+            editable={limitsMode === 'edit'}
+            onChange={
+              limitsMode === 'edit'
+                ? (k, v) => setLimitsForm(prev => ({ ...prev, [k]: v }))
+                : undefined
+            }
+          />
+        </Tab>
+
+        <Tab
+          title="Лимиты по умолчанию"
+          layout="grid"
+          id="default-limits"
+          actions={[
+            <Button
+              key="save-defaults"
+              onClick={async () => {
+                await Promise.all([
+                  updateAgentDefaultLimits.mutateAsync(agentDefaultsForm),
+                  updateOrchestratorDefaultLimits.mutateAsync(
+                    orchestratorDefaultsForm
+                  ),
+                ]);
+              }}
+            >
+              Сохранить
+            </Button>,
+          ]}
+        >
+          <Block
+            title="Агенты"
+            icon="bot"
+            iconVariant="info"
+            width="1/2"
+            fields={AGENT_LIMIT_FIELDS}
+            data={
+              Object.keys(agentDefaultsForm).length
+                ? agentDefaultsForm
+                : agentDefaultLimits?.effective || {}
+            }
+            editable
+            onChange={(key, value) =>
+              setAgentDefaultsForm(prev => ({
+                ...(Object.keys(prev).length
+                  ? prev
+                  : agentDefaultLimits?.effective || {}),
+                [key]: value,
+              }))
+            }
+          />
+          <Block
+            title="Оркестраторы"
+            icon="route"
+            iconVariant="info"
+            width="1/2"
+            fields={ORCHESTRATOR_LIMIT_FIELDS}
+            data={
+              Object.keys(orchestratorDefaultsForm).length
+                ? orchestratorDefaultsForm
+                : orchestratorDefaultLimits?.effective || {}
+            }
+            editable
+            onChange={(key, value) =>
+              setOrchestratorDefaultsForm(prev => ({
+                ...(Object.keys(prev).length
+                  ? prev
+                  : orchestratorDefaultLimits?.effective || {}),
+                [key]: value,
+              }))
+            }
+          />
+        </Tab>
+
+        <Tab
+          title="Общие доступы"
+          layout="single"
+          id="credentials"
+          badge={credentials?.length || 0}
+          actions={[
+            <Button
+              key="add-credential"
+              variant="primary"
+              onClick={() => navigate('/admin/credentials/new')}
+            >
+              {`${ADMIN_ACTION_LABELS.add} ${ADMIN_ENTITY_LABELS.access}`}
+            </Button>,
+          ]}
+        >
+          <CredentialsPanel mode="platform" />
+        </Tab>
+
+        <Tab
+          title="Токены интеграций"
+          layout="full"
+          id="integrations"
+          actions={[
+            <Button
+              key="issue-integration-token"
+              variant="primary"
+              onClick={() => setIssuingIntegrationToken(true)}
+            >
+              Выпустить токен
+            </Button>,
+          ]}
+        >
+          <IntegrationTokensPanel
+            issuing={issuingIntegrationToken}
+            onClose={() => setIssuingIntegrationToken(false)}
+          />
+        </Tab>
+      </EntityPageV2>
+
+      <ConfirmDialog
+        open={showConfirmDialog}
+        title="Подтвердите сохранение"
+        message="Вы уверены, что хотите сохранить изменения в глобальных настройках платформы? Это повлияет на всех пользователей и агентов."
+        confirmLabel={updateSettings.isPending ? 'Сохранение...' : 'Сохранить'}
+        cancelLabel="Отмена"
+        variant="warning"
+        onConfirm={handleConfirmSave}
+        onCancel={handleCancelSave}
+      />
     </>
   );
 }
-

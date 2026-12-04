@@ -56,12 +56,18 @@ export function toRagSources(value: unknown): ChatRagSource[] {
   return value.flatMap(item => {
     if (!item || typeof item !== 'object') return [];
     const raw = item as Record<string, unknown>;
-    return [{
-      ...raw,
-      excerpt: typeof raw.excerpt === 'string' ? raw.excerpt : undefined,
-      text: typeof raw.text === 'string' ? raw.text :
-        typeof raw.excerpt === 'string' ? raw.excerpt : undefined,
-    } as ChatRagSource];
+    return [
+      {
+        ...raw,
+        excerpt: typeof raw.excerpt === 'string' ? raw.excerpt : undefined,
+        text:
+          typeof raw.text === 'string'
+            ? raw.text
+            : typeof raw.excerpt === 'string'
+              ? raw.excerpt
+              : undefined,
+      } as ChatRagSource,
+    ];
   });
 }
 
@@ -94,10 +100,14 @@ export function toRenderableMessage(
         ? message.content
         : String(message.content ?? ''),
     createdAt: message.created_at ?? new Date().toISOString(),
-    outcome: status === 'cancelled' || status === 'failed' || status === 'partial' ? status : undefined,
-    errorCode: typeof message.meta?.runtime_error_code === 'string'
-      ? message.meta.runtime_error_code
-      : undefined,
+    outcome:
+      status === 'cancelled' || status === 'failed' || status === 'partial'
+        ? status
+        : undefined,
+    errorCode:
+      typeof message.meta?.runtime_error_code === 'string'
+        ? message.meta.runtime_error_code
+        : undefined,
     meta: toMessageMeta(message.meta),
   };
 }

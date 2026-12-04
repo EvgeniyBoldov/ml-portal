@@ -37,7 +37,10 @@ export interface Agent {
 }
 
 export function agentLaunchModes(agent?: Agent): AgentLaunchMode[] {
-  return agent?.launch_modes ?? (agent?.agent_type === 'shadow' ? ['a2a'] : ['runtime']);
+  return (
+    agent?.launch_modes ??
+    (agent?.agent_type === 'shadow' ? ['a2a'] : ['runtime'])
+  );
 }
 
 interface AgentVersionInfo {
@@ -178,11 +181,14 @@ export interface AgentVersionUpdate {
 
 export const agentsApi = {
   // Container CRUD
-  async list(params: { skip?: number; limit?: number; include_deprecated?: boolean } = {}): Promise<Agent[]> {
+  async list(
+    params: { skip?: number; limit?: number; include_deprecated?: boolean } = {}
+  ): Promise<Agent[]> {
     const sp = new URLSearchParams();
     if (params.skip) sp.set('skip', String(params.skip));
     if (params.limit) sp.set('limit', String(params.limit));
-    if (params.include_deprecated !== undefined) sp.set('include_deprecated', String(params.include_deprecated));
+    if (params.include_deprecated !== undefined)
+      sp.set('include_deprecated', String(params.include_deprecated));
     return apiRequest(`/admin/agents?${sp.toString()}`);
   },
 
@@ -191,11 +197,17 @@ export const agentsApi = {
   },
 
   async create(data: AgentCreate): Promise<Agent> {
-    return apiRequest('/admin/agents', { method: 'POST', body: JSON.stringify(data) });
+    return apiRequest('/admin/agents', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
   },
 
   async update(id: string, data: AgentUpdate): Promise<Agent> {
-    return apiRequest(`/admin/agents/${id}`, { method: 'PUT', body: JSON.stringify(data) });
+    return apiRequest(`/admin/agents/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data),
+    });
   },
 
   async delete(id: string): Promise<void> {
@@ -211,28 +223,58 @@ export const agentsApi = {
     return apiRequest(`/admin/agents/${agentId}/versions/${version}`);
   },
 
-  async createVersion(agentId: string, data: AgentVersionCreate): Promise<AgentVersion> {
-    return apiRequest(`/admin/agents/${agentId}/versions`, { method: 'POST', body: JSON.stringify(data) });
+  async createVersion(
+    agentId: string,
+    data: AgentVersionCreate
+  ): Promise<AgentVersion> {
+    return apiRequest(`/admin/agents/${agentId}/versions`, {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
   },
 
-  async updateVersion(agentId: string, version: number, data: AgentVersionUpdate): Promise<AgentVersion> {
-    return apiRequest(`/admin/agents/${agentId}/versions/${version}`, { method: 'PATCH', body: JSON.stringify(data) });
+  async updateVersion(
+    agentId: string,
+    version: number,
+    data: AgentVersionUpdate
+  ): Promise<AgentVersion> {
+    return apiRequest(`/admin/agents/${agentId}/versions/${version}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    });
   },
 
   async deleteVersion(agentId: string, version: number): Promise<void> {
-    return apiRequest(`/admin/agents/${agentId}/versions/${version}`, { method: 'DELETE' });
+    return apiRequest(`/admin/agents/${agentId}/versions/${version}`, {
+      method: 'DELETE',
+    });
   },
 
-  async publishVersion(agentId: string, version: number): Promise<AgentVersion> {
-    return apiRequest(`/admin/agents/${agentId}/versions/${version}/publish`, { method: 'POST' });
+  async publishVersion(
+    agentId: string,
+    version: number
+  ): Promise<AgentVersion> {
+    return apiRequest(`/admin/agents/${agentId}/versions/${version}/publish`, {
+      method: 'POST',
+    });
   },
 
-  async archiveVersion(agentId: string, version: number): Promise<AgentVersion> {
-    return apiRequest(`/admin/agents/${agentId}/versions/${version}/archive`, { method: 'POST' });
+  async archiveVersion(
+    agentId: string,
+    version: number
+  ): Promise<AgentVersion> {
+    return apiRequest(`/admin/agents/${agentId}/versions/${version}/archive`, {
+      method: 'POST',
+    });
   },
 
-  async setCurrentVersion(agentId: string, versionId: string): Promise<AgentDetail> {
-    return apiRequest(`/admin/agents/${agentId}/current-version?version_id=${versionId}`, { method: 'PUT' });
+  async setCurrentVersion(
+    agentId: string,
+    versionId: string
+  ): Promise<AgentDetail> {
+    return apiRequest(
+      `/admin/agents/${agentId}/current-version?version_id=${versionId}`,
+      { method: 'PUT' }
+    );
   },
-
 };

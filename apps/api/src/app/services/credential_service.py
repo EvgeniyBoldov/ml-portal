@@ -179,6 +179,15 @@ class CredentialService:
             is_active=is_active,
         )
 
+    def validate_credential_payload(self, auth_type: str, payload: Dict[str, Any]) -> None:
+        """Validate an externally supplied credential envelope (auth type + payload shape).
+
+        Used at the A2A admission boundary before a run-scoped credential is
+        stored; raises CredentialError on the first invalid aspect.
+        """
+        self._validate_auth_type(auth_type)
+        self._validate_payload(auth_type, payload)
+
     async def resolve_credentials(
         self,
         instance_id: UUID,

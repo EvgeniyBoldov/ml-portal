@@ -27,9 +27,10 @@ export default function SandboxHomePage() {
       <div className={styles.content}>
         <h1 className={styles.title}>Песочница</h1>
         <p className={styles.description}>
-          Тестирование агентов с изменёнными конфигурациями в изолированной среде
+          Тестирование агентов с изменёнными конфигурациями в изолированной
+          среде
         </p>
-        
+
         <div className={styles.actions}>
           <Button
             onClick={handleCreate}
@@ -43,15 +44,24 @@ export default function SandboxHomePage() {
         <div className={styles.features}>
           <div className={styles.feature}>
             <h3>Изолированная среда</h3>
-            <p>Каждая сессия работает в отдельном пространстве с собственными настройками</p>
+            <p>
+              Каждая сессия работает в отдельном пространстве с собственными
+              настройками
+            </p>
           </div>
           <div className={styles.feature}>
             <h3>Phantom-конфигурации</h3>
-            <p>Тестируйте версии инструментов и агентов без изменения основных настроек</p>
+            <p>
+              Тестируйте версии инструментов и агентов без изменения основных
+              настроек
+            </p>
           </div>
           <div className={styles.feature}>
             <h3>Подтверждение действий</h3>
-            <p>Каждая операция записи требует явного подтверждения для безопасности</p>
+            <p>
+              Каждая операция записи требует явного подтверждения для
+              безопасности
+            </p>
           </div>
         </div>
       </div>

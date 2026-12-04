@@ -71,7 +71,8 @@ function resourceLabel(type: string): string {
 }
 
 function groupAckLabel(groupType: string): string {
-  if (groupType === 'cascade_deprecated') return 'Подтверждаю каскадную пометку на удаление';
+  if (groupType === 'cascade_deprecated')
+    return 'Подтверждаю каскадную пометку на удаление';
   if (groupType === 'cascade_deleted') return 'Подтверждаю каскадное удаление';
   if (groupType === 'migrated') return 'Подтверждаю перенос зависимостей';
   if (groupType === 'set_null') return 'Подтверждаю отвязку зависимостей';
@@ -87,26 +88,47 @@ type TreeNode = {
   children?: TreeNode[];
 };
 
-function AccordionTree({ nodes, level = 0 }: { nodes: TreeNode[]; level?: number }) {
+function AccordionTree({
+  nodes,
+  level = 0,
+}: {
+  nodes: TreeNode[];
+  level?: number;
+}) {
   if (!nodes.length) return null;
   return (
     <>
-      {nodes.map((node) => {
-        const hasChildren = Boolean((node.children && node.children.length) || (node.entities && node.entities.length));
+      {nodes.map(node => {
+        const hasChildren = Boolean(
+          (node.children && node.children.length) ||
+            (node.entities && node.entities.length)
+        );
         if (!hasChildren) return null;
         return (
-          <details key={node.id} className={level === 0 ? styles.accordion : styles.nestedAccordion}>
-            <summary className={level === 0 ? styles.accordionSummary : styles.nestedAccordionSummary}>
+          <details
+            key={node.id}
+            className={level === 0 ? styles.accordion : styles.nestedAccordion}
+          >
+            <summary
+              className={
+                level === 0
+                  ? styles.accordionSummary
+                  : styles.nestedAccordionSummary
+              }
+            >
               <span>{node.title}</span>
-              <span>{node.count ?? (node.entities?.length || node.children?.length || 0)}</span>
+              <span>
+                {node.count ??
+                  (node.entities?.length || node.children?.length || 0)}
+              </span>
             </summary>
             <div className={styles.entityList}>
-              {node.entities?.map((entity) => (
+              {node.entities?.map(entity => (
                 <a
                   key={entity.uuid}
                   className={styles.entityLink}
                   href={entity.url || '#'}
-                  onClick={(e) => {
+                  onClick={e => {
                     if (!entity.url) e.preventDefault();
                   }}
                   title={entity.uuid}
@@ -114,7 +136,9 @@ function AccordionTree({ nodes, level = 0 }: { nodes: TreeNode[]; level?: number
                   {entity.name}
                 </a>
               ))}
-              {node.children && <AccordionTree nodes={node.children} level={level + 1} />}
+              {node.children && (
+                <AccordionTree nodes={node.children} level={level + 1} />
+              )}
             </div>
           </details>
         );
@@ -124,11 +148,17 @@ function AccordionTree({ nodes, level = 0 }: { nodes: TreeNode[]; level?: number
 }
 
 function buildGroupTree(entries: DependencyEntry[]): TreeNode[] {
-  const byResource = new Map<string, { count: number; entities: DependencyEntity[] }>();
+  const byResource = new Map<
+    string,
+    { count: number; entities: DependencyEntity[] }
+  >();
   for (const entry of entries) {
     // Skip technical join tables
     if (entry.resource_type === 'tenant_bindings') continue;
-    const curr = byResource.get(entry.resource_type) ?? { count: 0, entities: [] };
+    const curr = byResource.get(entry.resource_type) ?? {
+      count: 0,
+      entities: [],
+    };
     curr.count += entry.count || 0;
     curr.entities.push(...(entry.entities ?? []));
     byResource.set(entry.resource_type, curr);
@@ -177,15 +207,18 @@ export default function LifecycleDeleteDialog({
     setLoadingDeps(true);
     lifecycleApi
       .getDependencies(kind, entityId, {
-        mode: action === 'restore' ? 'soft' : (deleteNow ? 'hard' : 'soft'),
+        mode: action === 'restore' ? 'soft' : deleteNow ? 'hard' : 'soft',
         cascade: action === 'restore' ? true : deleteDependents,
         fullEntities: true,
       })
-      .then((res) => {
+      .then(res => {
         if (!cancelled) setDeps(res.dependencies || []);
       })
-      .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : 'Не удалось загрузить зависимости');
+      .catch(e => {
+        if (!cancelled)
+          setError(
+            e instanceof Error ? e.message : 'Не удалось загрузить зависимости'
+          );
       })
       .finally(() => {
         if (!cancelled) setLoadingDeps(false);
@@ -197,69 +230,84 @@ export default function LifecycleDeleteDialog({
 
   const renderGroups = useMemo(() => {
     // Filter out technical join tables that shouldn't be shown in UI
-    const visibleDeps = deps.filter((d) => d.resource_type !== 'tenant_bindings');
+    const visibleDeps = deps.filter(d => d.resource_type !== 'tenant_bindings');
     const byType = new Map<DependencyEntry['will_be'], DependencyEntry[]>();
-    visibleDeps.forEach((item) => {
+    visibleDeps.forEach(item => {
       // Skip technical join tables from processing
       if (item.resource_type === 'tenant_bindings') return;
       const arr = byType.get(item.will_be) ?? [];
       arr.push(item);
       byType.set(item.will_be, arr);
     });
-    return GROUP_ORDER
-      .map((groupType) => {
-        const entries = byType.get(groupType) ?? [];
-        // Filter out any remaining tenant_bindings just in case
-        const filteredEntries = entries.filter((e) => e.resource_type !== 'tenant_bindings');
-        const total = filteredEntries.reduce((acc, i) => acc + Number(i.count || 0), 0);
-        return { groupType, entries: filteredEntries, total };
-      })
-      .filter((g) => g.entries.length > 0 && g.total > 0);
+    return GROUP_ORDER.map(groupType => {
+      const entries = byType.get(groupType) ?? [];
+      // Filter out any remaining tenant_bindings just in case
+      const filteredEntries = entries.filter(
+        e => e.resource_type !== 'tenant_bindings'
+      );
+      const total = filteredEntries.reduce(
+        (acc, i) => acc + Number(i.count || 0),
+        0
+      );
+      return { groupType, entries: filteredEntries, total };
+    }).filter(g => g.entries.length > 0 && g.total > 0);
   }, [deps]);
 
   const requiresAckKeys = useMemo(() => {
     if (action === 'restore') return [];
-    return renderGroups.filter((g) => g.groupType !== 'blocker').map((g) => g.groupType);
+    return renderGroups
+      .filter(g => g.groupType !== 'blocker')
+      .map(g => g.groupType);
   }, [renderGroups]);
 
   const hasBlockers = useMemo(
-    () => renderGroups.some((g) => g.groupType === 'blocker' && g.total > 0),
-    [renderGroups],
+    () => renderGroups.some(g => g.groupType === 'blocker' && g.total > 0),
+    [renderGroups]
   );
 
-  const hasAllAcks = useMemo(() => requiresAckKeys.every((k) => ack[k] === true), [requiresAckKeys, ack]);
+  const hasAllAcks = useMemo(
+    () => requiresAckKeys.every(k => ack[k] === true),
+    [requiresAckKeys, ack]
+  );
 
-  const confirmLabel = action === 'restore'
-    ? 'Восстановить сейчас'
-    : kind === 'memory_scope'
-      ? 'Удалить скоуп и очистить LongMemory'
-    : deleteNow
-      ? 'Удалить сейчас'
-      : 'Пометить на удаление';
-  const isDeleteDisabled = action === 'restore'
-    ? saving
-    : isPlatformDefault || saving || (hasBlockers || !hasAllAcks);
+  const confirmLabel =
+    action === 'restore'
+      ? 'Восстановить сейчас'
+      : kind === 'memory_scope'
+        ? 'Удалить скоуп и очистить LongMemory'
+        : deleteNow
+          ? 'Удалить сейчас'
+          : 'Пометить на удаление';
+  const isDeleteDisabled =
+    action === 'restore'
+      ? saving
+      : isPlatformDefault || saving || hasBlockers || !hasAllAcks;
   const dialogSize: 'md' | 'half' | 'lg' | 'xl' = 'lg';
-  const dialogTitle = action === 'restore' ? `Восстановление: ${entityLabel}` : `Удаление: ${entityLabel}`;
-  const dialogMessage = action === 'restore'
-    ? 'Проверьте зависимые элементы перед восстановлением.'
-    : kind === 'memory_scope'
-      ? 'Записи LongMemory этого скоупа будут удалены. Документы останутся в коллекциях, но после переиндексации больше не будут индексироваться в LongMemory.'
-    : 'Выберите режим удаления и проверьте последствия.';
+  const dialogTitle =
+    action === 'restore'
+      ? `Восстановление: ${entityLabel}`
+      : `Удаление: ${entityLabel}`;
+  const dialogMessage =
+    action === 'restore'
+      ? 'Проверьте зависимые элементы перед восстановлением.'
+      : kind === 'memory_scope'
+        ? 'Записи LongMemory этого скоупа будут удалены. Документы останутся в коллекциях, но после переиндексации больше не будут индексироваться в LongMemory.'
+        : 'Выберите режим удаления и проверьте последствия.';
   const groupTitles = action === 'restore' ? RESTORE_GROUP_TITLE : GROUP_TITLE;
 
   const handleConfirm = async () => {
     setSaving(true);
     setError('');
     try {
-      const report = action === 'restore'
-        ? await lifecycleApi.restoreEntity(kind, entityId)
-        : await lifecycleApi.deleteEntity(kind, entityId, {
-          mode: deleteNow ? 'hard' : 'soft',
-          force: deleteNow,
-          cascade: deleteDependents,
-          retention_days: !deleteNow ? retentionDays : undefined,
-        });
+      const report =
+        action === 'restore'
+          ? await lifecycleApi.restoreEntity(kind, entityId)
+          : await lifecycleApi.deleteEntity(kind, entityId, {
+              mode: deleteNow ? 'hard' : 'soft',
+              force: deleteNow,
+              cascade: deleteDependents,
+              retention_days: !deleteNow ? retentionDays : undefined,
+            });
       onSuccess(report);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
@@ -268,10 +316,16 @@ export default function LifecycleDeleteDialog({
             ? e.details
             : action === 'restore'
               ? 'Восстановление заблокировано зависимостями'
-              : 'Удаление заблокировано зависимостями',
+              : 'Удаление заблокировано зависимостями'
         );
       } else {
-        setError(e instanceof Error ? e.message : action === 'restore' ? 'Не удалось выполнить восстановление' : 'Не удалось выполнить удаление');
+        setError(
+          e instanceof Error
+            ? e.message
+            : action === 'restore'
+              ? 'Не удалось выполнить восстановление'
+              : 'Не удалось выполнить удаление'
+        );
       }
     } finally {
       setSaving(false);
@@ -300,7 +354,7 @@ export default function LifecycleDeleteDialog({
               <input
                 type="checkbox"
                 checked={deleteNow}
-                onChange={(e) => setDeleteNow(e.target.checked)}
+                onChange={e => setDeleteNow(e.target.checked)}
               />
               <span>Удалить сейчас</span>
             </label>
@@ -313,18 +367,24 @@ export default function LifecycleDeleteDialog({
                   min={0}
                   max={3650}
                   value={retentionDays}
-                  onChange={(e) => setRetentionDays(Number(e.target.value || 14))}
+                  onChange={e => setRetentionDays(Number(e.target.value || 14))}
                 />
-                <span className={styles.hint}>Через сколько дней GC удалит запись окончательно</span>
+                <span className={styles.hint}>
+                  Через сколько дней GC удалит запись окончательно
+                </span>
               </label>
             )}
             <label className={styles.modeCheckbox}>
               <input
                 type="checkbox"
                 checked={deleteDependents}
-                onChange={(e) => setDeleteDependents(e.target.checked)}
+                onChange={e => setDeleteDependents(e.target.checked)}
               />
-              <span>{deleteNow ? 'Удалить зависимую память и связи' : 'Пометить зависимую память на удаление'}</span>
+              <span>
+                {deleteNow
+                  ? 'Удалить зависимую память и связи'
+                  : 'Пометить зависимую память на удаление'}
+              </span>
             </label>
           </div>
         )}
@@ -332,54 +392,80 @@ export default function LifecycleDeleteDialog({
         {action === 'restore' && (
           <div className={styles.section}>
             <div className={styles.sectionTitle}>Режим восстановления</div>
-            <div className={styles.depMeta}>Будут восстановлены только сущности в состоянии deprecated. Удалённые записи восстановить нельзя.</div>
+            <div className={styles.depMeta}>
+              Будут восстановлены только сущности в состоянии deprecated.
+              Удалённые записи восстановить нельзя.
+            </div>
           </div>
         )}
 
         {action === 'delete' && isPlatformDefault && (
-          <div className={styles.warningBox}>Нельзя удалить рабочую группу платформы по умолчанию</div>
+          <div className={styles.warningBox}>
+            Нельзя удалить рабочую группу платформы по умолчанию
+          </div>
         )}
 
         <div className={`${styles.section} ${styles.depsSection}`}>
           <div className={styles.hardHeaderRow}>
             <div className={styles.sectionTitle}>
-              {action === 'restore' ? 'Что будет восстановлено' : 'Последствия удаления сейчас'}
+              {action === 'restore'
+                ? 'Что будет восстановлено'
+                : 'Последствия удаления сейчас'}
             </div>
           </div>
-          {loadingDeps && <div className={styles.depMeta}>Загрузка зависимостей...</div>}
-          {!loadingDeps && renderGroups.length === 0 && <div className={styles.depMeta}>Зависимости не найдены</div>}
+          {loadingDeps && (
+            <div className={styles.depMeta}>Загрузка зависимостей...</div>
+          )}
+          {!loadingDeps && renderGroups.length === 0 && (
+            <div className={styles.depMeta}>Зависимости не найдены</div>
+          )}
           {!loadingDeps && renderGroups.length > 0 && (
             <div className={styles.groupsRow}>
               {renderGroups.map(({ groupType, entries, total }) => {
-                  const tree = buildGroupTree(entries);
+                const tree = buildGroupTree(entries);
 
-                  return (
-                    <div key={groupType} className={styles.groupWrap}>
-                      <div className={`${styles.groupCard} ${styles[`group_${groupType}`]} ${groupType === 'blocker' ? styles.groupBlocker : ''}`}>
-                        <div className={styles.groupHeader}>
-                          <span className={styles.groupTitle}>{groupTitles[groupType] ?? groupType}</span>
-                          <strong className={styles.groupTotal}>{total}</strong>
-                        </div>
-                        <div className={styles.groupBody}>
-                          <AccordionTree nodes={tree} />
-                        </div>
+                return (
+                  <div key={groupType} className={styles.groupWrap}>
+                    <div
+                      className={`${styles.groupCard} ${styles[`group_${groupType}`]} ${groupType === 'blocker' ? styles.groupBlocker : ''}`}
+                    >
+                      <div className={styles.groupHeader}>
+                        <span className={styles.groupTitle}>
+                          {groupTitles[groupType] ?? groupType}
+                        </span>
+                        <strong className={styles.groupTotal}>{total}</strong>
                       </div>
-                      {action === 'delete' && (
-                        <label className={styles.groupAck}>
-                          <input
-                            type="checkbox"
-                            checked={groupType === 'blocker' ? true : ack[groupType] === true}
-                            onChange={(e) => {
-                              if (groupType === 'blocker') return;
-                              setAck((prev) => ({ ...prev, [groupType]: e.target.checked }));
-                            }}
-                            disabled={groupType === 'blocker'}
-                          />
-                          <span>{groupType === 'blocker' ? 'Требует устранения блокера' : groupAckLabel(groupType)}</span>
-                        </label>
-                      )}
+                      <div className={styles.groupBody}>
+                        <AccordionTree nodes={tree} />
+                      </div>
                     </div>
-                  );
+                    {action === 'delete' && (
+                      <label className={styles.groupAck}>
+                        <input
+                          type="checkbox"
+                          checked={
+                            groupType === 'blocker'
+                              ? true
+                              : ack[groupType] === true
+                          }
+                          onChange={e => {
+                            if (groupType === 'blocker') return;
+                            setAck(prev => ({
+                              ...prev,
+                              [groupType]: e.target.checked,
+                            }));
+                          }}
+                          disabled={groupType === 'blocker'}
+                        />
+                        <span>
+                          {groupType === 'blocker'
+                            ? 'Требует устранения блокера'
+                            : groupAckLabel(groupType)}
+                        </span>
+                      </label>
+                    )}
+                  </div>
+                );
               })}
             </div>
           )}

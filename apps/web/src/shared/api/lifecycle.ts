@@ -1,6 +1,13 @@
 import { apiRequest } from './http';
 
-export type LifecycleKind = 'tenant' | 'user' | 'collection' | 'agent' | 'rbac_rule' | 'memory_scope' | 'memory_item';
+export type LifecycleKind =
+  | 'tenant'
+  | 'user'
+  | 'collection'
+  | 'agent'
+  | 'rbac_rule'
+  | 'memory_scope'
+  | 'memory_item';
 export type LifecycleMode = 'soft' | 'hard';
 type DependencyWillBe =
   | 'cascade_deprecated'
@@ -50,12 +57,14 @@ export const lifecycleApi = {
   async getDependencies(
     kind: LifecycleKind,
     entityId: string,
-    params?: { mode?: LifecycleMode; cascade?: boolean; fullEntities?: boolean },
+    params?: { mode?: LifecycleMode; cascade?: boolean; fullEntities?: boolean }
   ): Promise<DependencyGraphResponse> {
     const mode = params?.mode ?? 'hard';
     const cascade = Boolean(params?.cascade);
     const fullEntities = Boolean(params?.fullEntities);
-    return apiRequest(`/admin/lifecycle/${kind}/${entityId}/dependencies?mode=${mode}&cascade=${cascade}&full_entities=${fullEntities}`);
+    return apiRequest(
+      `/admin/lifecycle/${kind}/${entityId}/dependencies?mode=${mode}&cascade=${cascade}&full_entities=${fullEntities}`
+    );
   },
 
   async deleteEntity(
@@ -67,24 +76,30 @@ export const lifecycleApi = {
       cascade?: boolean;
       reason?: string;
       retention_days?: number;
-    },
+    }
   ): Promise<LifecycleReportResponse> {
     const mode = params.mode;
     const force = Boolean(params.force);
     const cascade = Boolean(params.cascade);
-    return apiRequest(`/admin/lifecycle/${kind}/${entityId}?mode=${mode}&force=${force}&cascade=${cascade}`, {
-      method: 'DELETE',
-      body:
-        mode === 'soft'
-          ? {
-              reason: params.reason || null,
-              retention_days: params.retention_days ?? null,
-            }
-          : null,
-    });
+    return apiRequest(
+      `/admin/lifecycle/${kind}/${entityId}?mode=${mode}&force=${force}&cascade=${cascade}`,
+      {
+        method: 'DELETE',
+        body:
+          mode === 'soft'
+            ? {
+                reason: params.reason || null,
+                retention_days: params.retention_days ?? null,
+              }
+            : null,
+      }
+    );
   },
 
-  async restoreEntity(kind: LifecycleKind, entityId: string): Promise<LifecycleReportResponse> {
+  async restoreEntity(
+    kind: LifecycleKind,
+    entityId: string
+  ): Promise<LifecycleReportResponse> {
     return apiRequest(`/admin/lifecycle/${kind}/${entityId}/restore`, {
       method: 'POST',
     });

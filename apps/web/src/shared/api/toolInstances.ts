@@ -15,10 +15,10 @@ export interface ToolInstance {
   slug: string;
   name: string;
   description?: string;
-  instance_kind: string;   // "data" | "service"
-  connector_type: string;  // "data" | "mcp" | "model" | "integration"
+  instance_kind: string; // "data" | "service"
+  connector_type: string; // "data" | "mcp" | "model" | "integration"
   connector_subtype?: string | null; // "sql" | "api" for data connectors
-  placement: string;       // "local" | "remote"
+  placement: string; // "local" | "remote"
   provider_kind?: string | null;
   url: string;
   config?: Record<string, unknown>;
@@ -118,22 +118,28 @@ export interface InstanceRuntimeOnboardResponse {
 export const toolInstancesApi = {
   // ── Instance CRUD ─────────────────────────────────────────────────
 
-  async list(params: {
-    skip?: number;
-    limit?: number;
-    is_active?: boolean;
-    instance_kind?: string;
-    connector_type?: string;
-    connector_subtype?: string;
-    placement?: string;
-    } = {}): Promise<ToolInstance[]> {
+  async list(
+    params: {
+      skip?: number;
+      limit?: number;
+      is_active?: boolean;
+      instance_kind?: string;
+      connector_type?: string;
+      connector_subtype?: string;
+      placement?: string;
+    } = {}
+  ): Promise<ToolInstance[]> {
     const searchParams = new URLSearchParams();
     if (params.skip) searchParams.set('skip', String(params.skip));
     if (params.limit) searchParams.set('limit', String(params.limit));
-    if (params.is_active !== undefined) searchParams.set('is_active', String(params.is_active));
-    if (params.instance_kind) searchParams.set('instance_kind', params.instance_kind);
-    if (params.connector_type) searchParams.set('connector_type', params.connector_type);
-    if (params.connector_subtype) searchParams.set('connector_subtype', params.connector_subtype);
+    if (params.is_active !== undefined)
+      searchParams.set('is_active', String(params.is_active));
+    if (params.instance_kind)
+      searchParams.set('instance_kind', params.instance_kind);
+    if (params.connector_type)
+      searchParams.set('connector_type', params.connector_type);
+    if (params.connector_subtype)
+      searchParams.set('connector_subtype', params.connector_subtype);
     if (params.placement) searchParams.set('placement', params.placement);
 
     return apiRequest(`/admin/connectors?${searchParams.toString()}`);
@@ -177,7 +183,7 @@ export const toolInstancesApi = {
 
   async onboardRuntime(
     id: string,
-    data: InstanceRuntimeOnboardRequest = {},
+    data: InstanceRuntimeOnboardRequest = {}
   ): Promise<InstanceRuntimeOnboardResponse> {
     return apiRequest(`/admin/connectors/${id}/onboard-runtime`, {
       method: 'POST',

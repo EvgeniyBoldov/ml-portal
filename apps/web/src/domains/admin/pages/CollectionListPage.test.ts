@@ -1,8 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { collectionsApi, type Collection, type CollectionListResponse } from '@/shared/api/collections';
+import {
+  collectionsApi,
+  type Collection,
+  type CollectionListResponse,
+} from '@/shared/api/collections';
 import { fetchAllCollections } from './CollectionListPage';
 
-function createPage(total: number, items: Collection[]): CollectionListResponse {
+function createPage(
+  total: number,
+  items: Collection[]
+): CollectionListResponse {
   return { total, items };
 }
 
@@ -10,9 +17,13 @@ describe('fetchAllCollections', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('loads every page before returning results for global table filters and sorting', async () => {
-    const firstPage = Array.from({ length: 100 }, (_, index) => ({ id: `collection-${index}` }) as Collection);
+    const firstPage = Array.from(
+      { length: 100 },
+      (_, index) => ({ id: `collection-${index}` }) as Collection
+    );
     const lastItem = { id: 'collection-100' } as Collection;
-    const listAll = vi.spyOn(collectionsApi, 'listAll')
+    const listAll = vi
+      .spyOn(collectionsApi, 'listAll')
       .mockResolvedValueOnce(createPage(101, firstPage))
       .mockResolvedValueOnce(createPage(101, [lastItem]));
 
@@ -35,9 +46,13 @@ describe('fetchAllCollections', () => {
 
   it('rejects instead of returning a partial collection list when a page fails', async () => {
     vi.spyOn(collectionsApi, 'listAll')
-      .mockResolvedValueOnce(createPage(101, [{ id: 'collection-1' } as Collection]))
+      .mockResolvedValueOnce(
+        createPage(101, [{ id: 'collection-1' } as Collection])
+      )
       .mockRejectedValueOnce(new Error('page request failed'));
 
-    await expect(fetchAllCollections('')).rejects.toThrow('page request failed');
+    await expect(fetchAllCollections('')).rejects.toThrow(
+      'page request failed'
+    );
   });
 });

@@ -89,10 +89,13 @@ describe('Chat memory scope override', () => {
       screen.getByRole('button', { name: 'Вернуть настройки профиля' })
     );
     await waitFor(() =>
-      expect(apiRequest).toHaveBeenLastCalledWith('/chats/chat1/memory-scopes', {
-        method: 'PUT',
-        body: JSON.stringify({ scope_keys: null, expected_revision: 5 }),
-      })
+      expect(apiRequest).toHaveBeenLastCalledWith(
+        '/chats/chat1/memory-scopes',
+        {
+          method: 'PUT',
+          body: JSON.stringify({ scope_keys: null, expected_revision: 5 }),
+        }
+      )
     );
   });
 });

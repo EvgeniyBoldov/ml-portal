@@ -1,6 +1,6 @@
 /**
  * VersionsBlock - Reusable versions table component
- * 
+ *
  * Simple table display for entity versions
  * Used across Prompt, Baseline, Policy, Tool, etc.
  */
@@ -21,7 +21,14 @@ export interface VersionInfo {
 
 export interface VersionsBlockProps {
   /** Entity type for status configuration */
-  entityType: 'prompt' | 'baseline' | 'policy' | 'agent' | 'limit' | 'tool' | 'collection';
+  entityType:
+    | 'prompt'
+    | 'baseline'
+    | 'policy'
+    | 'agent'
+    | 'limit'
+    | 'tool'
+    | 'collection';
   /** Versions data */
   versions: VersionInfo[];
   /** Currently selected version */
@@ -58,9 +65,10 @@ export function VersionsBlock({
       key: 'recommended',
       label: 'Основная',
       width: 100,
-      render: (v: VersionInfo) => recommendedVersionId && v.id === recommendedVersionId ? (
-        <Badge tone="info">Основная</Badge>
-      ) : null,
+      render: (v: VersionInfo) =>
+        recommendedVersionId && v.id === recommendedVersionId ? (
+          <Badge tone="info">Основная</Badge>
+        ) : null,
     },
     {
       key: 'status',
@@ -74,14 +82,14 @@ export function VersionsBlock({
     {
       key: 'created_at',
       label: 'Создана',
-      render: (v: VersionInfo) => new Date(v.created_at).toLocaleDateString('ru-RU'),
+      render: (v: VersionInfo) =>
+        new Date(v.created_at).toLocaleDateString('ru-RU'),
     },
     {
       key: 'updated_at',
       label: 'Обновлена',
-      render: (v: VersionInfo) => v.updated_at 
-        ? new Date(v.updated_at).toLocaleDateString('ru-RU')
-        : '-',
+      render: (v: VersionInfo) =>
+        v.updated_at ? new Date(v.updated_at).toLocaleDateString('ru-RU') : '-',
     },
   ];
 
@@ -99,4 +107,3 @@ export function VersionsBlock({
     </div>
   );
 }
-

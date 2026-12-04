@@ -20,7 +20,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const handleAuthFailure = useCallback(() => {
     clearAuthTokens();
     // Don't redirect if already on login page (prevents infinite loop)
-    if (window.location.pathname === '/login' || window.location.pathname === '/') {
+    if (
+      window.location.pathname === '/login' ||
+      window.location.pathname === '/'
+    ) {
       return;
     }
     // Use window.location for clean redirect (avoids React Router issues)

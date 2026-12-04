@@ -45,8 +45,10 @@ export function SqlDiscoveryModal({
       onClose={onClose}
       title="SQL discovery таблиц"
       size="lg"
-      footer={(
-        <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
+      footer={
+        <div
+          style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}
+        >
           <Button variant="outline" onClick={onClose} disabled={saving}>
             Отмена
           </Button>
@@ -58,7 +60,7 @@ export function SqlDiscoveryModal({
             {saving ? 'Добавление...' : `Добавить (${selected.size})`}
           </Button>
         </div>
-      )}
+      }
     >
       {loading ? (
         <div style={{ padding: '1rem' }}>Загрузка таблиц...</div>
@@ -68,43 +70,68 @@ export function SqlDiscoveryModal({
             <thead>
               <tr>
                 <th style={{ textAlign: 'left', padding: '0.5rem' }}>Выбор</th>
-                <th style={{ textAlign: 'left', padding: '0.5rem' }}>Таблица</th>
+                <th style={{ textAlign: 'left', padding: '0.5rem' }}>
+                  Таблица
+                </th>
                 <th style={{ textAlign: 'left', padding: '0.5rem' }}>Тип</th>
-                <th style={{ textAlign: 'left', padding: '0.5rem' }}>Колонок</th>
+                <th style={{ textAlign: 'left', padding: '0.5rem' }}>
+                  Колонок
+                </th>
                 <th style={{ textAlign: 'left', padding: '0.5rem' }}>Схема</th>
               </tr>
             </thead>
             <tbody>
-              {items.map((item) => {
-                const columnCount = Object.keys((item.table_schema?.properties ?? {}) as Record<string, unknown>).length;
+              {items.map(item => {
+                const columnCount = Object.keys(
+                  (item.table_schema?.properties ?? {}) as Record<
+                    string,
+                    unknown
+                  >
+                ).length;
                 const schemaLines = renderSchemaLines(item.table_schema);
                 const checked = selected.has(item.key);
-                const fullName = `${item.schema_name}.${item.table_name}`.trim().toLowerCase();
+                const fullName = `${item.schema_name}.${item.table_name}`
+                  .trim()
+                  .toLowerCase();
                 const alreadyAdded = existingNames.has(fullName);
                 return (
                   <tr key={item.key}>
                     <td style={{ padding: '0.5rem' }}>
                       <Checkbox
                         checked={checked}
-                        onChange={(next) => onToggle(item.key, next)}
+                        onChange={next => onToggle(item.key, next)}
                         disabled={alreadyAdded}
                       />
                     </td>
                     <td style={{ padding: '0.5rem' }}>
-                      <code>{item.schema_name}.{item.table_name}</code>
+                      <code>
+                        {item.schema_name}.{item.table_name}
+                      </code>
                       {alreadyAdded && (
-                        <div style={{ color: 'var(--text-secondary)', fontSize: 12, marginTop: 2 }}>
+                        <div
+                          style={{
+                            color: 'var(--text-secondary)',
+                            fontSize: 12,
+                            marginTop: 2,
+                          }}
+                        >
                           Уже добавлена
                         </div>
                       )}
                     </td>
-                    <td style={{ padding: '0.5rem' }}>{item.object_type ?? 'TABLE'}</td>
+                    <td style={{ padding: '0.5rem' }}>
+                      {item.object_type ?? 'TABLE'}
+                    </td>
                     <td style={{ padding: '0.5rem' }}>{columnCount}</td>
                     <td style={{ padding: '0.5rem' }}>
                       {schemaLines.length ? (
-                        <div style={schemaBoxStyle}>{schemaLines.join('\n')}</div>
+                        <div style={schemaBoxStyle}>
+                          {schemaLines.join('\n')}
+                        </div>
                       ) : (
-                        <span style={{ color: 'var(--text-secondary)' }}>—</span>
+                        <span style={{ color: 'var(--text-secondary)' }}>
+                          —
+                        </span>
                       )}
                     </td>
                   </tr>
@@ -112,7 +139,13 @@ export function SqlDiscoveryModal({
               })}
               {!items.length && (
                 <tr>
-                  <td colSpan={5} style={{ padding: '0.75rem', color: 'var(--text-secondary)' }}>
+                  <td
+                    colSpan={5}
+                    style={{
+                      padding: '0.75rem',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
                     Таблицы не найдены
                   </td>
                 </tr>

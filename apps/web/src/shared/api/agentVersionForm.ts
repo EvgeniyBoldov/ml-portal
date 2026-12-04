@@ -13,8 +13,8 @@ function toNullableString(value: unknown): string | null {
 function toNullableStringArray(value: unknown): string[] | null {
   if (!Array.isArray(value)) return null;
   const normalized = value
-    .map((item) => (typeof item === 'string' ? item.trim() : ''))
-    .filter((item) => item.length > 0);
+    .map(item => (typeof item === 'string' ? item.trim() : ''))
+    .filter(item => item.length > 0);
   return normalized.length ? normalized : null;
 }
 
@@ -28,7 +28,9 @@ export function parseTaskContracts(value: unknown): Record<string, unknown>[] {
 
   if (
     !Array.isArray(parsed) ||
-    parsed.some((item) => !item || typeof item !== 'object' || Array.isArray(item))
+    parsed.some(
+      item => !item || typeof item !== 'object' || Array.isArray(item)
+    )
   ) {
     throw new Error('Task contracts должны быть JSON-массивом объектов');
   }
@@ -37,7 +39,7 @@ export function parseTaskContracts(value: unknown): Record<string, unknown>[] {
 
 export function buildAgentVersionPayload(
   formData: Partial<AgentVersionFormData>,
-  parentVersionId?: string,
+  parentVersionId?: string
 ): AgentVersionCreate {
   return {
     identity: toNullableString(formData.identity),

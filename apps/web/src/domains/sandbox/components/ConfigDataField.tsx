@@ -5,7 +5,14 @@ import { Select, type SelectOption } from '@/shared/ui/Select';
 import { ContractAwareEditor } from '@/shared/ui/ContractAwareEditor/ContractAwareEditor';
 import styles from './ConfigDataField.module.css';
 
-export type SandboxConfigFieldType = 'tags' | 'select' | 'json' | 'text' | 'integer' | 'float' | 'boolean';
+export type SandboxConfigFieldType =
+  | 'tags'
+  | 'select'
+  | 'json'
+  | 'text'
+  | 'integer'
+  | 'float'
+  | 'boolean';
 
 export interface SandboxConfigField {
   name: string;
@@ -65,7 +72,8 @@ export default function ConfigDataField({
 }: Props) {
   const isWide = field.type === 'text' || field.type === 'json';
   const isNumeric = field.type === 'integer' || field.type === 'float';
-  const normalizedInputValue = inputValue.length > 0 ? inputValue : defaultValue;
+  const normalizedInputValue =
+    inputValue.length > 0 ? inputValue : defaultValue;
   const statusClass =
     status === 'overridden'
       ? styles['field-overridden']
@@ -76,7 +84,8 @@ export default function ConfigDataField({
   const inputProps = {
     value: inputValue,
     placeholder: defaultValue,
-    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => onChange(event.target.value),
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+      onChange(event.target.value),
     disabled: readOnly,
   };
 
@@ -86,11 +95,15 @@ export default function ConfigDataField({
         <div className={styles['toggle-wrap']}>
           <Toggle
             checked={normalizedInputValue.trim().toLowerCase() === 'true'}
-            onChange={(checked) => {
+            onChange={checked => {
               onChange(String(checked));
             }}
             disabled={readOnly}
-            label={normalizedInputValue.trim().toLowerCase() === 'true' ? 'true' : 'false'}
+            label={
+              normalizedInputValue.trim().toLowerCase() === 'true'
+                ? 'true'
+                : 'false'
+            }
           />
         </div>
       );
@@ -101,7 +114,7 @@ export default function ConfigDataField({
         <Select
           options={selectOptions}
           value={normalizedInputValue}
-          onChange={(value) => onChange(value)}
+          onChange={value => onChange(value)}
           disabled={readOnly || selectOptions.length === 0}
           placeholder={defaultValue || 'Выберите значение'}
         />
@@ -115,7 +128,7 @@ export default function ConfigDataField({
           type="text"
           value={inputValue}
           placeholder={defaultValue}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={event => onChange(event.target.value)}
           disabled={readOnly}
         />
       );
@@ -155,10 +168,14 @@ export default function ConfigDataField({
   };
 
   return (
-    <div className={`${styles.field} ${isWide ? styles['field-wide'] : styles['field-short']} ${statusClass}`}>
+    <div
+      className={`${styles.field} ${isWide ? styles['field-wide'] : styles['field-short']} ${statusClass}`}
+    >
       <div className={styles['field-head']}>
         <div className={styles['field-label-row']}>
-          <div className={styles['field-name']} title={tooltipText}>{displayName ?? field.name}</div>
+          <div className={styles['field-name']} title={tooltipText}>
+            {displayName ?? field.name}
+          </div>
           {!readOnly ? (
             <div className={styles['field-tools']}>
               {showCopyDefault ? (

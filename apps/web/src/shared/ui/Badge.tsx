@@ -16,11 +16,22 @@ export default function Badge({
   ...rest
 }: Props) {
   const normalizedSize =
-    size === 'sm' ? 'small' : size === 'md' ? 'medium' : size === 'lg' ? 'large' : size;
+    size === 'sm'
+      ? 'small'
+      : size === 'md'
+        ? 'medium'
+        : size === 'lg'
+          ? 'large'
+          : size;
   return (
     <span
       {...rest}
-      className={[styles.badge, styles[normalizedSize], styles[tone], className].join(' ')}
+      className={[
+        styles.badge,
+        styles[normalizedSize],
+        styles[tone],
+        className,
+      ].join(' ')}
     >
       {children}
     </span>

@@ -43,7 +43,10 @@ const FORMAT_LABELS: Record<string, string> = {
 };
 
 export function getTemplateStageDescription(stageKey: string): string {
-  return STAGE_DESCRIPTIONS[stageKey] ?? 'Сведения о текущем этапе обработки шаблона.';
+  return (
+    STAGE_DESCRIPTIONS[stageKey] ??
+    'Сведения о текущем этапе обработки шаблона.'
+  );
 }
 
 export function formatTemplateStatus(value: unknown): string {
@@ -60,8 +63,9 @@ export function formatTemplateFormat(value: unknown): string | null {
   return FORMAT_LABELS[normalized] ?? value.trim();
 }
 
-
-export function parseTemplateDescription(description: string): ParsedTemplateDescription {
+export function parseTemplateDescription(
+  description: string
+): ParsedTemplateDescription {
   const headingPattern = /(?:^|\s)(Поля|Таблицы):\s*/gi;
   const matches = Array.from(description.matchAll(headingPattern));
   if (matches.length === 0) {
@@ -76,10 +80,12 @@ export function parseTemplateDescription(description: string): ParsedTemplateDes
     const next = matches[index + 1];
     const contentEnd = next?.index ?? description.length;
     const content = description.slice(contentStart, contentEnd).trim();
-    const items = content.split(/\s*•\s*/).map((item) => item.trim()).filter(Boolean);
+    const items = content
+      .split(/\s*•\s*/)
+      .map(item => item.trim())
+      .filter(Boolean);
     return { heading, items };
   });
 
   return { introduction, sections, fallback: '' };
 }
-

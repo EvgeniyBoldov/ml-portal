@@ -16,9 +16,7 @@ interface NavGroup {
 const navigation: NavGroup[] = [
   {
     title: 'Обзор',
-    items: [
-      { path: '/admin', label: 'Дашборд', icon: 'sparkles' },
-    ],
+    items: [{ path: '/admin', label: 'Дашборд', icon: 'sparkles' }],
   },
   {
     title: 'Пользователи',
@@ -32,7 +30,11 @@ const navigation: NavGroup[] = [
     items: [
       { path: '/admin/platform', label: 'Настройки', icon: 'sliders' },
       { path: '/admin/access', label: 'Права доступа', icon: 'shield-check' },
-      { path: '/admin/periodic-tasks', label: 'Периодические задачи', icon: 'activity' },
+      {
+        path: '/admin/periodic-tasks',
+        label: 'Периодические задачи',
+        icon: 'activity',
+      },
     ],
   },
   {
@@ -49,13 +51,12 @@ const navigation: NavGroup[] = [
     title: 'Интеграции',
     items: [
       { path: '/admin/connectors', label: 'Коннекторы', icon: 'server' },
+      { path: '/admin/assignments', label: 'Поручения', icon: 'activity' },
     ],
   },
   {
     title: 'Тестирование',
-    items: [
-      { path: '/admin/sandbox', label: 'Песочницы', icon: 'settings' },
-    ],
+    items: [{ path: '/admin/sandbox', label: 'Песочницы', icon: 'settings' }],
   },
   {
     title: 'Мониторинг',
@@ -79,11 +80,11 @@ export function AdminSidebar() {
   return (
     <aside className={styles.sidebar}>
       <nav className={styles.nav}>
-        {navigation.map((group) => (
+        {navigation.map(group => (
           <div key={group.title} className={styles.group}>
             <div className={styles.groupTitle}>{group.title}</div>
             <ul className={styles.groupItems}>
-              {group.items.map((item) => (
+              {group.items.map(item => (
                 <li key={item.path}>
                   <NavLink
                     to={item.path}
@@ -93,7 +94,11 @@ export function AdminSidebar() {
                       `${styles.navItem} ${active || isActive(item.path) ? styles.active : ''}`
                     }
                   >
-                    <Icon name={item.icon} size={18} className={styles.navIcon} />
+                    <Icon
+                      name={item.icon}
+                      size={18}
+                      className={styles.navIcon}
+                    />
                     <span className={styles.navLabel}>{item.label}</span>
                   </NavLink>
                 </li>

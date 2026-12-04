@@ -7,8 +7,15 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useSearchParams } from 'react-router-dom';
-import { credentialsApi, type Credential, type CredentialCreate } from '@/shared/api/credentials';
-import { toolInstancesApi, type ToolInstance } from '@/shared/api/toolInstances';
+import {
+  credentialsApi,
+  type Credential,
+  type CredentialCreate,
+} from '@/shared/api/credentials';
+import {
+  toolInstancesApi,
+  type ToolInstance,
+} from '@/shared/api/toolInstances';
 import { qk } from '@/shared/api/keys';
 import { useEntityEditor } from '@/shared/hooks/useEntityEditor';
 import { EntityPageV2, Tab } from '@/shared/ui';
@@ -64,7 +71,8 @@ const getPayloadFields = (authType: string): FieldConfig[] => {
         key: 'payload.username',
         type: 'text',
         label: 'Имя пользователя',
-        tooltip: 'Имя пользователя для аутентификации Basic Auth по коннектору.',
+        tooltip:
+          'Имя пользователя для аутентификации Basic Auth по коннектору.',
         required: true,
       },
       {
@@ -101,7 +109,8 @@ const getPayloadFields = (authType: string): FieldConfig[] => {
         key: 'payload.client_id',
         type: 'text',
         label: 'Client ID',
-        tooltip: 'Идентификатор клиента (client_id) для аутентификации OAuth 2.0.',
+        tooltip:
+          'Идентификатор клиента (client_id) для аутентификации OAuth 2.0.',
         required: true,
       },
       {
@@ -157,12 +166,12 @@ const META_FIELDS: FieldConfig[] = [
 function normalizeMaskedPayload(
   authType: string,
   maskedPayload: Record<string, string> | null | undefined,
-  hasPayload: boolean | undefined,
+  hasPayload: boolean | undefined
 ): Record<string, string> {
   const template = getPayloadTemplate(authType);
   const source = maskedPayload ?? {};
   const result: Record<string, string> = {};
-  Object.keys(template).forEach((key) => {
+  Object.keys(template).forEach(key => {
     const raw = source[key];
     if (raw && String(raw).trim()) {
       const len = String(raw).length;
@@ -174,7 +183,9 @@ function normalizeMaskedPayload(
   return result;
 }
 
-function prefixedPayload(payload: Record<string, string> | Record<string, unknown>): Record<string, unknown> {
+function prefixedPayload(
+  payload: Record<string, string> | Record<string, unknown>
+): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   Object.entries(payload).forEach(([key, value]) => {
     result[`payload.${key}`] = value;
@@ -212,28 +223,30 @@ export default function CredentialPage() {
     basePath: '/admin/credentials',
     listPath: '/admin/platform',
     api: {
-      get: (id) => credentialsApi.get(id),
-      create: (data) => credentialsApi.create(data),
+      get: id => credentialsApi.get(id),
+      create: data => credentialsApi.create(data),
       update: (id, data) => credentialsApi.update(id, data),
-      delete: (id) => credentialsApi.delete(id),
+      delete: id => credentialsApi.delete(id),
     },
     queryKeys: {
       list: qk.credentials.list({}),
-      detail: (id) => qk.credentials.detail(id),
+      detail: id => qk.credentials.detail(id),
     },
-    getInitialFormData: (cred) => ({
+    getInitialFormData: cred => ({
       instance_id: cred ? (cred.instance_id ?? '') : linkedInstanceId,
       auth_type: cred?.auth_type ?? 'token',
-      payload: cred ? getPayloadTemplate(cred.auth_type) : getPayloadTemplate('token'),
+      payload: cred
+        ? getPayloadTemplate(cred.auth_type)
+        : getPayloadTemplate('token'),
       owner_platform: cred?.owner_platform ?? true,
     }),
-    transformCreate: (data) => ({
+    transformCreate: data => ({
       instance_id: data.instance_id ?? '',
       auth_type: data.auth_type ?? 'token',
       payload: data.payload ?? {},
       owner_platform: true,
     }),
-    transformUpdate: (data) => ({
+    transformUpdate: data => ({
       instance_id: data.instance_id,
       auth_type: data.auth_type,
       payload: data.payload ?? {},
@@ -250,7 +263,10 @@ export default function CredentialPage() {
   const handleFieldChange = (key: string, value: any) => {
     if (key.startsWith('payload.')) {
       const payloadKey = key.replace('payload.', '');
-      baseHandleFieldChange('payload', { ...(formData.payload ?? {}), [payloadKey]: value });
+      baseHandleFieldChange('payload', {
+        ...(formData.payload ?? {}),
+        [payloadKey]: value,
+      });
     } else if (key === 'auth_type') {
       baseHandleFieldChange('auth_type', value);
       baseHandleFieldChange('payload', getPayloadTemplate(value));
@@ -266,10 +282,16 @@ export default function CredentialPage() {
     staleTime: 60_000,
   });
 
-  const remoteInstances = instances.filter((i: ToolInstance) => i.placement === 'remote');
+  const remoteInstances = instances.filter(
+    (i: ToolInstance) => i.placement === 'remote'
+  );
 
   const instanceOptions = useMemo(
-    () => remoteInstances.map((i: ToolInstance) => ({ value: i.id, label: i.name })),
+    () =>
+      remoteInstances.map((i: ToolInstance) => ({
+        value: i.id,
+        label: i.name,
+      })),
     [remoteInstances]
   );
 
@@ -280,7 +302,7 @@ export default function CredentialPage() {
   );
 
   const mainFields = useMemo(() => {
-    const baseWithOpts = BASE_FIELDS.map((f) => ({
+    const baseWithOpts = BASE_FIELDS.map(f => ({
       ...f,
       options: f.key === 'instance_id' ? instanceOptions : AUTH_TYPE_OPTIONS,
     }));
@@ -301,8 +323,8 @@ export default function CredentialPage() {
           normalizeMaskedPayload(
             credential?.auth_type ?? 'token',
             credential?.masked_payload,
-            credential?.has_payload,
-          ),
+            credential?.has_payload
+          )
         ),
       };
 
@@ -312,7 +334,10 @@ export default function CredentialPage() {
     updated_at: '',
   };
 
-  const instanceName = remoteInstances.find((i) => i.id === (credential?.instance_id ?? formData.instance_id))?.name ?? 'Доступ';
+  const instanceName =
+    remoteInstances.find(
+      i => i.id === (credential?.instance_id ?? formData.instance_id)
+    )?.name ?? 'Доступ';
 
   // ─── Create mode ───
   if (isNew) {
@@ -405,8 +430,20 @@ export default function CredentialPage() {
         </Tab>
 
         <Tab title="Журнал" layout="full" id="activity">
-          <Block title="Активность" icon="clock" iconVariant="info" width="full">
-            <div style={{ fontSize: '0.875rem', color: 'var(--text-secondary)', textAlign: 'center', padding: '2rem' }}>
+          <Block
+            title="Активность"
+            icon="clock"
+            iconVariant="info"
+            width="full"
+          >
+            <div
+              style={{
+                fontSize: '0.875rem',
+                color: 'var(--text-secondary)',
+                textAlign: 'center',
+                padding: '2rem',
+              }}
+            >
               Журнал активности credential будет доступен в следующих версиях
             </div>
           </Block>

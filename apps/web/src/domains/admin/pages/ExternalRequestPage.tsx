@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 
 import { ApiError } from '@/shared/api/errors';
 import {
@@ -15,7 +15,7 @@ import { runStatusLabel, runStatusTone } from './agentRunStatus';
 import styles from './ExternalRequestPage.module.css';
 import { duration, ExternalRequestTimeline } from './ExternalRequestTimeline';
 
-const externalRequestsPath = '/admin/agent-runs?tab=external-requests';
+const externalRequestsPath = '/admin/assignments';
 
 function RequestDetails({
   request,
@@ -53,9 +53,11 @@ function RequestDetails({
             key: 'source',
             type: 'text',
             label: 'Источник',
-            tooltip:
-              'Интеграция, из которой поступило поручение: идентификатор источника в формате `id` или `тип:id` (например, `express` или `clouds:express`), тот же, что задан в карточке интеграции и в заголовке `X-Assignment-Connector`. По нему система проверяет активность интеграции и её токены, а ответ возвращается в соответствующий коннектор. Поле только для чтения; при неожиданном значении проверьте настройки интеграции.',
           },
+          { key: 'task_id', type: 'text', label: 'ID поручения' },
+          { key: 'conversation_id', type: 'text', label: 'ID диалога' },
+          { key: 'initiatorLabel', type: 'text', label: 'Инициатор' },
+          { key: 'responseMode', type: 'text', label: 'Получение результата' },
           { key: 'created_at', type: 'date', label: 'Принято' },
           request.completed_at
             ? { key: 'completed_at', type: 'date', label: 'Завершено' }
@@ -71,12 +73,43 @@ function RequestDetails({
         ]}
         data={{
           ...request,
+          initiatorLabel: request.initiator
+            ? Object.values(request.initiator)
+                .filter(
+                  value =>
+                    typeof value === 'string' || typeof value === 'number'
+                )
+                .join(' · ')
+            : undefined,
+          responseMode:
+            request.response_mode === 'polling'
+              ? 'Опрос'
+              : request.response_mode === 'callback'
+                ? 'Callback'
+                : undefined,
           duration: duration(
             request.created_at,
             request.completed_at ?? refreshedAt
           ),
         }}
       />
+      {(request.route === 'planner' ||
+        Boolean(request.agent_execution_ids?.length)) && (
+        <Block title="Исполнение" width="full">
+          {request.route === 'planner' && (
+            <Link to={`/admin/assignments/${request.run_id}/trace`}>
+              Открыть трейс поручения
+            </Link>
+          )}
+          <ul>
+            {request.agent_execution_ids?.map(id => (
+              <li key={id}>
+                <Link to={`/admin/agent-runs/${id}`}>{id}</Link>
+              </li>
+            ))}
+          </ul>
+        </Block>
+      )}
     </>
   );
 }
@@ -112,7 +145,7 @@ export default function ExternalRequestPage() {
       mode="view"
       loading={isLoading}
       breadcrumbs={[
-        { label: 'Внешние запросы', href: externalRequestsPath },
+        { label: 'Поручения', href: externalRequestsPath },
         { label: 'Поручение' },
       ]}
     >

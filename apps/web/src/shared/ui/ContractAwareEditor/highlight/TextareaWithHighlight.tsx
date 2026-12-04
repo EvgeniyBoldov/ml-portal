@@ -39,8 +39,9 @@ export function TextareaWithHighlight({
   }, [value, hoveredField]);
 
   const html = useMemo(
-    () => buildHighlightedHtml(value, ranges, hoveredField ?? activeField ?? null),
-    [value, ranges, hoveredField, activeField],
+    () =>
+      buildHighlightedHtml(value, ranges, hoveredField ?? activeField ?? null),
+    [value, ranges, hoveredField, activeField]
   );
 
   const detectFieldAtCaret = () => {
@@ -67,7 +68,8 @@ export function TextareaWithHighlight({
       onTextFieldSelect(null);
       return;
     }
-    const match = knownFields.find((field) => field.toLowerCase() === normalized) ?? null;
+    const match =
+      knownFields.find(field => field.toLowerCase() === normalized) ?? null;
     onTextFieldSelect(match);
   };
 
@@ -92,7 +94,7 @@ export function TextareaWithHighlight({
         ref={overlayRef}
         aria-hidden="true"
         style={{ pointerEvents: hoveredField || activeField ? 'auto' : 'none' }}
-        onClick={(event) => {
+        onClick={event => {
           const target = event.target as HTMLElement | null;
           if (!target) return;
           const mark = target.closest('mark[data-field]');
@@ -109,7 +111,7 @@ export function TextareaWithHighlight({
       <textarea
         ref={ref}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={e => onChange(e.target.value)}
         onClick={detectFieldAtCaret}
         onKeyUp={detectFieldAtCaret}
         onMouseUp={() => {
@@ -122,7 +124,9 @@ export function TextareaWithHighlight({
           if (!raw) return;
           const normalized = raw.replace(/[{}[\].,;:()"'`]/g, '').toLowerCase();
           if (!normalized) return;
-          const match = knownFields.find((field) => field.toLowerCase() === normalized) ?? null;
+          const match =
+            knownFields.find(field => field.toLowerCase() === normalized) ??
+            null;
           if (match) onTextFieldSelect(match);
         }}
         placeholder={placeholder}

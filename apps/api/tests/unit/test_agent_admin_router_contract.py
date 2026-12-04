@@ -9,6 +9,7 @@ from fastapi import FastAPI
 
 from app.api.deps import db_session, require_admin
 from app.api.v1.routers.admin import agents as agents_router
+from app.models.agent import AgentLaunchMode
 
 
 def _agent_response():
@@ -16,6 +17,7 @@ def _agent_response():
     return SimpleNamespace(
         id=uuid4(), slug="test-agent", agent_type="regular", name="Test Agent",
         description=None, tags=[], current_version_id=None, logging_level="brief",
+        launch_modes=[AgentLaunchMode.RUNTIME],
         model="llm.test", temperature=0.35, requires_confirmation_for_write=True,
         risk_level="high", allow_all_collections=False, allowed_collection_ids=[],
         provides_keys=[], lifecycle_status="active", deprecated_at=None,

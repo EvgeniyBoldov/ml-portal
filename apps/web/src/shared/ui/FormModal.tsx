@@ -33,8 +33,14 @@ export default function FormModal({
       title={title}
       onClose={onClose}
       size={size}
-      footer={(
-        <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end' }}>
+      footer={
+        <div
+          style={{
+            display: 'flex',
+            gap: '0.75rem',
+            justifyContent: 'flex-end',
+          }}
+        >
           <Button variant="outline" onClick={onClose}>
             {cancelLabel}
           </Button>
@@ -42,7 +48,7 @@ export default function FormModal({
             {saving ? 'Сохранение...' : submitLabel}
           </Button>
         </div>
-      )}
+      }
     >
       {children}
     </Modal>

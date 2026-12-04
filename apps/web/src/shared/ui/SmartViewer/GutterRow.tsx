@@ -10,7 +10,14 @@ interface GutterRowProps {
   isClosing?: boolean;
 }
 
-export function GutterRow({ depth, foldable, folded, onToggle, children, isClosing = false }: GutterRowProps) {
+export function GutterRow({
+  depth,
+  foldable,
+  folded,
+  onToggle,
+  children,
+  isClosing = false,
+}: GutterRowProps) {
   const indent = isClosing ? (depth - 1) * 14 : depth * 14;
 
   return (

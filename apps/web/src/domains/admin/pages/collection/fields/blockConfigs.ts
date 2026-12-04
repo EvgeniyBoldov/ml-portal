@@ -96,24 +96,31 @@ type ConfigStrategyCtx = {
 type ConfigStrategy = (ctx: ConfigStrategyCtx) => FieldConfig[];
 
 const CONFIG_FIELDS_BY_TYPE: Record<CollectionType, ConfigStrategy> = {
-  table: () => [
-    TABLE_NAME_FIELD,
-  ],
+  table: () => [TABLE_NAME_FIELD],
   document: () => [MEMORY_POLICY_FIELD],
   sql: ({ connectorOptions, editableDataInstance }) => [
-    { ...DATA_CONNECTOR_FIELD, options: connectorOptions, editable: editableDataInstance },
+    {
+      ...DATA_CONNECTOR_FIELD,
+      options: connectorOptions,
+      editable: editableDataInstance,
+    },
   ],
   api: ({ connectorOptions, editableDataInstance }) => [
-    { ...DATA_CONNECTOR_FIELD, options: connectorOptions, editable: editableDataInstance },
+    {
+      ...DATA_CONNECTOR_FIELD,
+      options: connectorOptions,
+      editable: editableDataInstance,
+    },
   ],
   template: () => [],
 };
 
 export function buildConfigFieldsByType(
   collectionType: CollectionType,
-  ctx: ConfigStrategyCtx,
+  ctx: ConfigStrategyCtx
 ): FieldConfig[] {
-  const strategy = CONFIG_FIELDS_BY_TYPE[collectionType] ?? CONFIG_FIELDS_BY_TYPE.table;
+  const strategy =
+    CONFIG_FIELDS_BY_TYPE[collectionType] ?? CONFIG_FIELDS_BY_TYPE.table;
   return [
     {
       ...CONFIG_BASE_FIELDS[0],
@@ -169,7 +176,8 @@ export const STATS_FIELDS: FieldConfig[] = [
     key: 'row_count',
     type: 'badge',
     label: 'Записей',
-    tooltip: 'Количество записей (строк) в таблице коллекции. Значение обновляется при загрузке данных.',
+    tooltip:
+      'Количество записей (строк) в таблице коллекции. Значение обновляется при загрузке данных.',
     badgeTone: 'neutral',
     editable: false,
   },
@@ -177,7 +185,8 @@ export const STATS_FIELDS: FieldConfig[] = [
     key: 'fields_count',
     type: 'badge',
     label: 'Полей',
-    tooltip: 'Количество полей (колонн) в схеме коллекции. Изменяется при редактировании схемы в версии.',
+    tooltip:
+      'Количество полей (колонн) в схеме коллекции. Изменяется при редактировании схемы в версии.',
     badgeTone: 'info',
     editable: false,
   },
@@ -194,7 +203,8 @@ export const STATS_FIELDS: FieldConfig[] = [
     key: 'is_active',
     type: 'badge',
     label: 'Активна',
-    tooltip: 'Флаг доступности коллекции для агентов и рантайма. Неактивная коллекция не предлагается агентам.',
+    tooltip:
+      'Флаг доступности коллекции для агентов и рантайма. Неактивная коллекция не предлагается агентам.',
     badgeTone: 'neutral',
     editable: false,
   },
@@ -221,7 +231,8 @@ export const VECTOR_STATS_FIELDS: FieldConfig[] = [
     key: 'total_chunks',
     type: 'badge',
     label: 'Чанков',
-    tooltip: 'Общее количество чанков, на которые разбит текст строк коллекции.',
+    tooltip:
+      'Общее количество чанков, на которые разбит текст строк коллекции.',
     badgeTone: 'info',
     editable: false,
   },
@@ -238,7 +249,8 @@ export const VECTOR_STATS_FIELDS: FieldConfig[] = [
     key: 'vectorization_progress',
     type: 'badge',
     label: 'Прогресс',
-    tooltip: 'Прогресс векторизации коллекции в процентах: векторизованные строки от общего количества.',
+    tooltip:
+      'Прогресс векторизации коллекции в процентах: векторизованные строки от общего количества.',
     badgeTone: 'info',
     editable: false,
     render: (value: number) => `${Math.round(value)}%`,
@@ -247,9 +259,9 @@ export const VECTOR_STATS_FIELDS: FieldConfig[] = [
     key: 'is_fully_vectorized',
     type: 'badge',
     label: 'Готова',
-    tooltip: 'Показывает, что векторизация всех строк завершена и векторный поиск по коллекции полностью доступен.',
+    tooltip:
+      'Показывает, что векторизация всех строк завершена и векторный поиск по коллекции полностью доступен.',
     badgeTone: 'success',
     editable: false,
   },
 ];
-

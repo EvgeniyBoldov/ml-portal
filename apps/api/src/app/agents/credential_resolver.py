@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Optional
+from typing import Mapping, Optional
 from uuid import UUID
 
 from app.agents.contracts import OperationCredentialContext
@@ -54,10 +54,15 @@ class RuntimeCredentialResolver:
         *,
         mcp_credential_broker_enabled: bool,
         scope_resolver: Optional[CredentialScopeResolver] = None,
+        run_overrides: Optional[Mapping[str, OperationCredentialContext]] = None,
     ) -> None:
         self.credential_service = credential_service
         self.mcp_credential_broker_enabled = bool(mcp_credential_broker_enabled)
         self.scope_resolver = scope_resolver or CredentialScopeResolver()
+        # Run-scoped credential overrides keyed by ToolInstance slug. When an
+        # override matches the instance, it wins over both the broker path and
+        # the stored-credential cascade for the whole run.
+        self.run_overrides = dict(run_overrides or {})
 
     async def resolve_for_execution(
         self,
@@ -71,6 +76,24 @@ class RuntimeCredentialResolver:
     ) -> Optional[OperationCredentialContext]:
         if instance.is_local:
             return None
+
+        # A run-scoped override for this instance's slug wins over the broker
+        # path and the stored-credential cascade for the whole run. Overrides
+        # are supplied by the run context (e.g. transient credentials passed
+        # through A2A) and never persist in the credential store.
+        override = self.run_overrides.get(instance.slug)
+        if override is not None:
+            _log_resolution(
+                "runtime_credential_override_applied",
+                fields={
+                    "operation_slug": operation or tool_slug or instance.slug,
+                    "data_instance_id": str(instance.id),
+                    "data_instance_slug": instance.slug,
+                    "credential_source": "run_override",
+                    "credential_auth_type": override.auth_type,
+                },
+            )
+            return override
 
         flags = OperationFlags(is_risky=bool(is_risky))
         strategy = self.scope_resolver.resolve(flags)

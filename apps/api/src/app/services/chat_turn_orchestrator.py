@@ -15,6 +15,7 @@ from app.services.chat_context_contracts import ChatContextSnapshot
 from app.services.chat_persistence_service import ChatPersistenceService
 from app.services.chat_turn_service import ChatTurnService
 from app.services.chat_turn_state import ChatTurnState, TurnPhase
+from app.services.run_credential_service import RunCredentialService
 from app.services.runtime_hitl_protocol_service import RuntimeHitlProtocolService
 from app.repositories.chat_context_repository import ChatContextRepository
 
@@ -300,17 +301,27 @@ class ChatTurnOrchestrator:
             context_snapshot = loaded_snapshot if isinstance(loaded_snapshot, ChatContextSnapshot) else ChatContextSnapshot(chat_id=chat_id)
 
             post_final_tail_ready = asyncio.Event()
+            extra = {
+                "continuation_meta": continuation_meta or {},
+                "confirmation_tokens": list(confirmation_tokens or []),
+                "chat_post_final_tail_ready": post_final_tail_ready,
+                **({"durable_segment": durable_segment} if durable_segment is not None else {}),
+            }
+            a2a_credential_key = (continuation_meta or {}).get("a2a_credential_key")
+            if isinstance(a2a_credential_key, str) and a2a_credential_key:
+                # A2A run-scoped credentials: loaded and decrypted here into
+                # memory only; never journaled or persisted with the turn.
+                overrides = await RunCredentialService(self.turn_service.session).load_overrides(
+                    a2a_credential_key
+                )
+                if overrides:
+                    extra["run_credential_overrides"] = overrides
             tool_ctx = ToolContext(
                 tenant_id=tenant_id or "",
                 user_id=user_id,
                 chat_id=chat_id,
                 request_id=idempotency_key or str(uuid.uuid4()),
-                extra={
-                    "continuation_meta": continuation_meta or {},
-                    "confirmation_tokens": list(confirmation_tokens or []),
-                    "chat_post_final_tail_ready": post_final_tail_ready,
-                    **({"durable_segment": durable_segment} if durable_segment is not None else {}),
-                },
+                extra=extra,
             )
 
             turn.transition(TurnPhase.EXECUTION_STARTED)

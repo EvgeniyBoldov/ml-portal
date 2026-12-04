@@ -13,11 +13,14 @@ export function formatSandboxDomainLabel(domain: string): string {
   return DOMAIN_LABELS[domain] ?? domain.replace(/\./g, ' · ');
 }
 
-export function formatSandboxDomainTone(domain: string): 'neutral' | 'info' | 'success' | 'warn' | 'danger' {
+export function formatSandboxDomainTone(
+  domain: string
+): 'neutral' | 'info' | 'success' | 'warn' | 'danger' {
   if (domain === 'mcp') return 'info';
   if (domain === 'llm') return 'neutral';
   if (domain.startsWith('collection.')) return 'success';
   if (domain === 'rag') return 'warn';
-  if (domain === 'jira' || domain === 'netbox' || domain === 'dcbox') return 'info';
+  if (domain === 'jira' || domain === 'netbox' || domain === 'dcbox')
+    return 'info';
   return 'neutral';
 }

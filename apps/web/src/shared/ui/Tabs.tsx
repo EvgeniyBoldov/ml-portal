@@ -39,7 +39,7 @@ export function Tabs({
   return (
     <div className={`${styles.container} ${className}`}>
       <div className={styles.tabList} role="tablist">
-        {tabs.map((tab) => (
+        {tabs.map(tab => (
           <button
             key={tab.id}
             role="tab"
@@ -58,5 +58,3 @@ export function Tabs({
     </div>
   );
 }
-
-

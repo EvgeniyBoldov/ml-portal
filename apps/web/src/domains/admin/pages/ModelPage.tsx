@@ -636,8 +636,9 @@ function ModelPage() {
     },
   ];
   const identityFields = [
-    ...(isNew ? INFO_FIELDS_CREATE : INFO_FIELDS_VIEW)
-      .filter(f => f.key !== 'default_for_type'),
+    ...(isNew ? INFO_FIELDS_CREATE : INFO_FIELDS_VIEW).filter(
+      f => f.key !== 'default_for_type'
+    ),
     {
       key: 'type',
       type: 'select' as const,
@@ -948,7 +949,12 @@ function ModelPage() {
         </Tab>
         {model?.type === 'embedding' && (
           <Tab title="Индексация" layout="grid" id="embeddings">
-            <Block title="Рабочие группы" icon="users" iconVariant="info" width="1/2">
+            <Block
+              title="Рабочие группы"
+              icon="users"
+              iconVariant="info"
+              width="1/2"
+            >
               <div className={styles.tableWrap}>
                 <table className={styles.table}>
                   <thead>

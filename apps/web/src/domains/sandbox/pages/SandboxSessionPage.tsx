@@ -259,7 +259,9 @@ export default function SandboxSessionPage() {
     );
   }
 
-  const startSidebarResize = (startEvent: ReactPointerEvent<HTMLDivElement>) => {
+  const startSidebarResize = (
+    startEvent: ReactPointerEvent<HTMLDivElement>
+  ) => {
     startEvent.preventDefault();
     const onMove = (event: PointerEvent) => {
       const viewport = window.innerWidth;

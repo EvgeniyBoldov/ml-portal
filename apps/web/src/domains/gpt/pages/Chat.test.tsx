@@ -8,7 +8,11 @@ import {
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { ChatProvider } from '@/domains/chat/contexts/ChatContext';
-import { getActiveChatRun, stopChatRun, uploadChatAttachment } from '@/shared/api/chats';
+import {
+  getActiveChatRun,
+  stopChatRun,
+  uploadChatAttachment,
+} from '@/shared/api/chats';
 import { fetchStreamWithAuth } from '@/shared/api/streamAuth';
 import Chat from './Chat';
 
@@ -136,12 +140,16 @@ it('marks a partial response as stopped and keeps it out of subsequent streaming
   vi.mocked(stopChatRun).mockImplementation(async (chatId, runId) => {
     expect(chatId).toBe('chat');
     source.enqueue(
-      new TextEncoder().encode(`event: cancelled\ndata: ${JSON.stringify({ run_id: runId })}\n\n`)
+      new TextEncoder().encode(
+        `event: cancelled\ndata: ${JSON.stringify({ run_id: runId })}\n\n`
+      )
     );
     return { run_id: runId, accepted: true };
   });
   fireEvent.click(screen.getByRole('button', { name: 'Остановить генерацию' }));
-  await waitFor(() => expect(stopChatRun).toHaveBeenCalledWith('chat', expect.any(String)));
+  await waitFor(() =>
+    expect(stopChatRun).toHaveBeenCalledWith('chat', expect.any(String))
+  );
   await screen.findByText('Ответ остановлен');
   await waitFor(() => expect(screen.getByRole('textbox')).toBeEnabled());
   fireEvent.change(screen.getByRole('textbox'), {

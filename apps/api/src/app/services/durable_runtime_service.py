@@ -385,15 +385,21 @@ class DurableRuntimeService:
                     segment.claim_id = None
                     segment.lease_until = None
                     segment.finished_at = now
+            timer_pause_id = None
             for pause in (await self.session.scalars(select(DurableRuntimePause).where(DurableRuntimePause.run_id == run_id, DurableRuntimePause.status == "active").with_for_update())).all():
                 pause.status = "resolved"
                 pause.resolved_at = now
+                if pause.kind == "waiting_timer":
+                    timer_pause_id = str(pause.id)
             turn = await self.session.get(ChatTurn, run.chat_turn_id)
             if turn is not None:
                 turn.status = "cancelled"
                 turn.completed_at = now
                 turn.pause_status = None
-            await self._append_event(run, f"cancelled:{event_key}", "cancelled", {"status": "cancelled"})
+            payload = {"status": "cancelled"}
+            if timer_pause_id:
+                payload["timer_pause_id"] = timer_pause_id
+            await self._append_event(run, f"cancelled:{event_key}", "cancelled", payload)
         await self.session.flush()
         return run
 

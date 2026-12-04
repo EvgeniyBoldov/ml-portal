@@ -22,13 +22,16 @@ export function HealthIndicator({
 }: HealthIndicatorProps) {
   const normalizedStatus = !isActive
     ? 'inactive'
-    : healthStatus === 'healthy' || healthStatus === 'unhealthy' || healthStatus === 'unknown'
+    : healthStatus === 'healthy' ||
+        healthStatus === 'unhealthy' ||
+        healthStatus === 'unknown'
       ? healthStatus
       : 'unknown';
 
-  const label = normalizedStatus === 'inactive'
-    ? 'Не активен'
-    : STATUS_LABELS[normalizedStatus] ?? 'Не определён';
+  const label =
+    normalizedStatus === 'inactive'
+      ? 'Не активен'
+      : (STATUS_LABELS[normalizedStatus] ?? 'Не определён');
 
   return (
     <span
@@ -40,4 +43,3 @@ export function HealthIndicator({
     </span>
   );
 }
-

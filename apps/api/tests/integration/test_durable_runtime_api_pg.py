@@ -32,6 +32,8 @@ from app.models.external_assignment_identity import ExternalAssignmentIdentity
 from app.models.rbac import RbacRule
 from app.models.tenant import UserTenants
 from app.models.api_token import ApiToken
+from app.models.run_credential import RunCredential
+from app.models.tool_instance import ToolInstance
 from app.models.runtime_plan import (
     RuntimeNeedBinding, RuntimePause as GraphPause, RuntimePlan, RuntimePlanIteration,
     RuntimePlanTask, RuntimeTaskAttempt, RuntimeTaskDependency, RuntimeTaskNeed,
@@ -61,6 +63,7 @@ def database():
         DurableRuntimeRun, DurableRuntimeSegment,
         ShadowInvocation, AssignmentIntegration, AssignmentIntegrationToken,
         ExternalAssignmentIdentity, UserTenants, ApiToken, RbacRule,
+        ToolInstance, RunCredential,
     )]
 
     async def create_schema():
@@ -755,3 +758,401 @@ def test_a2a_agent_slug_routes_between_planner_and_single_agent(database, monkey
             }
 
     asyncio.run(verify_routing())
+
+
+def test_a2a_task_credentials_are_decrypted_stored_and_loaded(database, monkeypatch):
+    """Run credentials travel encrypted with the integration token key, are
+    decrypted at admission, stored server-encrypted, and load back as
+    execution overrides for the matching source slug."""
+    from unittest.mock import AsyncMock
+
+    from app.api.v1.routers import a2a
+    from app.core.config import Settings
+    from app.core.crypto import get_crypto_service
+    from app.core.exceptions import install_exception_handlers
+    from app.services import bearer_authentication_service
+    from app.services.a2a_run_token_crypto import encrypt_run_credential
+    from app.services.assignment_integrations import AssignmentIntegrationsService
+    from app.services.run_credential_service import RunCredentialService
+    from app.services.platform_settings_service import PlatformSettingsProvider
+    from app.repositories.tenants_repo import AsyncTenantsRepository
+    from app.workers import tasks_shadow_invocations
+
+    sessions, _engine = database
+    person_id, tenant_id, agent_id, instance_id = uuid4(), uuid4(), uuid4(), uuid4()
+    settings = Settings(DURABLE_RUNTIME_ENABLED=True)
+    monkeypatch.setattr(a2a, "get_settings", lambda: settings)
+    monkeypatch.setattr(bearer_authentication_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(bearer_authentication_service, "get_session_factory", lambda: sessions)
+    monkeypatch.setattr(PlatformSettingsProvider, "get_instance", lambda: SimpleNamespace(
+        get_config=AsyncMock(return_value={"default_collection_allow": True}),
+    ))
+    monkeypatch.setattr(AsyncTenantsRepository, "get_platform_default", AsyncMock(return_value=SimpleNamespace(
+        id=tenant_id, is_active=True, lifecycle_status="active",
+    )))
+    monkeypatch.setattr(a2a, "get_llm_client", lambda: None)
+    monkeypatch.setattr(a2a.AgentService, "resolve_published_version", AsyncMock(
+        return_value=SimpleNamespace(status="published"),
+    ))
+    monkeypatch.setattr(a2a.ShadowAgentService, "resolve_scope_context", AsyncMock())
+    monkeypatch.setattr(tasks_shadow_invocations.execute_shadow_invocation, "delay", lambda *_: None)
+
+    async def seed():
+        async with sessions.begin() as session:
+            await session.execute(text("INSERT INTO tenants (id) VALUES (:id)"), {"id": tenant_id})
+            await session.execute(text(
+                "INSERT INTO users (id, login, email) VALUES (:id, 'cred-user', 'cred@example.org')"
+            ), {"id": person_id})
+            session.add(UserTenants(user_id=person_id, tenant_id=tenant_id, is_default=True))
+            await session.execute(text(
+                "INSERT INTO agents (id, slug, name, execution_modes) "
+                "VALUES (:id, 'data-agent', 'Data Agent', ARRAY['a2a'])"
+            ), {"id": agent_id})
+            session.add(ToolInstance(
+                id=instance_id, slug="external-system", name="External System",
+                instance_kind="data", connector_type="mcp", placement="remote",
+                domain="external", url="https://external.example", config={}, is_active=True,
+            ))
+            integration, _, token = await AssignmentIntegrationsService(session).issue_for_name(
+                "External", "Cred bot", "Operator", 1,
+            )
+            # Integration principals resolve only integration-level rules.
+            session.add(RbacRule(level="integration", owner_integration_id=integration.id,
+                                 resource_type="agent", resource_id=agent_id, effect="allow"))
+            return integration.id, token
+
+    integration_id, token = asyncio.run(seed())
+
+    api = FastAPI()
+    install_exception_handlers(api)
+    api.include_router(a2a.router, prefix="/api/v1")
+
+    async def transaction_session():
+        async with sessions() as session:
+            yield session
+            await session.commit()
+
+    api.dependency_overrides[db_uow] = transaction_session
+    api.dependency_overrides[db_session] = transaction_session
+
+    def body(task_id, credentials=None):
+        payload = {"task_id": task_id, "conversation_id": "conv", "agent": "data-agent", "data": {}}
+        if credentials is not None:
+            payload["credentials"] = credentials
+        return payload
+
+    def credential_entry(task_id, payload, key=token):
+        blob = encrypt_run_credential(bearer_token=key, task_id=task_id, payload=payload)
+        return {"source_slug": "external-system", "auth_type": "bearer", "token": blob}
+
+    task_id = "cred-task"
+    headers = {"Authorization": f"Bearer {token}"}
+
+    with TestClient(api) as client:
+        path = "/api/v1/a2a/tasks"
+        good = credential_entry(task_id, {"token": "transient-token"})
+        response = client.post(path, json=body(task_id, [good]), headers=headers)
+        assert response.status_code == 202, response.text
+
+        # Replay with a refreshed blob for the same task stays idempotent.
+        refreshed = credential_entry(task_id, {"token": "transient-token-2"})
+        assert client.post(path, json=body(task_id, [refreshed]), headers=headers).status_code == 202
+
+        # The blob is task-bound: a ciphertext minted for another task is rejected.
+        other_task = credential_entry("other-task", {"token": "transient-token"})
+        response = client.post(path, json=body(task_id, [other_task]), headers=headers)
+        assert response.status_code == 422, response.text
+
+        # Unknown source slugs are rejected instead of silently falling back.
+        ghost = credential_entry("ghost-task", {"token": "x"})
+        ghost["source_slug"] = "ghost-system"
+        response = client.post(path, json=body("ghost-task", [ghost]), headers=headers)
+        assert response.status_code == 422, response.text
+
+        # Credential payload must match the declared auth type.
+        bad_payload = credential_entry("bad-payload", {"username": "u", "password": "p"})
+        response = client.post(path, json=body("bad-payload", [bad_payload]), headers=headers)
+        assert response.status_code == 422, response.text
+
+        # Without credentials the request stays a plain direct task.
+        assert client.post(path, json=body("plain-task"), headers=headers).status_code == 202
+
+    async def verify():
+        async with sessions() as session:
+            key = a2a.a2a_task_key(f"integration:{integration_id}", task_id)
+            overrides = await RunCredentialService(session).load_overrides(key)
+            assert set(overrides) == {"external-system"}
+            context = overrides["external-system"]
+            # Refreshed token replaced the first one (retry semantics).
+            assert context.payload == {"token": "transient-token-2"}
+            assert context.owner_type == "run"
+            assert context.auth_type == "bearer"
+            rows = (await session.scalars(select(RunCredential).where(
+                RunCredential.a2a_key == key))).all()
+            assert len(rows) == 1
+            # At rest the payload is server-encrypted, not plaintext.
+            assert "transient-token" not in rows[0].encrypted_payload
+            assert get_crypto_service().decrypt(rows[0].encrypted_payload) == {"token": "transient-token-2"}
+            # Rejected tasks left no credentials behind.
+            all_rows = (await session.scalars(select(RunCredential))).all()
+            assert {row.a2a_key for row in all_rows} == {key}
+            # The stored context is directly consumable by the runtime resolver.
+            assert context.credential_id == f"run:{rows[0].id}"
+
+    asyncio.run(verify())
+
+
+def test_run_credential_ttl_expiry_and_lazy_purge(database):
+    from datetime import timedelta
+
+    from app.services.run_credential_service import RunCredentialInput, RunCredentialService
+
+    sessions, _engine = database
+    key = uuid4().hex
+
+    async def store(ttl):
+        async with sessions.begin() as session:
+            await RunCredentialService(session).store(
+                a2a_key=key,
+                items=[RunCredentialInput(source_slug="s1", auth_type="bearer", payload={"token": "t"})],
+                ttl=ttl,
+            )
+
+    # Fresh credential, then replaced by an already-expired one.
+    asyncio.run(store(ttl=timedelta(hours=1)))
+    asyncio.run(store(ttl=timedelta(hours=-1)))
+
+    async def check():
+        async with sessions() as session:
+            service = RunCredentialService(session)
+            assert await service.load_overrides(key) == {}
+            rows = (await session.scalars(select(RunCredential))).all()
+            assert rows == []
+            assert await service.purge_expired() == 0
+
+    asyncio.run(check())
+
+    # Unexpired credentials survive and reload with the payload intact.
+    asyncio.run(store(ttl=timedelta(hours=1)))
+
+    async def reload():
+        async with sessions() as session:
+            service = RunCredentialService(session)
+            overrides = await service.load_overrides(key)
+            assert overrides["s1"].payload == {"token": "t"}
+
+    asyncio.run(reload())
+
+
+def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
+    """An integration token may assert the initiator by mail; a matched
+    portal user owns the task (their RBAC, their credentials), otherwise the
+    integration runtime owner keeps the current behaviour."""
+    from unittest.mock import AsyncMock
+
+    from app.api.v1.routers import a2a
+    from app.core.config import Settings
+    from app.core.exceptions import install_exception_handlers
+    from app.services import bearer_authentication_service
+    from app.services.assignment_integrations import AssignmentIntegrationsService
+    from app.repositories.tenants_repo import AsyncTenantsRepository
+    from app.workers import tasks_shadow_invocations
+
+    sessions, _engine = database
+    person_id, twin_id, tenant_id, agent_id = uuid4(), uuid4(), uuid4(), uuid4()
+    dupe_a, dupe_b = uuid4(), uuid4()
+    settings = Settings(DURABLE_RUNTIME_ENABLED=True)
+    monkeypatch.setattr(a2a, "get_settings", lambda: settings)
+    monkeypatch.setattr(bearer_authentication_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(bearer_authentication_service, "get_session_factory", lambda: sessions)
+    monkeypatch.setattr(AsyncTenantsRepository, "get_platform_default", AsyncMock(return_value=SimpleNamespace(
+        id=tenant_id, is_active=True, lifecycle_status="active",
+    )))
+    monkeypatch.setattr(a2a, "get_llm_client", lambda: None)
+    monkeypatch.setattr(a2a.AgentService, "resolve_published_version", AsyncMock(
+        return_value=SimpleNamespace(status="published"),
+    ))
+    monkeypatch.setattr(a2a.ShadowAgentService, "resolve_scope_context", AsyncMock())
+    monkeypatch.setattr(tasks_shadow_invocations.execute_shadow_invocation, "delay", lambda *_: None)
+
+    async def seed():
+        async with sessions.begin() as session:
+            await session.execute(text("INSERT INTO tenants (id) VALUES (:id)"), {"id": tenant_id})
+            await session.execute(text(
+                "INSERT INTO users (id, login, email) VALUES "
+                "(:person, 'onbehalf-person', 'ivanov@example.org'), "
+                "(:disabled, 'onbehalf-disabled', 'petrov@example.org'), "
+                "(:dupe_a, 'onbehalf-dupe-a', 'dupe@example.org'), "
+                "(:dupe_b, 'onbehalf-dupe-b', 'dupe@example.org')"
+            ), {"person": person_id, "disabled": uuid4(), "dupe_a": dupe_a, "dupe_b": dupe_b})
+            session.add(UserTenants(user_id=person_id, tenant_id=tenant_id, is_default=True))
+            await session.execute(text(
+                "INSERT INTO agents (id, slug, name, execution_modes) "
+                "VALUES (:id, 'data-agent', 'Data Agent', ARRAY['a2a'])"
+            ), {"id": agent_id})
+            # The matched user needs their own agent access: on-behalf-of runs
+            # with the user's permissions, not the integration's.
+            session.add(RbacRule(level="user", owner_user_id=person_id, owner_platform=False,
+                                 resource_type="agent", resource_id=agent_id, effect="allow"))
+            integration, _, token = await AssignmentIntegrationsService(session).issue_for_name(
+                "OnBehalf", "Mail bot", "Operator", 1,
+            )
+            session.add(RbacRule(level="integration", owner_integration_id=integration.id,
+                                 resource_type="agent", resource_id=agent_id, effect="allow"))
+            await session.execute(text(
+                "UPDATE users SET is_active = false WHERE login = 'onbehalf-disabled'"
+            ))
+            return integration.id, token
+
+    integration_id, token = asyncio.run(seed())
+
+    api = FastAPI()
+    install_exception_handlers(api)
+    api.include_router(a2a.router, prefix="/api/v1")
+
+    async def transaction_session():
+        async with sessions() as session:
+            yield session
+            await session.commit()
+
+    api.dependency_overrides[db_uow] = transaction_session
+    api.dependency_overrides[db_session] = transaction_session
+
+    def body(task_id, mail=None):
+        payload = {"task_id": task_id, "conversation_id": "conv", "agent": "data-agent", "data": {}}
+        if mail is not None:
+            payload["user"] = {"mail": mail}
+        return payload
+
+    headers = {"Authorization": f"Bearer {token}"}
+
+    with TestClient(api) as client:
+        path = "/api/v1/a2a/tasks"
+        # Matched mail (case-insensitive): the task belongs to the portal user.
+        assert client.post(path, json=body("known", "IVANOV@example.org"), headers=headers).status_code == 202
+        # Unknown mail: the integration runtime owner keeps the task.
+        assert client.post(path, json=body("unknown", "ghost@example.org"), headers=headers).status_code == 202
+        # Ambiguous mail (two accounts): refuse to guess, keep the owner.
+        assert client.post(path, json=body("ambiguous", "dupe@example.org"), headers=headers).status_code == 202
+        # Disabled account: keep the owner.
+        assert client.post(path, json=body("disabled", "petrov@example.org"), headers=headers).status_code == 202
+        # The owning integration can poll its on-behalf task.
+        assert client.get(f"{path}/known", headers=headers).status_code == 200
+        assert client.get(f"{path}/known", headers=headers).json()["status"] == "queued"
+
+    async def verify():
+        async with sessions() as session:
+            integration = await session.get(AssignmentIntegration, integration_id)
+            invocations = {
+                row.a2a_context["task_id"]: row
+                for row in (await session.scalars(select(ShadowInvocation))).all()
+            }
+            assert invocations["known"].user_id == person_id
+            assert invocations["known"].a2a_context["on_behalf_of"] == str(person_id)
+            assert invocations["unknown"].user_id == integration.runtime_user_id
+            assert "on_behalf_of" not in invocations["unknown"].a2a_context
+            assert invocations["ambiguous"].user_id == integration.runtime_user_id
+            assert invocations["disabled"].user_id == integration.runtime_user_id
+
+    asyncio.run(verify())
+
+
+def test_a2a_user_token_credentials_are_accepted_and_stored(database, monkeypatch):
+    """Personal tokens may pass run credentials too: the blob is keyed with
+    the personal token and the override wins over that user's own stored
+    credentials for the matched source."""
+    from app.services.personal_access_token_service import PersonalAccessTokenService
+
+    sessions, _engine = database
+    person_id, tenant_id, agent_id, instance_id = uuid4(), uuid4(), uuid4(), uuid4()
+
+    async def seed():
+        async with sessions.begin() as session:
+            await session.execute(text("INSERT INTO tenants (id) VALUES (:id)"), {"id": tenant_id})
+            await session.execute(text(
+                "INSERT INTO users (id, login, email) VALUES (:id, 'cred-personal', 'personal@example.org')"
+            ), {"id": person_id})
+            session.add(UserTenants(user_id=person_id, tenant_id=tenant_id, is_default=True))
+            await session.execute(text(
+                "INSERT INTO agents (id, slug, name, execution_modes) "
+                "VALUES (:id, 'data-agent', 'Data Agent', ARRAY['a2a'])"
+            ), {"id": agent_id})
+            session.add(ToolInstance(
+                id=instance_id, slug="external-system", name="External System",
+                instance_kind="data", connector_type="mcp", placement="remote",
+                domain="external", url="https://external.example", config={}, is_active=True,
+            ))
+            session.add(RbacRule(level="platform", owner_platform=True, resource_type="agent",
+                                 resource_id=agent_id, effect="allow"))
+            _, raw = await PersonalAccessTokenService(session).create(
+                user_id=person_id, name="A2A", expires_days=1,
+            )
+            return raw
+
+    personal = asyncio.run(seed())
+
+    from unittest.mock import AsyncMock
+
+    from app.api.v1.routers import a2a
+    from app.core.config import Settings
+    from app.core.exceptions import install_exception_handlers
+    from app.services import bearer_authentication_service
+    from app.services.a2a_run_token_crypto import encrypt_run_credential
+    from app.services.run_credential_service import RunCredentialService
+    from app.workers import tasks_shadow_invocations
+
+    settings = Settings(DURABLE_RUNTIME_ENABLED=True, PAT_ENABLED=True)
+    monkeypatch.setattr(a2a, "get_settings", lambda: settings)
+    monkeypatch.setattr(bearer_authentication_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(bearer_authentication_service, "get_session_factory", lambda: sessions)
+    monkeypatch.setattr("app.services.personal_access_token_service.get_settings", lambda: settings)
+    monkeypatch.setattr(a2a, "get_llm_client", lambda: None)
+    monkeypatch.setattr(a2a.AgentService, "resolve_published_version", AsyncMock(
+        return_value=SimpleNamespace(status="published"),
+    ))
+    monkeypatch.setattr(a2a.ShadowAgentService, "resolve_scope_context", AsyncMock())
+    monkeypatch.setattr(tasks_shadow_invocations.execute_shadow_invocation, "delay", lambda *_: None)
+
+    api = FastAPI()
+    install_exception_handlers(api)
+    api.include_router(a2a.router, prefix="/api/v1")
+
+    async def transaction_session():
+        async with sessions() as session:
+            yield session
+            await session.commit()
+
+    api.dependency_overrides[db_uow] = transaction_session
+    api.dependency_overrides[db_session] = transaction_session
+
+    task_id = "personal-cred-task"
+    blob = encrypt_run_credential(bearer_token=personal, task_id=task_id, payload={"token": "user-run-token"})
+    headers = {"Authorization": f"Bearer {personal}"}
+
+    with TestClient(api) as client:
+        path = "/api/v1/a2a/tasks"
+        body = {
+            "task_id": task_id, "conversation_id": "conv", "agent": "data-agent", "data": {},
+            "credentials": [{"source_slug": "external-system", "auth_type": "bearer", "token": blob}],
+        }
+        assert client.post(path, json=body, headers=headers).status_code == 202
+        # A blob minted with another caller's key is rejected for this principal.
+        foreign = encrypt_run_credential(bearer_token="foreign-token", task_id=task_id, payload={"token": "x"})
+        body["credentials"] = [{"source_slug": "external-system", "auth_type": "bearer", "token": foreign}]
+        body["task_id"] = task_id + "-foreign"
+        response = client.post(path, json=body, headers=headers)
+        assert response.status_code == 422, response.text
+
+    async def verify():
+        async with sessions() as session:
+            key = a2a.a2a_task_key(f"user:{person_id}", task_id)
+            overrides = await RunCredentialService(session).load_overrides(key)
+            assert set(overrides) == {"external-system"}
+            assert overrides["external-system"].payload == {"token": "user-run-token"}
+            assert overrides["external-system"].owner_type == "run"
+            invocation = (await session.scalars(select(ShadowInvocation).where(
+                ShadowInvocation.a2a_key == key))).one()
+            assert invocation.user_id == person_id
+            assert "run_credential" not in invocation.a2a_context
+
+    asyncio.run(verify())

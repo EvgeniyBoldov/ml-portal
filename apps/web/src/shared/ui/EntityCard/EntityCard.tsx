@@ -1,6 +1,6 @@
 /**
  * EntityCard - Reusable card component for Dashboard and list pages
- * 
+ *
  * Replaces duplicated card markup across admin pages
  */
 import React from 'react';
@@ -30,9 +30,7 @@ export function EntityCard({
         </div>
         {actions && <div className={styles.cardActions}>{actions}</div>}
       </div>
-      <div className={styles.cardContent}>
-        {children}
-      </div>
+      <div className={styles.cardContent}>{children}</div>
     </section>
   );
 }
@@ -55,9 +53,9 @@ function EntityCardItem({
   className = '',
 }: EntityCardItemProps) {
   const handleClick = onClick ? { onClick, role: 'button', tabIndex: 0 } : {};
-  
+
   return (
-    <div 
+    <div
       className={`${styles.listItem} ${onClick ? styles.clickable : ''} ${className}`}
       {...handleClick}
     >
@@ -72,4 +70,3 @@ function EntityCardItem({
 }
 
 EntityCard.Item = EntityCardItem;
-
