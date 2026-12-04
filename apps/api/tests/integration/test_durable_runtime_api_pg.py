@@ -944,3 +944,114 @@ def test_run_credential_ttl_expiry_and_lazy_purge(database):
     asyncio.run(reload())
 
 
+def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
+    """An integration token may assert the initiator by mail; a matched
+    portal user owns the task (their RBAC, their credentials), otherwise the
+    integration runtime owner keeps the current behaviour."""
+    from unittest.mock import AsyncMock
+
+    from app.api.v1.routers import a2a
+    from app.core.config import Settings
+    from app.core.exceptions import install_exception_handlers
+    from app.services import bearer_authentication_service
+    from app.services.assignment_integrations import AssignmentIntegrationsService
+    from app.repositories.tenants_repo import AsyncTenantsRepository
+    from app.workers import tasks_shadow_invocations
+
+    sessions, _engine = database
+    person_id, twin_id, tenant_id, agent_id = uuid4(), uuid4(), uuid4(), uuid4()
+    dupe_a, dupe_b = uuid4(), uuid4()
+    settings = Settings(DURABLE_RUNTIME_ENABLED=True)
+    monkeypatch.setattr(a2a, "get_settings", lambda: settings)
+    monkeypatch.setattr(bearer_authentication_service, "get_settings", lambda: settings)
+    monkeypatch.setattr(bearer_authentication_service, "get_session_factory", lambda: sessions)
+    monkeypatch.setattr(AsyncTenantsRepository, "get_platform_default", AsyncMock(return_value=SimpleNamespace(
+        id=tenant_id, is_active=True, lifecycle_status="active",
+    )))
+    monkeypatch.setattr(a2a, "get_llm_client", lambda: None)
+    monkeypatch.setattr(a2a.AgentService, "resolve_published_version", AsyncMock(
+        return_value=SimpleNamespace(status="published"),
+    ))
+    monkeypatch.setattr(a2a.ShadowAgentService, "resolve_scope_context", AsyncMock())
+    monkeypatch.setattr(tasks_shadow_invocations.execute_shadow_invocation, "delay", lambda *_: None)
+
+    async def seed():
+        async with sessions.begin() as session:
+            await session.execute(text("INSERT INTO tenants (id) VALUES (:id)"), {"id": tenant_id})
+            await session.execute(text(
+                "INSERT INTO users (id, login, email) VALUES "
+                "(:person, 'onbehalf-person', 'ivanov@example.org'), "
+                "(:disabled, 'onbehalf-disabled', 'petrov@example.org'), "
+                "(:dupe_a, 'onbehalf-dupe-a', 'dupe@example.org'), "
+                "(:dupe_b, 'onbehalf-dupe-b', 'dupe@example.org')"
+            ), {"person": person_id, "disabled": uuid4(), "dupe_a": dupe_a, "dupe_b": dupe_b})
+            session.add(UserTenants(user_id=person_id, tenant_id=tenant_id, is_default=True))
+            await session.execute(text(
+                "INSERT INTO agents (id, slug, name, execution_modes) "
+                "VALUES (:id, 'data-agent', 'Data Agent', ARRAY['a2a'])"
+            ), {"id": agent_id})
+            # The matched user needs their own agent access: on-behalf-of runs
+            # with the user's permissions, not the integration's.
+            session.add(RbacRule(level="user", owner_user_id=person_id, owner_platform=False,
+                                 resource_type="agent", resource_id=agent_id, effect="allow"))
+            integration, _, token = await AssignmentIntegrationsService(session).issue_for_name(
+                "OnBehalf", "Mail bot", "Operator", 1,
+            )
+            session.add(RbacRule(level="integration", owner_integration_id=integration.id,
+                                 resource_type="agent", resource_id=agent_id, effect="allow"))
+            await session.execute(text(
+                "UPDATE users SET is_active = false WHERE login = 'onbehalf-disabled'"
+            ))
+            return integration.id, token
+
+    integration_id, token = asyncio.run(seed())
+
+    api = FastAPI()
+    install_exception_handlers(api)
+    api.include_router(a2a.router, prefix="/api/v1")
+
+    async def transaction_session():
+        async with sessions() as session:
+            yield session
+            await session.commit()
+
+    api.dependency_overrides[db_uow] = transaction_session
+    api.dependency_overrides[db_session] = transaction_session
+
+    def body(task_id, mail=None):
+        payload = {"task_id": task_id, "conversation_id": "conv", "agent": "data-agent", "data": {}}
+        if mail is not None:
+            payload["user"] = {"mail": mail}
+        return payload
+
+    headers = {"Authorization": f"Bearer {token}"}
+
+    with TestClient(api) as client:
+        path = "/api/v1/a2a/tasks"
+        # Matched mail (case-insensitive): the task belongs to the portal user.
+        assert client.post(path, json=body("known", "IVANOV@example.org"), headers=headers).status_code == 202
+        # Unknown mail: the integration runtime owner keeps the task.
+        assert client.post(path, json=body("unknown", "ghost@example.org"), headers=headers).status_code == 202
+        # Ambiguous mail (two accounts): refuse to guess, keep the owner.
+        assert client.post(path, json=body("ambiguous", "dupe@example.org"), headers=headers).status_code == 202
+        # Disabled account: keep the owner.
+        assert client.post(path, json=body("disabled", "petrov@example.org"), headers=headers).status_code == 202
+        # The owning integration can poll its on-behalf task.
+        assert client.get(f"{path}/known", headers=headers).status_code == 200
+        assert client.get(f"{path}/known", headers=headers).json()["status"] == "queued"
+
+    async def verify():
+        async with sessions() as session:
+            integration = await session.get(AssignmentIntegration, integration_id)
+            invocations = {
+                row.a2a_context["task_id"]: row
+                for row in (await session.scalars(select(ShadowInvocation))).all()
+            }
+            assert invocations["known"].user_id == person_id
+            assert invocations["known"].a2a_context["on_behalf_of"] == str(person_id)
+            assert invocations["unknown"].user_id == integration.runtime_user_id
+            assert "on_behalf_of" not in invocations["unknown"].a2a_context
+            assert invocations["ambiguous"].user_id == integration.runtime_user_id
+            assert invocations["disabled"].user_id == integration.runtime_user_id
+
+    asyncio.run(verify())

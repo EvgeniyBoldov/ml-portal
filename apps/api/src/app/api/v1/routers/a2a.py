@@ -9,7 +9,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -23,6 +23,7 @@ from app.repositories.api_tokens_repo import ApiTokensRepository
 from app.models.assignment_integration import AssignmentIntegration
 from app.repositories.shadow_invocation_repository import ShadowInvocationRepository
 from app.repositories.tool_instance_repository import ToolInstanceRepository
+from app.models.user import Users
 from app.schemas.durable_runtime import AdmitRunRequest
 from app.schemas.external_assignment import AssignmentData, Connector, DeliveryConnector, ExternalUser
 from app.schemas.memory_scope_preferences import MemoryScopeKeys
@@ -221,6 +222,25 @@ async def _launchable_agent_slug(session: Session, slug: str | None) -> str | No
     return agent.slug
 
 
+async def _match_on_behalf_user(session: Session, user: TaskUser | None) -> Users | None:
+    """Match the asserted initiator mail with exactly one enabled account.
+
+    On-behalf-of execution trusts the integration to assert the initiator's
+    mail; ambiguous or unknown mails deliberately fall back to the
+    integration runtime owner instead of guessing an identity.
+    """
+    mail = (user.mail or "").strip().lower() if user is not None else ""
+    if not mail:
+        return None
+    matches = (await session.scalars(select(Users).where(
+        Users.auth_provider != "integration",
+        func.lower(func.trim(Users.email)) == mail,
+    ).limit(2))).all()
+    if len(matches) != 1 or not matches[0].is_enabled:
+        return None
+    return matches[0]
+
+
 async def _resolve_task_credentials(
     session: Session, principal: TaskPrincipal, body: TaskRequest,
 ) -> list[RunCredentialInput]:
@@ -292,11 +312,19 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
                 raise HTTPException(503, detail={"code": "a2a_result_route_unavailable"})
 
     owner_id = principal.owner_id
+    on_behalf: Users | None = None
     if principal.integration is not None:
-        try:
-            owner_id = await AssignmentIntegrationsService(session).ensure_runtime_owner(principal.integration)
-        except ValueError as exc:
-            raise HTTPException(403, detail={"code": "tenant_required"}) from exc
+        # A matched initiator mail runs the task in that user's scope: their
+        # RBAC, their credentials, risky operations as the user. Without a
+        # match the integration runtime owner keeps the current behaviour.
+        on_behalf = await _match_on_behalf_user(session, body.user)
+        if on_behalf is not None:
+            owner_id = on_behalf.id
+        else:
+            try:
+                owner_id = await AssignmentIntegrationsService(session).ensure_runtime_owner(principal.integration)
+            except ValueError as exc:
+                raise HTTPException(403, detail={"code": "tenant_required"}) from exc
     if owner_id is None:
         raise HTTPException(403, detail={"code": "tenant_required"})
     tenant_ids = await ApiTokensRepository(session).active_tenant_ids(owner_id)
@@ -317,6 +345,10 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
     if direct:
         payload = ShadowAgentRequest(agent=launch_slug, data=body.data, scope_keys=body.scope_keys)
         context = body.model_dump(mode="json", exclude={"data", "scope_keys"})
+        if on_behalf is not None:
+            # Non-secret marker so the owning integration can poll the task
+            # it admitted on behalf of a portal user.
+            context["on_behalf_of"] = str(on_behalf.id)
         if invocation is not None:
             if (invocation.a2a_context != context or invocation.user_id != owner_id
                     or invocation.request_fingerprint != ShadowInvocationService.request_fingerprint(payload)):
@@ -360,6 +392,10 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
 
         # The planner resolves its own agent, so the requested slug is not part of its task identity.
         context = body.model_dump(mode="json", exclude={"data", "agent", "scope_keys"})
+        if on_behalf is not None:
+            # Non-secret marker so the owning integration can poll the task
+            # it admitted on behalf of a portal user.
+            context["on_behalf_of"] = str(on_behalf.id)
         try:
             accepted = await service.admit(
                 admission, owner_user_id=owner_id, tenant_id=tenant_id, a2a_context=context,
@@ -377,8 +413,21 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
     return AcceptedTask(task_id=body.task_id)
 
 
-async def _authorize_read(session: Session, principal: TaskPrincipal, owner: UUID, tenant: str) -> None:
-    if principal.owner_id != owner:
+async def _authorize_read(
+    session: Session, principal: TaskPrincipal, owner: UUID, tenant: str,
+    context: dict | None = None,
+) -> None:
+    allowed = {principal.owner_id}
+    if principal.integration is not None and isinstance(context, dict):
+        # The task was admitted on behalf of a portal user: the owning
+        # integration may still poll its own task.
+        on_behalf = context.get("on_behalf_of")
+        if isinstance(on_behalf, str):
+            try:
+                allowed.add(UUID(on_behalf))
+            except ValueError:
+                pass
+    if owner not in allowed:
         raise HTTPException(404, "Task not found")
     if tenant not in await ApiTokensRepository(session).active_tenant_ids(owner):
         raise HTTPException(403, detail={"code": "tenant_required"})
@@ -396,7 +445,9 @@ async def get_task(
     invocation = await ShadowInvocationRepository(session).by_a2a_key(key)
     if invocation is not None:
         context = invocation.a2a_context
-        await _authorize_read(session, principal, invocation.user_id, str(invocation.tenant_id))
+        await _authorize_read(
+            session, principal, invocation.user_id, str(invocation.tenant_id), context,
+        )
         identity = {"task_id": task_id, "conversation_id": context["conversation_id"]}
         if invocation.status == "completed":
             return TaskState(**identity, status="succeeded", event_id=str(invocation.id), result=invocation.result)
@@ -410,7 +461,7 @@ async def get_task(
     context = (run.recipient or {}).get("a2a") if run is not None else None
     if not context:
         raise HTTPException(404, "Task not found")
-    await _authorize_read(session, principal, run.owner_user_id, run.request_payload["tenant_id"])
+    await _authorize_read(session, principal, run.owner_user_id, run.request_payload["tenant_id"], context)
     if run.status in {"completed", "failed", "cancelled"}:
         event = await session.scalar(select(DurableRuntimeEvent).where(
             DurableRuntimeEvent.run_id == run.id, DurableRuntimeEvent.kind == run.status,
