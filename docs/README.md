@@ -61,6 +61,8 @@ Documents below describe current behavior and contracts. For a cross-domain tech
 - [Atlassian MCP Adapter](architecture/ATLASSIAN_MCP_ADAPTER.md)
 - [DCBox MCP](architecture/DCBOX_MCP.md)
 - [Clouds Gateway MCP](architecture/CLOUDS_MCP.md)
+- [Outlook MCP](architecture/OUTLOOK_MCP.md)
+- [GitLab MCP](architecture/GITLAB_MCP.md)
 - [ML Inference MCP](architecture/ML_INFERENCE_MCP.md)
 - [Health Monitoring](architecture/HEALTH_MONITORING.md)
 - [Collection Access and Runtime Binding](architecture/COLLECTION_ACCESS.md) — access rules and provider resolution

@@ -6,12 +6,12 @@ the destination service URL and credentials. The MCP connector has no upstream
 service credentials.
 
 `mcp/adapter/server.py` is the standalone gateway; `mcp/helpers/mcp_adapter.py`
-owns the shared HTTP boundary. The Atlassian adapter uses this boundary around
+owns the shared HTTP boundary. [The Portal MCP connector](MCP_CREDENTIAL_FLOW.md#подключение-нового-mcp-сервера) in `mcp/helpers/mcp_connector.py` resolves per-call credentials. The Atlassian adapter uses this boundary around
 its embedded upstream ASGI app. The legacy Jira and ML facade shims reuse the
 shared credential resolver and authentication profiles for their REST calls.
 The NetBox REST shim uses that same per-call credential resolver and token
 authentication profile (`Authorization: Token …`). The Clouds Gateway shim
-uses the resolver with its fixed `X-API-Key` integration scheme. These service-
+uses the resolver with its fixed `X-API-Key` integration scheme. The [Outlook MCP](OUTLOOK_MCP.md) uses the connector before calling Microsoft Graph. These service-
 specific shims call REST APIs directly; the shared MCP-over-MCP gateway is not
 placed in front of them.
 
@@ -138,7 +138,7 @@ upstream, profile and allowlist before starting the optional local gateway:
 docker compose --profile mcp-adapter up -d --build mcp-adapter
 ```
 
-The default local port is 8019. Run one configured gateway per upstream provider.
+Set `MCP_CREDENTIAL_BROKER_BASE_URL` and `MCP_CREDENTIAL_BROKER_RESOLVE_PATH` to match the API when using a custom broker address. The default local port is 8019. Run one configured gateway per upstream provider.
 Register `http://mcp-adapter:8080/` as the MCP connector, link the data connector
 through access_via_instance_id, save credentials on that data connector, onboard
 discovery, and bind the collection to the agent.

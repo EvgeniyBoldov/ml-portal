@@ -292,6 +292,40 @@ services:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
+  outlook-mcp:
+    build:
+      context: .
+      dockerfile: mcp/mcp_server.dockerfile
+      args:
+        - MCP_SERVER_DIR=outlook
+    ports:
+      - "127.0.0.1:${OUTLOOK_MCP_PORT:-8021}:8080"
+    restart: unless-stopped
+    environment:
+      - PORT=8080
+      - OUTLOOK_TENANT_ID=${OUTLOOK_TENANT_ID:-}
+      - OUTLOOK_TIMEOUT_SECONDS=${OUTLOOK_TIMEOUT_SECONDS:-20}
+      - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
+      - MCP_CREDENTIAL_BROKER_BASE_URL=${MCP_CREDENTIAL_BROKER_BASE_URL:-http://api:8000}
+      - MCP_CREDENTIAL_BROKER_RESOLVE_PATH=${MCP_CREDENTIAL_BROKER_RESOLVE_PATH:-/api/v1/internal/mcp/credentials/resolve}
+
+  gitlab-mcp:
+    build:
+      context: .
+      dockerfile: mcp/mcp_server.dockerfile
+      args:
+        - MCP_SERVER_DIR=gitlab
+    ports:
+      - "127.0.0.1:${GITLAB_MCP_PORT:-8022}:8080"
+    restart: unless-stopped
+    environment:
+      - PORT=8080
+      - GITLAB_CA_BUNDLE=${GITLAB_CA_BUNDLE:-}
+      - GITLAB_TIMEOUT_SECONDS=${GITLAB_TIMEOUT_SECONDS:-20}
+      - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
+      - MCP_CREDENTIAL_BROKER_BASE_URL=${MCP_CREDENTIAL_BROKER_BASE_URL:-http://api:8000}
+      - MCP_CREDENTIAL_BROKER_RESOLVE_PATH=${MCP_CREDENTIAL_BROKER_RESOLVE_PATH:-/api/v1/internal/mcp/credentials/resolve}
+
   # dbhub-mcp:
   #   build:
   #     context: .
@@ -345,7 +379,7 @@ services:
     environment:
       - PORT=8080
       - READ_ONLY_MODE=false
-      - ATLASSIAN_MCP_ENABLED_TOOLS=${ATLASSIAN_JIRA_MCP_ENABLED_TOOLS:-jira_search,jira_get_issue,jira_get_project_issues}
+      - ATLASSIAN_MCP_ENABLED_TOOLS=${ATLASSIAN_JIRA_MCP_ENABLED_TOOLS:-jira_search,jira_get_issue,jira_get_project_issues,jira_create_issue,jira_update_issue}
       - MCP_ADAPTER_TOOL_DESCRIPTORS=${MCP_ADAPTER_TOOL_DESCRIPTORS:-}
       - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
       - MCP_CREDENTIAL_BROKER_BASE_URL=${MCP_CREDENTIAL_BROKER_BASE_URL:-http://api:8000}
@@ -386,6 +420,8 @@ services:
       - "127.0.0.1:${MCP_ADAPTER_PORT:-8019}:8080"
     environment:
       - PORT=8080
+      - MCP_CREDENTIAL_BROKER_BASE_URL=${MCP_CREDENTIAL_BROKER_BASE_URL:-http://api:8000}
+      - MCP_CREDENTIAL_BROKER_RESOLVE_PATH=${MCP_CREDENTIAL_BROKER_RESOLVE_PATH:-/api/v1/internal/mcp/credentials/resolve}
       - MCP_ADAPTER_UPSTREAM_URL=${MCP_ADAPTER_UPSTREAM_URL:-http://upstream-mcp:8080/mcp}
       - MCP_ADAPTER_ENABLED_TOOLS=${MCP_ADAPTER_ENABLED_TOOLS:-}
       - MCP_ADAPTER_AUTH_PROFILE=${MCP_ADAPTER_AUTH_PROFILE:-standard}

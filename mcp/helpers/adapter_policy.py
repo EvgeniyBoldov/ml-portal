@@ -23,6 +23,9 @@ class ToolPolicy:
     def allows(self, name: str) -> bool:
         return self.enabled_tools is None or name in self.enabled_tools
 
+    def validate_arguments(self, name: str, arguments: dict[str, Any]) -> None:
+        """Allow a provider policy to restrict arguments before credential resolution."""
+
     def risk_level(self, name: str) -> str:
         descriptor = self.descriptors.get(name)
         runtime = descriptor.get("x-runtime") if isinstance(descriptor, dict) else None

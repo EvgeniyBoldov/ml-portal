@@ -21,11 +21,11 @@ import requests
 from requests.adapters import HTTPAdapter
 from requests.exceptions import InvalidURL
 
-from helpers.adapter_auth import _value, resolve_request_credential, upstream_auth_headers
+from helpers.adapter_auth import _value, upstream_auth_headers
 from helpers.mcp_adapter import MCPAdapter
 from portal_mcp_contract import MCPFailureCategory
 from helpers.observability import safe_target
-from helpers.secret_broker import ResolvedCredential
+from helpers.mcp_connector import ResolvedCredential, configured_broker_url, resolve_request_credential
 
 logger = logging.getLogger("mcp.atlassian_auth")
 
@@ -212,12 +212,10 @@ class PortalAtlassianAdapter(MCPAdapter):
     ) -> ResolvedCredential:
         # Reuse the API's existing control-plane settings. A caller cannot
         # nominate its own broker and manufacture a trusted private source URL.
-        broker_url = os.environ.get("MCP_CREDENTIAL_BROKER_BASE_URL", "http://api:8000").rstrip("/")
-        broker_path = os.environ.get("MCP_CREDENTIAL_BROKER_RESOLVE_PATH", "/api/v1/internal/mcp/credentials/resolve")
         return await resolve_request_credential(
             arguments, timeout_s=self.config.broker_timeout_s, allow_raw=False,
             request_id=request_id, server=self.config.name, tool=tool,
-            trusted_broker_url=broker_url + broker_path,
+            trusted_broker_url=configured_broker_url(),
         )
 
     def _source_url(self, arguments: dict[str, Any], credential: ResolvedCredential, tool: str) -> str:

@@ -18,7 +18,8 @@ from referencing.exceptions import Unresolvable
 
 from portal_mcp_contract import MCPFailure, MCPFailureCategory, MCPFailureKind, public_user_message, safe_diagnostic
 
-from helpers.adapter_auth import AuthProfile, resolve_request_credential, upstream_auth_headers
+from helpers.adapter_auth import AuthProfile, upstream_auth_headers
+from helpers.mcp_connector import resolve_request_credential
 from helpers.observability import (
     UpstreamHTTPError,
     log_mcp_event,

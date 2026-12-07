@@ -17,6 +17,27 @@ credential delivery is an explicit local-only compatibility mode.
 The [Clouds Gateway shim](CLOUDS_MCP.md) also resolves per-call credentials
 through the broker and uses the integration API's `X-API-Key` scheme.
 
+## Подключение нового MCP-сервера
+
+При подключении MCP к Portal используйте коннектор платформы. Создайте MCP-провайдер и привязанный к нему через `access_via_instance_id` источник данных. Храните учётные данные на источнике данных.
+
+- Для готового внешнего HTTP MCP используйте [шлюз Portal `mcp-adapter`](MCP_ADAPTER.md) и зарегистрируйте его URL как MCP-провайдер.
+- Для собственного сервера, который обращается к API системы напрямую, подключите [`mcp/helpers/mcp_connector.py`](../../mcp/helpers/mcp_connector.py) из пакета `helpers`. Стандартный [Dockerfile MCP](../../mcp/mcp_server.dockerfile) включает пакет в образ. Вызывайте `resolve_request_credential` в обработчике `tools/call` перед обращением к API.
+
+```python
+from helpers.mcp_connector import configured_broker_url, resolve_request_credential
+
+credential = await resolve_request_credential(
+    arguments,
+    request_id=request_id,
+    server="my-mcp",
+    tool=tool_name,
+    trusted_broker_url=configured_broker_url(),
+)
+```
+
+Portal передаёт короткоживущий токен в `arguments.instance_context.credential_access`. Коннектор обменивает его на `auth_type`, `payload` и зарегистрированный `source_url` через внутренний брокер Portal. `configured_broker_url()` читает `MCP_CREDENTIAL_BROKER_BASE_URL` и `MCP_CREDENTIAL_BROKER_RESOLVE_PATH` из окружения сервера и ограничивает обмен этим адресом. Используйте полученные данные только в текущем вызове. Передавайте в прикладную часть только публичные аргументы инструмента. Обработчики `initialize` и `tools/list` должны работать до обращения к брокеру. Примеры прямых интеграций есть в [Outlook MCP](OUTLOOK_MCP.md) и [GitLab MCP](GITLAB_MCP.md).
+
 ## Flow
 
 1. Runtime resolves an operation.

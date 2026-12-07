@@ -237,7 +237,7 @@ async def test_caller_cannot_use_a_forged_broker():
     args = {"instance_context": {"credential_access": {
         "token": "fake", "resolve_url": "http://attacker.invalid/pretend-broker",
     }}}
-    with patch("helpers.adapter_auth.SecretBrokerClient.resolve", AsyncMock()) as resolve:
+    with patch("helpers.mcp_connector.SecretBrokerClient.resolve", AsyncMock()) as resolve:
         with pytest.raises(ValueError, match="configured Portal broker"):
             await gateway._resolve_credential(args, "request", "jira_get_issue")
     resolve.assert_not_awaited()
@@ -356,3 +356,62 @@ async def test_real_confluence_tool_uses_bound_source(kind, requests_mock):
     for url, auth in observed:
         assert url.startswith("http://10.100.200.21/wiki/")
         assert auth == ("Bearer pat-secret" if kind == "token" else "Basic " + base64.b64encode(b"alice@example.org: secret:password ").decode())
+
+
+@pytest.mark.asyncio
+async def test_jira_default_issue_writes_use_native_tools_with_broker_credentials(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from atlassian_adapter import server
+    from mcp_atlassian.jira import JiraFetcher
+
+    monkeypatch.setenv("READ_ONLY_MODE", "false")
+    monkeypatch.setattr(server, "ENABLED_TOOLS", frozenset(server.DEFAULT_TOOLS.split(",")))
+    gateway = server._build_app()
+    resolve = AsyncMock(return_value=credential())
+    monkeypatch.setattr(gateway, "_resolve_credential", resolve)
+    issue = SimpleNamespace(to_simplified_dict=lambda: {"key": "TEST-1"})
+    create = Mock(return_value=issue)
+    update = Mock(return_value=issue)
+    monkeypatch.setattr(JiraFetcher, "create_issue", create)
+    monkeypatch.setattr(JiraFetcher, "update_issue", update)
+    upstream = gateway.upstream_app.app
+
+    async with upstream.router.lifespan_context(upstream):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=gateway), base_url="http://jira-mcp") as client:
+            async def rpc(method, params=None):
+                response = await client.post("/mcp", json={
+                    "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
+                })
+                return response
+
+            init = await rpc("initialize")
+            client.headers["mcp-session-id"] = init.headers["mcp-session-id"]
+            listing = (await rpc("tools/list")).json()
+            tools = {tool["name"]: tool["inputSchema"] for tool in listing["result"]["tools"]}
+            for name in ("jira_create_issue", "jira_update_issue"):
+                assert tools[name]["x-runtime"] == {"risk_level": "risky"}
+            assert "jira_delete_issue" not in tools
+            assert "attachments" not in tools["jira_update_issue"]["properties"]
+
+            async def tool(name, arguments):
+                response = await rpc("tools/call", {"name": name, "arguments": arguments})
+                return response.json()
+
+            for argument, value in [
+                ("attachments", '["example.txt"]'),
+                ("fields", '{"attachments":["example.txt"]}'),
+                ("additional_fields", '{"attachments":["example.txt"]}'),
+            ]:
+                args = {"issue_key": "TEST-1", "fields": "{}", argument: value}
+                assert (await tool("jira_update_issue", args))["error"]["code"] == -32602
+            resolve.assert_not_awaited()
+
+            created = await tool("jira_create_issue", {"project_key": "TEST", "summary": "New", "issue_type": "Task"})
+            changed = await tool("jira_update_issue", {"issue_key": "TEST-1", "fields": '{"summary":"Changed"}'})
+            for result in (created, changed):
+                assert not result["result"].get("isError"), result
+            assert resolve.await_count == 2
+            assert create.call_args.kwargs["project_key"] == "TEST"
+            assert update.call_args.kwargs["summary"] == "Changed"

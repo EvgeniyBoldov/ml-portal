@@ -63,10 +63,10 @@ class RequestCredentialsTests(unittest.IsolatedAsyncioTestCase):
         args = arguments({"token": "raw-secret"})
         args["instance_context"]["credential_access"] = {"token": "signed", "resolve_url": "https://broker.example"}
         resolved = SimpleNamespace(payload={"token": "broker-secret"}, auth_type="token")
-        with patch("helpers.adapter_auth.SecretBrokerClient.resolve", AsyncMock(return_value=resolved)):
+        with patch("helpers.mcp_connector.SecretBrokerClient.resolve", AsyncMock(return_value=resolved)):
             headers, _ = await resolve_headers({"name": "jira_get_issue", "arguments": args})
         self.assertEqual(headers["X-Atlassian-Jira-Personal-Token"], "broker-secret")
-        with patch("helpers.adapter_auth.SecretBrokerClient.resolve", AsyncMock(side_effect=ValueError("resolve failed"))):
+        with patch("helpers.mcp_connector.SecretBrokerClient.resolve", AsyncMock(side_effect=ValueError("resolve failed"))):
             with self.assertRaises(ValueError):
                 await resolve_headers({"name": "jira_get_issue", "arguments": args})
 

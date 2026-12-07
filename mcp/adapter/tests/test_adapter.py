@@ -59,7 +59,7 @@ async def test_raw_credentials_are_explicit_local_only_and_broker_failure_is_aut
     with pytest.raises(ValueError):
         await resolve_request_credential(args, allow_raw=True)
     args["instance_context"]["credential_access"] = {"token": "bad", "resolve_url": "http://api/resolve"}
-    with patch("helpers.adapter_auth.SecretBrokerClient.resolve", AsyncMock(side_effect=ValueError("invalid broker token"))):
+    with patch("helpers.mcp_connector.SecretBrokerClient.resolve", AsyncMock(side_effect=ValueError("invalid broker token"))):
         with pytest.raises(ValueError):
             await resolve_request_credential(args, allow_raw=True)
 

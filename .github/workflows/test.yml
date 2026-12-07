@@ -14,16 +14,16 @@ jobs:
     - uses: actions/setup-python@v4
       with:
         python-version: '3.11'
-    - name: Install pinned Atlassian upstream and test dependencies
-      run: pip install -r mcp/atlassian_adapter/requirements-test.txt
+    - name: Install MCP test dependencies
+      run: pip install -r mcp/atlassian_adapter/requirements-test.txt 'fastapi>=0.111,<1'
     - name: Check embedded adapter startup
       run: python -c 'from atlassian_adapter.server import app; assert app.upstream_app is not None'
       env:
         PYTHONPATH: mcp:apps/api/src
-    - name: Test shared adapter and broker-bound native tools
+    - name: Test shared adapter and broker-bound Atlassian, Outlook and GitLab tools
       run: >-
         python -m pytest --noconftest -o addopts= -o asyncio_default_fixture_loop_scope=function -q
-        mcp/adapter/tests/ mcp/atlassian_adapter/tests/
+        mcp/adapter/tests/ mcp/atlassian_adapter/tests/ mcp/outlook/tests/ mcp/gitlab/tests/
       env:
         PYTHONPATH: mcp:apps/api/src
 
