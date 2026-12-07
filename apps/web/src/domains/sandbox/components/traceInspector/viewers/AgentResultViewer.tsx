@@ -55,6 +55,7 @@ export function AgentResultViewer({
     response.outcome === 'unfulfillable';
   const hasAnyData = Boolean(
     response.answer ||
+      response.a2aResult !== undefined ||
       response.failureMessage ||
       response.hasStructuredData ||
       hasInteraction ||
@@ -159,6 +160,9 @@ export function AgentResultViewer({
       ) : null}
       {response.hasStructuredData ? (
         <AgentStructuredData value={response.structuredData} />
+      ) : null}
+      {response.a2aResult !== undefined ? (
+        <AgentStructuredData value={response.a2aResult} title="Результат A2A" />
       ) : null}
       <AgentFiles items={response.artifacts} />
       <AgentSources items={response.sources} />
