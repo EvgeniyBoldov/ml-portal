@@ -119,6 +119,13 @@ The source adapter decodes exactly one such envelope before page normalization;
 issue fields become record fields rather than an opaque `result` string.
 Malformed/non-object search results still fail closed; record descriptions and
 unknown-source responses are never recursively decoded.
+The native Confluence MCP tools use the same string envelope. Runtime unwraps
+`confluence_search` into its hit list and `confluence_get_page` into its page
+object before model delivery or fallback persistence. Search supplies hits,
+while the page tool supplies the full body. If a saved page exceeds the read
+budget, `result.read` can return its body in text chunks using
+`/metadata/content/value` or `/content/value` and `next_text_offset`. Older
+saved page envelopes can still be read in text chunks at `/result`.
 Jira issue responses preserve absent, null and explicitly empty `subtasks`
 values as distinct states. If `fields` requests `subtasks`/`*all` and the source
 omits that field, coverage is incomplete and `missing_requested_fields` records
