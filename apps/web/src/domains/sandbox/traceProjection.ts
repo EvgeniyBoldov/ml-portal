@@ -418,6 +418,7 @@ interface TraceAgentInteractionView {
 /** Human-safe typed projection of a TaskResult or explicitly owned legacy final. */
 export interface TraceAgentResponseView {
   answer?: string;
+  a2aResult?: unknown;
   failureMessage?: string;
   hasStructuredData: boolean;
   structuredData?: unknown;
@@ -3078,6 +3079,9 @@ function agentResponseFrom(
       : undefined);
   return {
     ...(answer ? { answer } : {}),
+    ...(taskResult.a2a_result !== undefined
+      ? { a2aResult: taskResult.a2a_result }
+      : {}),
     ...(failureMessage ? { failureMessage } : {}),
     hasStructuredData: structured.hasValue,
     ...(structured.hasValue ? { structuredData: structured.value } : {}),
@@ -3449,6 +3453,9 @@ function executorResultFor(
       declaration.structured_response !== null
         ? declaration.structured_response
         : (declaration.answer ?? declaration.structured_response);
+  }
+  if (agentResponse?.a2aResult !== undefined) {
+    output = agentResponse.a2aResult;
   }
   const toolCalls = calls.filter(
     call =>

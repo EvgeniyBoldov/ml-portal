@@ -78,10 +78,22 @@ ports remain `ATLASSIAN_JIRA_ADAPTER_PORT` (8017) and
 
 `ATLASSIAN_JIRA_MCP_ENABLED_TOOLS` and `ATLASSIAN_CONFLUENCE_MCP_ENABLED_TOOLS`
 are comma-separated allowlists. Defaults are
-`jira_search,jira_get_issue,jira_get_project_issues` and
-`confluence_search,confluence_get_page`. Every enabled operation needs an
-explicit safe/risky descriptor; the built-in defaults have safe descriptors.
-`MCP_ADAPTER_TOOL_DESCRIPTORS` can provide further descriptions and risk metadata.
+`jira_search,jira_get_issue,jira_get_project_issues,jira_create_issue,jira_update_issue`
+and `confluence_search,confluence_get_page`. Every enabled operation needs an
+explicit `safe` or `risky` descriptor. `MCP_ADAPTER_TOOL_DESCRIPTORS` supplies
+descriptions and risk metadata for additional tools.
+
+The two Jira write tools are classified as `risky` and use the requesting
+user's Jira credential from the linked data connector. The account needs Jira
+permission to create or edit issues in the project. `jira_create_issue` takes
+`project_key`, `issue_type` and `summary`. `jira_update_issue` takes
+`issue_key` and `fields` as a JSON object string, for example
+`{"summary":"New title"}`. Portal exposes issue field updates. Attachment
+uploads from local filesystem paths are blocked before credential resolution.
+
+If your environment overrides `ATLASSIAN_JIRA_MCP_ENABLED_TOOLS`, add both
+write tools to that value. After deploying the adapter, rescan the Jira provider
+in Portal and enable the new operations for the intended collection.
 
 Source endpoint variables `ATLASSIAN_JIRA_URL`, `ATLASSIAN_CONFLUENCE_URL` and
 `ATLASSIAN_ALLOWED_URL_DOMAINS` are no longer part of the Portal adapter
@@ -90,6 +102,26 @@ placeholders are needed to initialize the embedded tool server.
 
 Deploy the API with the new broker response first, then rebuild/deploy the
 `mcp-atlassian` image. Existing broker consumers ignore the additive field.
+
+## Jira tool catalog
+
+The pinned upstream `mcp-atlassian==0.23.1` defines 63 Jira tools. The five
+tools in the default allowlist are listed above. The upstream catalog also
+contains the operations below. Availability depends on provider configuration
+and on the Jira edition and permissions.
+
+| Area | Other tools |
+| --- | --- |
+| Users and watchers | `jira_get_user_profile`, `jira_search_assignable_users`, `jira_get_issue_watchers`, `jira_add_watcher`, `jira_remove_watcher` |
+| Issues and metadata | `jira_batch_create_issues`, `jira_batch_get_changelogs`, `jira_assign_issue`, `jira_delete_issue`, `jira_move_issue`, `jira_search_fields`, `jira_get_field_options` |
+| Statuses and comments | `jira_get_transitions`, `jira_transition_issue`, `jira_add_comment`, `jira_edit_comment` |
+| Worklogs and attachments | `jira_get_worklog`, `jira_add_worklog`, `jira_download_attachments`, `jira_get_issue_images` |
+| Boards and sprints | `jira_get_agile_boards`, `jira_get_board_issues`, `jira_get_sprints_from_board`, `jira_get_sprint_issues`, `jira_create_sprint`, `jira_update_sprint`, `jira_add_issues_to_sprint`, `jira_move_issues_to_backlog` |
+| Issue links | `jira_get_link_types`, `jira_link_to_epic`, `jira_create_issue_link`, `jira_create_remote_issue_link`, `jira_remove_issue_link` |
+| Projects and releases | `jira_get_project_issue_types`, `jira_get_create_fields`, `jira_get_project_versions`, `jira_get_project_components`, `jira_get_all_projects`, `jira_search_projects`, `jira_get_project_fields`, `jira_create_version`, `jira_batch_create_versions`, `jira_update_version` |
+| Service Management | `jira_get_service_desk_for_project`, `jira_get_service_desk_queues`, `jira_get_queue_issues`, `jira_get_request_types`, `jira_get_request_type_fields`, `jira_create_customer_request` |
+| Forms and SLA | `jira_get_issue_proforma_forms`, `jira_get_proforma_form_details`, `jira_update_proforma_form_answers`, `jira_get_issue_dates`, `jira_get_issue_sla` |
+| Development and project analysis | `jira_get_issue_development_info`, `jira_get_issues_development_info`, `jira_get_project_epic_hierarchy`, `jira_get_cross_project_dependencies` |
 
 ## Diagnostics and validation
 

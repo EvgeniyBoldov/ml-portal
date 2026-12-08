@@ -14,9 +14,9 @@ import uuid
 
 import httpx
 
-from helpers.adapter_auth import AuthProfile, data_source_url, log_authentication_request, resolve_request_credential, upstream_auth_headers
+from helpers.adapter_auth import AuthProfile, data_source_url, log_authentication_request, upstream_auth_headers
 from helpers.adapter_policy import INTERNAL_ARGUMENTS, ToolPolicy
-from helpers.secret_broker import ResolvedCredential
+from helpers.mcp_connector import ResolvedCredential, resolve_request_credential
 from helpers.observability import (
     log_mcp_event,
     normalize_request_id,
@@ -55,6 +55,7 @@ class AdapterConfig:
     max_response_bytes: int = 1048576
     verify_ssl: bool | str = True
     allow_raw_credentials: bool = False
+    trusted_broker_url: str | None = None
     # Discovery has no data-source credential. Some embedded upstreams require
     # a non-secret placeholder to initialize their schema-only tool surface.
     discovery_headers: dict[str, str] = field(default_factory=dict)
@@ -313,6 +314,11 @@ class MCPAdapter:
                     args = params.get("arguments") or {}
                     if not isinstance(args, dict):
                         raise ValueError("Invalid tool arguments")
+                    try:
+                        self.config.policy.validate_arguments(tool, args)
+                    except ValueError as exc:
+                        await self._respond(send, 200, _error(rpc_id, -32602, str(exc)))
+                        return
                     context = args.get("instance_context")
                     context = context if isinstance(context, dict) else {}
                     data_instance_id = str(context.get("data_instance_id") or "")
@@ -495,7 +501,7 @@ class MCPAdapter:
         return await resolve_request_credential(
             arguments, timeout_s=self.config.broker_timeout_s,
             allow_raw=self.config.allow_raw_credentials, request_id=request_id,
-            server=self.config.name, tool=tool,
+            server=self.config.name, tool=tool, trusted_broker_url=self.config.trusted_broker_url,
         )
 
     def _source_url(self, arguments: dict[str, Any], credential: ResolvedCredential, tool: str) -> str:

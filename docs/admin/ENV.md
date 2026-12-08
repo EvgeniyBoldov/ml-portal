@@ -204,6 +204,12 @@ variables. The separate experimental `server:app` remains in the source tree.
 - `CLOUDS_TIMEOUT_SECONDS` — timeout for Clouds Gateway API requests (default `30`).
 - `CLOUDS_VERIFY_SSL` — verify the TLS certificate for Clouds Gateway requests (default `true`).
 - `CLOUDS_CA_BUNDLE` — optional CA bundle path available inside the MCP container when Clouds uses a private certificate authority.
+- `OUTLOOK_TENANT_ID` — UUID арендатора Microsoft Entra для OAuth client credentials.
+- `OUTLOOK_MCP_PORT` — локальный порт Outlook MCP (по умолчанию `8021`).
+- `OUTLOOK_TIMEOUT_SECONDS` — таймаут запросов к Microsoft Graph и Entra (по умолчанию `20`).
+- `GITLAB_MCP_PORT` — локальный порт GitLab MCP (по умолчанию `8022`).
+- `GITLAB_TIMEOUT_SECONDS` — таймаут запросов к GitLab API (по умолчанию `20`).
+- `GITLAB_CA_BUNDLE` — путь к дополнительному PEM-файлу CA внутри контейнера GitLab MCP.
 - `JIRA_CA_BUNDLE` — путь к CA bundle для self-hosted Jira, если используется внутренний CA.
 - `JIRA_TIMEOUT_SECONDS` — timeout запросов Atlassian Jira MCP.
 - `JIRA_MCP_MAX_RESULTS` — верхняя граница результатов Jira MCP в одном ответе.

@@ -7,6 +7,7 @@ import os
 from helpers.adapter_auth import AuthProfile
 from helpers.adapter_policy import ToolPolicy
 from helpers.mcp_adapter import AdapterConfig, MCPAdapter
+from helpers.mcp_connector import configured_broker_url
 
 
 def build_app() -> MCPAdapter:
@@ -29,6 +30,7 @@ def build_app() -> MCPAdapter:
             target_url_header=os.environ.get("MCP_ADAPTER_TARGET_URL_HEADER", ""),
         ),
         timeout_s=float(os.environ.get("MCP_ADAPTER_TIMEOUT_SECONDS", "120")),
+        trusted_broker_url=configured_broker_url(),
         broker_timeout_s=int(os.environ.get("MCP_SECRET_BROKER_TIMEOUT_SECONDS", "10")),
         session_ttl_s=int(os.environ.get("MCP_ADAPTER_SESSION_TTL_SECONDS", "3600")),
         max_request_bytes=int(os.environ.get("MCP_ADAPTER_MAX_REQUEST_BYTES", "262144")),

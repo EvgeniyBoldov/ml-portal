@@ -31,8 +31,23 @@ class ResultPage(BaseModel):
         return self
 
 
+def unwrap_confluence_result(payload: Any, source_tool: str) -> Any:
+    """Decode the one FastMCP string envelope used by the native Confluence tools."""
+    if (source_tool not in {"confluence_search", "confluence_get_page"}
+            or not isinstance(payload, dict) or set(payload) != {"result"}
+            or not isinstance(payload["result"], str)):
+        return payload
+    try:
+        decoded = json.loads(payload["result"])
+    except ValueError:
+        return payload
+    expected_type = list if source_tool == "confluence_search" else dict
+    return decoded if isinstance(decoded, expected_type) else payload
+
+
 def normalize_result(payload: Any, source_tool: str, arguments: dict[str, Any]) -> ResultPage:
     """Never infer collection paths from arbitrary JSON. Known adapters own them."""
+    payload = unwrap_confluence_result(payload, source_tool)
     # FastMCP represents string-returning Jira tools as structuredContent
     # {"result": "<JSON>"}. Decode exactly this one published envelope for
     # known Jira sources; never search inside arbitrary objects or records.

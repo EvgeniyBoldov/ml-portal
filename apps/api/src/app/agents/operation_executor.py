@@ -364,7 +364,10 @@ class DirectOperationExecutor:
                 ).bounded_dump()
             failure = MCPFailure.model_validate(failure).bounded_dump()
             return ToolResult.fail(failure["user_message"], mcp_failure=failure, user_message=failure["user_message"])
-        result = self._tool_result_from_payload(payload, secrets=_mcp_call_secrets(call.arguments))
+        result = self._tool_result_from_payload(
+            payload, secrets=_mcp_call_secrets(call.arguments),
+            source_tool=call.name if target.provider_type == "mcp" else "",
+        )
         logger.info(
             "runtime_mcp_tool_call_%s run_id=%s call_id=%s operation=%s mcp_tool=%s "
             "provider=%s data_instance_id=%s",
@@ -590,7 +593,9 @@ class DirectOperationExecutor:
         return result
 
     @staticmethod
-    def _tool_result_from_payload(payload: Dict[str, Any], *, secrets: tuple[str, ...] = ()) -> ToolResult:
+    def _tool_result_from_payload(
+        payload: Dict[str, Any], *, secrets: tuple[str, ...] = (), source_tool: str = "",
+    ) -> ToolResult:
         if payload.get("isError"):
             meta = payload.get("_meta") if isinstance(payload.get("_meta"), dict) else {}
             raw_failure = meta.get("portal.failure")
@@ -622,7 +627,9 @@ class DirectOperationExecutor:
                 and item["text"] != original.get("text")
                 for item, original in zip(safe_extras["items"], extras["items"])
             )
-            return ToolResult.ok(structured, mcp_content=safe_extras)
+            from app.services.tool_result_protocol import unwrap_confluence_result
+
+            return ToolResult.ok(unwrap_confluence_result(structured, source_tool), mcp_content=safe_extras)
 
         content = payload.get("content") or []
         text = _extract_mcp_text_content(content)

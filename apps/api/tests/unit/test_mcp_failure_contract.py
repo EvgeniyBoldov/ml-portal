@@ -259,3 +259,13 @@ def test_fastmcp_string_mirror_is_removed_before_bounding_distinct_content():
     assert len(extras["items"]) == 1
     assert extras["items"][0]["text"].startswith("Warning:")
     assert extras["warning_summaries"]
+
+
+def test_confluence_search_unwraps_the_native_hit_list():
+    hits = [{"id": "12", "title": "Page title", "content": {"value": "Search excerpt"}}]
+    wrapper = {"result": json.dumps(hits)}
+    payload = {"structuredContent": wrapper, "content": [{"type": "text", "text": wrapper["result"]}]}
+    result = DirectOperationExecutor._tool_result_from_payload(payload, source_tool="confluence_search")
+    assert result.data == hits
+    assert result.metadata["mcp_content"]["items"] == []
+    assert DirectOperationExecutor._tool_result_from_payload(payload).data == wrapper

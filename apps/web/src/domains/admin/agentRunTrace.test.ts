@@ -174,6 +174,28 @@ function withFinal(content: unknown): AgentRunDetail {
 }
 
 describe('agent result inspection', () => {
+  it('keeps the model fields and shows the public A2A result', () => {
+    const run = runFixture();
+    run.events[0].payload.launch_source = 'a2a';
+    run.events[2].payload.result = {
+      answer: 'Готово',
+      structured_response: null,
+      outputs: { structured_response: null },
+      a2a_result: 'Готово',
+      completion: 'fulfilled',
+    };
+    const [stage] = projectTraceStages(
+      replayRuntimeJournal(agentRunTraceEvents(run))
+    );
+    const { result } = stage.executorRuns[0];
+    expect(result.output).toBe('Готово');
+    expect(result.agentResponse).toMatchObject({
+      answer: 'Готово',
+      structuredData: null,
+      a2aResult: 'Готово',
+    });
+  });
+
   it.each([false, 0, null])(
     'shows the persisted result %j on a direct agent root',
     result => {

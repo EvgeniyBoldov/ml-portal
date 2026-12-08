@@ -166,7 +166,10 @@ class ShadowAgentService:
                     "Shadow agent did not fulfill the task", details={"error_code": outcome},
                 )
             try:
-                response = ShadowAgentResponse(agent=agent.slug, result=declaration.structured_response)
+                output = declaration.structured_response
+                if a2a and output is None and declaration.answer and declaration.answer.strip():
+                    output = declaration.answer
+                response = ShadowAgentResponse(agent=agent.slug, result=output)
                 # Python's JSON parser accepts NaN/Infinity; the public contract does not.
                 json.dumps(response.model_dump(), allow_nan=False)
             except (PydanticValidationError, ValueError, TypeError) as exc:
@@ -175,9 +178,12 @@ class ShadowAgentService:
                 "shadow_result_validated", agent_slug=agent.slug,
                 agent_version_id=str(version.id),
             ), OrchestrationPhase.AGENT)
-            result = {"structured_response": response.result, "completion": "fulfilled"}
-            if response.result is None:
+            result = {"structured_response": declaration.structured_response, "completion": "fulfilled"}
+            if declaration.structured_response is None:
                 result["outputs"] = {"structured_response": None}
+            if a2a:
+                result["answer"] = declaration.answer
+                result["a2a_result"] = response.result
             result_payload = {"result": result}
             outcome = "completed"
             status = "completed"

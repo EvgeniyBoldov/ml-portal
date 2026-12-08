@@ -137,6 +137,18 @@ def _json_kind(value: Any) -> str:
     return "unknown"
 
 
+def _confluence_page_body_path(value: Any) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    for path in ("/metadata/content/value", "/content/value", "/result"):
+        try:
+            if isinstance(_json_pointer(value, path), str):
+                return path
+        except ToolResultStoreError:
+            continue
+    return None
+
+
 class ResultWorkspace:
     async def save_source(self, *, payload: Any, source_tool: str, arguments: dict[str, Any], **scope: Any) -> tuple[dict[str, Any], dict[str, Any]]:
         page = normalized_page(payload, source_tool, arguments)
@@ -151,6 +163,9 @@ class ResultWorkspace:
             dataset_meta=meta, source_complete=page.meta.complete,
             source_page={"page_key": page_key(arguments), "payload": {"value": safe_value, "meta": meta}, "meta": meta,
                          "value": safe_value, "source_tool": source_tool, "arguments": arguments}, **scope)
+        if source_tool == "confluence_get_page" and len(safe_value) == 1:
+            if (path := _confluence_page_body_path(safe_value[0])) is not None:
+                descriptor["text_path"] = path
         return descriptor, {"value": safe_value, "meta": {key: value for key, value in meta.items() if key != "next_arguments"}}
 
     async def state(self, *, result_id: str, run_id: str, tenant_id: UUID, user_id: UUID) -> dict[str, Any]:
@@ -309,6 +324,18 @@ class ResultWorkspace:
                     else:
                         exceeds = len(json.dumps(candidate_values, ensure_ascii=False, default=str).encode()) > budget
             if exceeds:
+                if not values and path is None and not fields:
+                    from app.runtime.memory.tool_ledger import canonical_operation_name
+
+                    source_tool = (state["dataset_meta"] or {}).get("source_tool") or state["operation"]
+                    if canonical_operation_name(source_tool) == "confluence_get_page":
+                        body_path = _confluence_page_body_path(value)
+                        if body_path is not None:
+                            return await self.read(
+                                offset=offset, limit=1, path=body_path, text_limit=text_limit or 1200,
+                                revision=state["revision"], context_budget_tokens=context_budget_tokens,
+                                context_model=context_model, **scope,
+                            )
                 break
             values.append(value)
         next_offset = offset + len(values)

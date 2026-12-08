@@ -914,6 +914,15 @@ class OperationExecutionFacade:
                 {"role": "tool", "content": rendered},
             ]}) <= context_budget_tokens
 
+        def stored_text_action() -> ResultNextAction | None:
+            if not stored_result or not (path := stored_result.get("text_path")):
+                return None
+            return ResultNextAction(arguments={
+                "result_id": str(stored_result["result_id"]),
+                "revision": int(stored_result.get("revision") or 1),
+                "offset": 0, "limit": 1, "path": path, "text_offset": 0, "text_limit": 1200,
+            }, message="Read the saved page body in chunks.")
+
         def limited_result() -> str:
             if stored_result:
                 limitation = ModelResultView(
@@ -924,7 +933,7 @@ class OperationExecutionFacade:
                     delivery="direct" if result.delivery == "direct" and result.metadata.get("direct_recovery") else None,
                     recovery_reason=(str(result.metadata.get("direct_recovery", {}).get("reason"))
                                      if isinstance(result.metadata.get("direct_recovery"), dict) else None),
-                    next_action=ResultNextAction(arguments={"result_id": str(stored_result.get("result_id") or ""),
+                    next_action=stored_text_action() or ResultNextAction(arguments={"result_id": str(stored_result.get("result_id") or ""),
                         "revision": int(stored_result.get("revision") or 1), "offset": 0, "limit": 5},
                         message="Read a smaller page with result.read."),
                 ).context_payload()
@@ -1169,7 +1178,7 @@ class OperationExecutionFacade:
                     limit=payload.get("limit") if isinstance(payload, dict) else None,
                     page_may_have_more=payload.get("page_may_have_more") if isinstance(payload, dict) else None,
                     query_complete=payload.get("query_complete") if isinstance(payload, dict) else None,
-                    next_action=None if isinstance(records, list) else ResultNextAction(
+                    next_action=None if isinstance(records, list) else stored_text_action() or ResultNextAction(
                         arguments={"result_id": str(stored_result.get("result_id") or ""),
                                    "revision": int(stored_result.get("revision") or 1),
                                    "offset": 0, "limit": 10},
@@ -1197,7 +1206,7 @@ class OperationExecutionFacade:
                 if _fits_result_budget(rendered):
                     return rendered
                 view.records = None
-                view.next_action = ResultNextAction(tool="result.describe", arguments={
+                view.next_action = stored_text_action() or ResultNextAction(tool="result.describe", arguments={
                     "result_id": view.result_id,
                 }, message="Inspect available fields, then read a smaller projection.")
                 rendered = _json_dumps_exact(view.context_payload(), ensure_ascii=False, default=str)

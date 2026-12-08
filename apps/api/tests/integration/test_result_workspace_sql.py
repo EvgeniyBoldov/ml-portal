@@ -779,3 +779,65 @@ async def test_collection_info_pages_profile_only_selected_fields_and_preserve_c
     assert missing_payload["schema"]["field_page"] == missing["coverage"]["fields"] == {
         "offset": 0, "total": 0, "shown": 0,
     }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("delivery", "include_metadata"), [
+    ("stored", True), ("direct", True), ("direct", False), ("legacy", True),
+])
+async def test_confluence_body_reaches_agent_in_chunks_after_store(workspace_pg, delivery, include_metadata):
+    from app.agents.context import ToolCall, ToolContext
+    from app.agents.operation_executor import DirectOperationExecutor
+    from app.agents.runtime.result_context import DirectResultReference
+    from app.agents.runtime.result_workspace_tools import execute_workspace, with_workspace_operations
+    from app.agents.runtime.tools import OperationExecutionFacade
+
+    workspace, scope, _ = workspace_pg
+    body = "Описание настройки и порядок действий.\n" * 120
+    native_page = {"content": {"value": body}}
+    if include_metadata:
+        native_page = {"metadata": {"id": "12", "title": "Настройка", **native_page}}
+    envelope = {"result": json.dumps(native_page, ensure_ascii=False)}
+    tool = DirectOperationExecutor._tool_result_from_payload(
+        {"structuredContent": envelope, "content": [{"type": "text", "text": envelope["result"]}]},
+        source_tool="confluence_get_page",
+    )
+    assert tool.data == native_page
+    assert tool.metadata["mcp_content"]["items"] == []
+    save_scope = dict(operation="instance.confluence.confluence_get_page", call_id="source",
+                      task_id="a2a-task", agent_execution_id="a2a-execution", **scope)
+    if delivery == "stored":
+        saved, tool.data = await workspace.save_source(
+            payload=tool.data, source_tool="confluence_get_page", arguments={"page_id": "12"}, **save_scope,
+        )
+        action = json.loads(OperationExecutionFacade.format_result_for_context(
+            tool, stored_result=saved, context_budget_tokens=900,
+        ))["next_action"]
+        assert action["arguments"]["path"] == "/metadata/content/value"
+    else:
+        saved = await ToolResultStore().save(payload=envelope if delivery == "legacy" else tool.data, **save_scope)
+        action = DirectResultReference.from_recovery({**saved, "reason": "batch_context_budget"}).next_action.model_dump()
+    assert "result.read" in {op.operation_slug for op in with_workspace_operations([], current_results=[saved])}
+
+    ctx = ToolContext(user_id=scope["user_id"], tenant_id=scope["tenant_id"], extra={
+        "shadow_execution": True, "runtime_root_run_id": scope["run_id"],
+        "runtime_tool_result_context_budget_tokens": 900,
+    })
+    chunks = []
+    for index in range(20):
+        outcome = await execute_workspace(
+            ToolCall(id=str(index), tool_name=action["tool"], arguments=action["arguments"]),
+            ctx, None, [], None,
+        )
+        assert outcome.success
+        view = json.loads(OperationExecutionFacade.format_result_for_context(
+            outcome, operation_slug="result.read", context_budget_tokens=900,
+        ))
+        assert view["path"] == ("/result" if delivery == "legacy" else
+                                ("/metadata/content/value" if include_metadata else "/content/value"))
+        assert view["records"]
+        chunks.extend(view["records"])
+        if view["read_complete"]:
+            break
+        action = view["next_action"]
+    assert "".join(chunks) == (envelope["result"] if delivery == "legacy" else body)

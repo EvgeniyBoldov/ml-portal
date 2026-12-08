@@ -12,7 +12,8 @@ from urllib.parse import quote, urlparse, urlunparse
 import httpx
 from fastapi import FastAPI, Header, Request, Response
 
-from helpers.adapter_auth import resolve_request_credential, upstream_auth_headers
+from helpers.adapter_auth import upstream_auth_headers
+from helpers.mcp_connector import resolve_request_credential
 from helpers.observability import (
     log_mcp_event,
     normalize_request_id,

@@ -113,6 +113,22 @@ services:
         MCP_SERVER_DIR: clouds
     image: ${IMAGE_REPOSITORY:?IMAGE_REPOSITORY is required}/mcp-clouds:${APP_IMAGE_TAG:?APP_IMAGE_TAG is required}
 
+  outlook-mcp:
+    build:
+      context: .
+      dockerfile: mcp/mcp_server.dockerfile
+      args:
+        MCP_SERVER_DIR: outlook
+    image: ${IMAGE_REPOSITORY:?IMAGE_REPOSITORY is required}/mcp-outlook:${APP_IMAGE_TAG:?APP_IMAGE_TAG is required}
+
+  gitlab-mcp:
+    build:
+      context: .
+      dockerfile: mcp/mcp_server.dockerfile
+      args:
+        MCP_SERVER_DIR: gitlab
+    image: ${IMAGE_REPOSITORY:?IMAGE_REPOSITORY is required}/mcp-gitlab:${APP_IMAGE_TAG:?APP_IMAGE_TAG is required}
+
   # ---------------------------------------------------------------------------
   # MCP — SQL / dbhub
   # ---------------------------------------------------------------------------

@@ -334,6 +334,38 @@ async def test_shadow_service_preserves_json_values(invocation, result):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("a2a", "structured", "answer", "expected"), [
+    (True, None, "  Ready\n", "  Ready\n"),
+    (True, None, "  \n", None),
+    (True, None, None, None),
+    (True, False, "Ready", False),
+    (True, 0, "Ready", 0),
+    (True, [], "Ready", []),
+    (True, {}, "Ready", {}),
+    (False, None, "Ready", None),
+])
+async def test_invocation_selects_a2a_result(invocation, a2a, structured, answer, expected):
+    invocation.service.executor.execute_attempt.return_value = TaskExecutionReceipt(
+        declaration=TaskCompletionDeclaration(
+            completion="fulfilled", structured_response=structured, answer=answer,
+        ),
+    )
+    response = await invocation.service.invoke(
+        ShadowAgentRequest(agent="shadow-a", data={}), a2a=a2a, **invocation.kwargs,
+    )
+    assert response.result == expected
+    assert type(response.result) is type(expected)
+    end = next(call.args[0] for call in invocation.journal.emit.await_args_list
+               if call.args[0].type.value == "agent_end")
+    assert end.data["result"]["structured_response"] == structured
+    if a2a:
+        assert end.data["result"]["answer"] == answer
+        assert end.data["result"]["a2a_result"] == expected
+    else:
+        assert "a2a_result" not in end.data["result"]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failed_event", ["error", "agent_end", "run_end"])
 async def test_shadow_journal_failure_preserves_original_error_and_attempts_run_end(invocation, failed_event):
     original = TaskExecutionError(code="original_failure", message="original", retryable=False)
