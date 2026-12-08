@@ -12,6 +12,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 
 from helpers.adapter_auth import AuthProfile, upstream_auth_headers
+from helpers.adapter_policy import enabled_tool_names
 from helpers.mcp_connector import resolve_request_credential
 from helpers.observability import log_mcp_event, normalize_request_id, safe_error_detail, safe_target
 
@@ -332,6 +333,110 @@ def _as_tool_result(data: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+TOOL_DESCRIPTORS = [
+    {
+        "name": "netbox_get_device",
+        "description": "Get a device by its exact name.",
+        "inputSchema": {
+            "type": "object",
+            "x-runtime": {"risk_level": "safe"},
+            "properties": {
+                "name": {"type": "string", "description": "Exact device hostname as stored in NetBox"},
+            },
+            "required": ["name"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+        },
+    },
+    {
+        "name": "netbox_search_devices",
+        "description": "Search device names and descriptions by non-empty text.",
+        "inputSchema": {
+            "type": "object",
+            "x-runtime": {"risk_level": "safe"},
+            "properties": {
+                "query": {"type": "string", "description": "Search string matched against device name, description"},
+                "limit": {"type": "integer", "default": 20, "description": "Max results (1-200)"},
+                "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Page offset"},
+            },
+            "required": ["query"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+        },
+    },
+    {
+        "name": "netbox_list_sites",
+        "description": "List a page of sites with count and next-page metadata.",
+        "inputSchema": {
+            "type": "object",
+            "x-runtime": {"risk_level": "safe"},
+            "properties": {
+                "limit": {"type": "integer", "default": 50, "description": "Max results"},
+                "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Page offset"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+        },
+    },
+    {
+        "name": "netbox_get_objects",
+        "description": "List a page of one NetBox object type, optionally filtered. Nested attributes remain in the records.",
+        "inputSchema": {
+            "type": "object",
+            "x-runtime": {"risk_level": "safe"},
+            "properties": {
+                "object_type": {"type": "string", "description": "NetBox object type, e.g. ipam.prefix or dcim.device"},
+                "filters": {"type": "object", "description": "NetBox API query filters for this type; e.g. prefix for ipam.prefix, address for ipam.ipaddress, device for dcim.interface, site/status for dcim.device"},
+                "limit": {"type": "integer", "default": 50, "description": "Max results (1-200)"},
+                "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Page offset; advance when next is present"},
+            },
+            "required": ["object_type"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+        },
+    },
+    {
+        "name": "netbox_search_objects",
+        "description": "Search up to five NetBox object types by non-empty text. Returns matching records and per-type errors.",
+        "inputSchema": {
+            "type": "object",
+            "x-runtime": {"risk_level": "safe"},
+            "properties": {
+                "q": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "Non-empty text matched inside the selected object types"},
+                "object_types": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "At most five object types, e.g. ipam.prefix and ipam.ipaddress; omitted means the five default types",
+                },
+                "limit": {"type": "integer", "default": 20, "description": "Max results per type"},
+                "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Page offset applied to each type"},
+            },
+            "required": ["q"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+        },
+    },
+]
+ENABLED_TOOLS = enabled_tool_names(
+    "NETBOX_MCP_ENABLED_TOOLS", {tool["name"] for tool in TOOL_DESCRIPTORS},
+)
+
+
 @app.get("/healthz")
 async def healthz() -> dict[str, str]:
     return {"status": "ok"}
@@ -374,113 +479,14 @@ async def mcp_root(
             return _jsonrpc_err(rpc_id, -32002, "Session not initialized")
 
         if method == "tools/list":
-            return _jsonrpc_ok(
-                rpc_id,
-                {
-                    "tools": [
-                        {
-                            "name": "netbox_get_device",
-                            "description": "Get a device by its exact name.",
-                            "inputSchema": {
-                                "type": "object",
-                                "x-runtime": {"risk_level": "safe"},
-                                "properties": {
-                                    "name": {"type": "string", "description": "Exact device hostname as stored in NetBox"},
-                                },
-                                "required": ["name"],
-                            },
-                            "annotations": {
-                                "readOnlyHint": True,
-                                "destructiveHint": False,
-                                "idempotentHint": True,
-                            },
-                        },
-                        {
-                            "name": "netbox_search_devices",
-                            "description": "Search device names and descriptions by non-empty text.",
-                            "inputSchema": {
-                                "type": "object",
-                                "x-runtime": {"risk_level": "safe"},
-                                "properties": {
-                                    "query": {"type": "string", "description": "Search string matched against device name, description"},
-                                    "limit": {"type": "integer", "default": 20, "description": "Max results (1-200)"},
-                                    "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Page offset"},
-                                },
-                                "required": ["query"],
-                            },
-                            "annotations": {
-                                "readOnlyHint": True,
-                                "destructiveHint": False,
-                                "idempotentHint": True,
-                            },
-                        },
-                        {
-                            "name": "netbox_list_sites",
-                            "description": "List a page of sites with count and next-page metadata.",
-                            "inputSchema": {
-                                "type": "object",
-                                "x-runtime": {"risk_level": "safe"},
-                                "properties": {
-                                    "limit": {"type": "integer", "default": 50, "description": "Max results"},
-                                    "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Page offset"},
-                                },
-                            },
-                            "annotations": {
-                                "readOnlyHint": True,
-                                "destructiveHint": False,
-                                "idempotentHint": True,
-                            },
-                        },
-                        {
-                            "name": "netbox_get_objects",
-                            "description": "List a page of one NetBox object type, optionally filtered. Nested attributes remain in the records.",
-                            "inputSchema": {
-                                "type": "object",
-                                "x-runtime": {"risk_level": "safe"},
-                                "properties": {
-                                    "object_type": {"type": "string", "description": "NetBox object type, e.g. ipam.prefix or dcim.device"},
-                                    "filters": {"type": "object", "description": "NetBox API query filters for this type; e.g. prefix for ipam.prefix, address for ipam.ipaddress, device for dcim.interface, site/status for dcim.device"},
-                                    "limit": {"type": "integer", "default": 50, "description": "Max results (1-200)"},
-                                    "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Page offset; advance when next is present"},
-                                },
-                                "required": ["object_type"],
-                            },
-                            "annotations": {
-                                "readOnlyHint": True,
-                                "destructiveHint": False,
-                                "idempotentHint": True,
-                            },
-                        },
-                        {
-                            "name": "netbox_search_objects",
-                            "description": "Search up to five NetBox object types by non-empty text. Returns matching records and per-type errors.",
-                            "inputSchema": {
-                                "type": "object",
-                                "x-runtime": {"risk_level": "safe"},
-                                "properties": {
-                                    "q": {"type": "string", "minLength": 1, "pattern": "\\S", "description": "Non-empty text matched inside the selected object types"},
-                                    "object_types": {
-                                        "type": "array",
-                                        "items": {"type": "string"},
-                                        "description": "At most five object types, e.g. ipam.prefix and ipam.ipaddress; omitted means the five default types",
-                                    },
-                                    "limit": {"type": "integer", "default": 20, "description": "Max results per type"},
-                                    "offset": {"type": "integer", "minimum": 0, "default": 0, "description": "Page offset applied to each type"},
-                                },
-                                "required": ["q"],
-                            },
-                            "annotations": {
-                                "readOnlyHint": True,
-                                "destructiveHint": False,
-                                "idempotentHint": True,
-                            },
-                        },
-                    ]
-                },
-            )
+            return _jsonrpc_ok(rpc_id, {
+                "tools": [tool for tool in TOOL_DESCRIPTORS if tool["name"] in ENABLED_TOOLS],
+            })
 
         if method == "tools/call":
             tool_name = str(params.get("name") or "")
+            if tool_name not in ENABLED_TOOLS:
+                return _jsonrpc_err(rpc_id, -32005, f"Tool '{tool_name}' not found")
             arguments = params.get("arguments") or {}
             context = arguments.get("instance_context") if isinstance(arguments, dict) else None
             context = context if isinstance(context, dict) else {}
