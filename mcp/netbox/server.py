@@ -12,8 +12,7 @@ import httpx
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 
 from helpers.adapter_auth import AuthProfile, upstream_auth_headers
-from helpers.adapter_policy import enabled_tool_names
-from helpers.mcp_connector import resolve_request_credential
+from helpers.mcp_connector import configured_tool_policy, resolve_request_credential
 from helpers.observability import log_mcp_event, normalize_request_id, safe_error_detail, safe_target
 
 
@@ -432,9 +431,8 @@ TOOL_DESCRIPTORS = [
         },
     },
 ]
-ENABLED_TOOLS = enabled_tool_names(
-    "NETBOX_MCP_ENABLED_TOOLS", {tool["name"] for tool in TOOL_DESCRIPTORS},
-)
+TOOL_POLICY = configured_tool_policy(TOOL_DESCRIPTORS, allowlist_env="NETBOX_MCP_ENABLED_TOOLS")
+PUBLISHED_TOOLS = TOOL_POLICY.filter_tools(TOOL_DESCRIPTORS)
 
 
 @app.get("/healthz")
@@ -479,13 +477,11 @@ async def mcp_root(
             return _jsonrpc_err(rpc_id, -32002, "Session not initialized")
 
         if method == "tools/list":
-            return _jsonrpc_ok(rpc_id, {
-                "tools": [tool for tool in TOOL_DESCRIPTORS if tool["name"] in ENABLED_TOOLS],
-            })
+            return _jsonrpc_ok(rpc_id, {"tools": PUBLISHED_TOOLS})
 
         if method == "tools/call":
             tool_name = str(params.get("name") or "")
-            if tool_name not in ENABLED_TOOLS:
+            if not TOOL_POLICY.allows(tool_name):
                 return _jsonrpc_err(rpc_id, -32005, f"Tool '{tool_name}' not found")
             arguments = params.get("arguments") or {}
             context = arguments.get("instance_context") if isinstance(arguments, dict) else None

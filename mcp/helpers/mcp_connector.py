@@ -1,14 +1,36 @@
-"""Portal MCP connector for exchanging a per-call token for a data source credential."""
+"""Portal MCP connector for tool policy and per-call credential exchange."""
 from __future__ import annotations
 
+import json
 import logging
 import os
+from typing import Any
 
+from helpers.adapter_policy import ToolPolicy, enabled_tool_names
 from helpers.observability import _safe_log_atom, normalize_request_id
 from helpers.secret_broker import ResolvedCredential as ResolvedCredential
 from helpers.secret_broker import SecretBrokerClient, extract_credential_access
 
 logger = logging.getLogger("mcp.adapter_auth")
+
+
+def configured_tool_policy(
+    tools: list[dict[str, Any]], *, allowlist_env: str = "MCP_ADAPTER_ENABLED_TOOLS",
+) -> ToolPolicy:
+    """Build the discovery and dispatch policy for a local tool catalog."""
+    descriptor_env = "MCP_ADAPTER_TOOL_DESCRIPTORS"
+    overrides = json.loads(os.environ.get(descriptor_env) or "{}")
+    if not isinstance(overrides, dict) or any(not isinstance(value, dict) for value in overrides.values()):
+        raise ValueError(f"{descriptor_env} must be a JSON object keyed by tool name")
+
+    descriptors = {
+        tool["name"]: {
+            "x-runtime": tool.get("inputSchema", {}).get("x-runtime"),
+            **overrides.get(tool["name"], {}),
+        }
+        for tool in tools
+    }
+    return ToolPolicy(enabled_tool_names(allowlist_env, descriptors), descriptors)
 
 
 def configured_broker_url() -> str:
