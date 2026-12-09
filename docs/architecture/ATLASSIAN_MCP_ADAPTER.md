@@ -77,9 +77,9 @@ ports remain `ATLASSIAN_JIRA_ADAPTER_PORT` (8017) and
 `ATLASSIAN_CONFLUENCE_ADAPTER_PORT` (8018); health is available at `/healthz`.
 
 `ATLASSIAN_JIRA_MCP_ENABLED_TOOLS` and `ATLASSIAN_CONFLUENCE_MCP_ENABLED_TOOLS`
-are comma-separated allowlists. Defaults are
-`jira_search,jira_get_issue,jira_get_project_issues,jira_create_issue,jira_update_issue`
-and `confluence_search,confluence_get_page`. Every enabled operation needs an
+are comma-separated allowlists. An empty or unset list exposes no tools.
+Set the required names in the deployment env before updating the adapter.
+Every enabled operation needs an
 explicit `safe` or `risky` descriptor. `MCP_ADAPTER_TOOL_DESCRIPTORS` supplies
 descriptions and risk metadata for additional tools.
 
@@ -91,8 +91,8 @@ permission to create or edit issues in the project. `jira_create_issue` takes
 `{"summary":"New title"}`. Portal exposes issue field updates. Attachment
 uploads from local filesystem paths are blocked before credential resolution.
 
-If your environment overrides `ATLASSIAN_JIRA_MCP_ENABLED_TOOLS`, add both
-write tools to that value. After deploying the adapter, rescan the Jira provider
+To enable Jira issue writes, add both write tools to
+`ATLASSIAN_JIRA_MCP_ENABLED_TOOLS`. After deploying the adapter, rescan the Jira provider
 in Portal and enable the new operations for the intended collection.
 
 Source endpoint variables `ATLASSIAN_JIRA_URL`, `ATLASSIAN_CONFLUENCE_URL` and

@@ -359,7 +359,7 @@ async def test_real_confluence_tool_uses_bound_source(kind, requests_mock):
 
 
 @pytest.mark.asyncio
-async def test_jira_default_issue_writes_use_native_tools_with_broker_credentials(monkeypatch):
+async def test_jira_enabled_issue_writes_use_native_tools_with_broker_credentials(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -367,7 +367,7 @@ async def test_jira_default_issue_writes_use_native_tools_with_broker_credential
     from mcp_atlassian.jira import JiraFetcher
 
     monkeypatch.setenv("READ_ONLY_MODE", "false")
-    monkeypatch.setattr(server, "ENABLED_TOOLS", frozenset(server.DEFAULT_TOOLS.split(",")))
+    monkeypatch.setenv("ATLASSIAN_MCP_ENABLED_TOOLS", "jira_create_issue,jira_update_issue")
     gateway = server._build_app()
     resolve = AsyncMock(return_value=credential())
     monkeypatch.setattr(gateway, "_resolve_credential", resolve)

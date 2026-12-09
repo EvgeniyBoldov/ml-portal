@@ -366,7 +366,7 @@ services:
     environment:
       - PORT=8080
       - READ_ONLY_MODE=false
-      - ATLASSIAN_MCP_ENABLED_TOOLS=${ATLASSIAN_JIRA_MCP_ENABLED_TOOLS:-jira_search,jira_get_issue,jira_get_project_issues,jira_create_issue,jira_update_issue}
+      - ATLASSIAN_MCP_ENABLED_TOOLS=${ATLASSIAN_JIRA_MCP_ENABLED_TOOLS:-}
       - MCP_ADAPTER_TOOL_DESCRIPTORS=${MCP_ADAPTER_TOOL_DESCRIPTORS:-}
       - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
       - MCP_CREDENTIAL_BROKER_BASE_URL=${MCP_CREDENTIAL_BROKER_BASE_URL:-http://api:8000}
@@ -386,42 +386,12 @@ services:
     environment:
       - PORT=8080
       - READ_ONLY_MODE=false
-      - ATLASSIAN_MCP_ENABLED_TOOLS=${ATLASSIAN_CONFLUENCE_MCP_ENABLED_TOOLS:-confluence_search,confluence_get_page}
+      - ATLASSIAN_MCP_ENABLED_TOOLS=${ATLASSIAN_CONFLUENCE_MCP_ENABLED_TOOLS:-}
       - MCP_ADAPTER_TOOL_DESCRIPTORS=${MCP_ADAPTER_TOOL_DESCRIPTORS:-}
       - MCP_SECRET_BROKER_TIMEOUT_SECONDS=${MCP_SECRET_BROKER_TIMEOUT_SECONDS:-10}
       - MCP_CREDENTIAL_BROKER_BASE_URL=${MCP_CREDENTIAL_BROKER_BASE_URL:-http://api:8000}
       - MCP_CREDENTIAL_BROKER_RESOLVE_PATH=${MCP_CREDENTIAL_BROKER_RESOLVE_PATH:-/api/v1/internal/mcp/credentials/resolve}
       - ATLASSIAN_MCP_TIMEOUT_SECONDS=${ATLASSIAN_MCP_TIMEOUT_SECONDS:-120}
-    restart: unless-stopped
-
-  # One gateway instance per external HTTP MCP provider. Configure upstream
-  # and allowlist before starting with --profile mcp-adapter.
-  mcp-adapter:
-    profiles: ["mcp-adapter"]
-    build:
-      context: .
-      dockerfile: mcp/mcp_server.dockerfile
-      args:
-        - MCP_SERVER_DIR=adapter
-    ports:
-      - "127.0.0.1:${MCP_ADAPTER_PORT:-8019}:8080"
-    environment:
-      - PORT=8080
-      - MCP_CREDENTIAL_BROKER_BASE_URL=${MCP_CREDENTIAL_BROKER_BASE_URL:-http://api:8000}
-      - MCP_CREDENTIAL_BROKER_RESOLVE_PATH=${MCP_CREDENTIAL_BROKER_RESOLVE_PATH:-/api/v1/internal/mcp/credentials/resolve}
-      - MCP_ADAPTER_UPSTREAM_URL=${MCP_ADAPTER_UPSTREAM_URL:-http://upstream-mcp:8080/mcp}
-      - MCP_ADAPTER_ENABLED_TOOLS=${MCP_ADAPTER_ENABLED_TOOLS:-}
-      - MCP_ADAPTER_AUTH_PROFILE=${MCP_ADAPTER_AUTH_PROFILE:-standard}
-      - MCP_ADAPTER_TOKEN_HEADER=${MCP_ADAPTER_TOKEN_HEADER:-Authorization}
-      - MCP_ADAPTER_TOKEN_SCHEME=${MCP_ADAPTER_TOKEN_SCHEME:-Bearer}
-      - MCP_ADAPTER_API_KEY_HEADER=${MCP_ADAPTER_API_KEY_HEADER:-X-API-Key}
-      - MCP_ADAPTER_TARGET_URL_HEADER=${MCP_ADAPTER_TARGET_URL_HEADER:-}
-      - MCP_ADAPTER_TOOL_DESCRIPTORS=${MCP_ADAPTER_TOOL_DESCRIPTORS:-}
-      - MCP_ADAPTER_TIMEOUT_SECONDS=${MCP_ADAPTER_TIMEOUT_SECONDS:-120}
-      - MCP_ADAPTER_CA_BUNDLE=${MCP_ADAPTER_CA_BUNDLE:-}
-      - VERIFY_SSL=${MCP_ADAPTER_VERIFY_SSL:-true}
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
   ml-inference-mcp:
