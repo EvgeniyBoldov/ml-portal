@@ -209,7 +209,7 @@ variables. The separate experimental `server:app` remains in the source tree.
 - `GITLAB_MCP_PORT` — локальный порт GitLab MCP (по умолчанию `8022`).
 - `GITLAB_TIMEOUT_SECONDS` — таймаут запросов к GitLab API (по умолчанию `20`).
 - `GITLAB_CA_BUNDLE` — путь к дополнительному PEM-файлу CA внутри контейнера GitLab MCP.
-- `NETBOX_MCP_ENABLED_TOOLS`, `OUTLOOK_MCP_ENABLED_TOOLS`, `GITLAB_MCP_ENABLED_TOOLS` — точные имена инструментов через запятую. Пустое значение включает полный встроенный каталог. Списки в `env.example` можно перенести в production env. Классификация риска задана в коде этих сервисов.
+- `NETBOX_MCP_ENABLED_TOOLS`, `OUTLOOK_MCP_ENABLED_TOOLS`, `GITLAB_MCP_ENABLED_TOOLS` — точные имена инструментов через запятую. Пустое значение включает полный встроенный каталог. Списки в `env.example` можно перенести в production env. Через `MCP_ADAPTER_TOOL_DESCRIPTORS` можно переопределить встроенные дескрипторы, включая уровень риска.
 - `JIRA_CA_BUNDLE` — путь к CA bundle для self-hosted Jira, если используется внутренний CA.
 - `JIRA_TIMEOUT_SECONDS` — timeout запросов Atlassian Jira MCP.
 - `JIRA_MCP_MAX_RESULTS` — верхняя граница результатов Jira MCP в одном ответе.

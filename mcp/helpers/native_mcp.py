@@ -14,8 +14,10 @@ import httpx
 from fastapi import FastAPI, Request, Response
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from helpers.adapter_policy import INTERNAL_ARGUMENTS, enabled_tool_names
-from helpers.mcp_connector import ResolvedCredential, configured_broker_url, resolve_request_credential
+from helpers.adapter_policy import INTERNAL_ARGUMENTS
+from helpers.mcp_connector import (
+    ResolvedCredential, configured_broker_url, configured_tool_policy, resolve_request_credential,
+)
 from helpers.observability import BrokerHTTPError, log_mcp_event, normalize_request_id
 from portal_mcp_contract import MCPFailure, MCPFailureCategory, MCPFailureKind, public_user_message
 
@@ -59,8 +61,9 @@ def create_native_app(
     tools: dict[str, NativeTool],
     execute: Callable[[ResolvedCredential, str, ToolInput, NativeCall], Awaitable[dict[str, Any]]],
 ) -> FastAPI:
-    enabled = enabled_tool_names(f"{service.upper()}_MCP_ENABLED_TOOLS", tools)
-    tools = {name: tool for name, tool in tools.items() if name in enabled}
+    catalog = [tool.descriptor(name) for name, tool in tools.items()]
+    policy = configured_tool_policy(catalog, allowlist_env=f"{service.upper()}_MCP_ENABLED_TOOLS")
+    published_tools = policy.filter_tools(catalog)
     app = FastAPI(title=f"{service} MCP")
     server_name = f"{service.lower()}-mcp"
     logger = logging.getLogger(f"mcp.{service.lower()}")
@@ -101,14 +104,14 @@ def create_native_app(
         if method == "ping":
             return {**envelope, "result": {}}
         if method == "tools/list":
-            return {**envelope, "result": {"tools": [tool.descriptor(name) for name, tool in tools.items()]}}
+            return {**envelope, "result": {"tools": published_tools}}
         if method != "tools/call":
             return _rpc_error(rpc_id, -32601, "Method not found")
         params = payload.get("params")
         if not isinstance(params, dict) or not isinstance(params.get("arguments", {}), dict):
             return _rpc_error(rpc_id, -32602, "Invalid tool arguments")
         name = params.get("name")
-        if not isinstance(name, str) or name not in tools:
+        if not isinstance(name, str) or not policy.allows(name):
             return _rpc_error(rpc_id, -32602, "Unknown tool")
         arguments = params.get("arguments", {})
         try:

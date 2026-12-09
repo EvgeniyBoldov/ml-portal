@@ -75,5 +75,8 @@ class ToolPolicy:
     def filter_result(self, payload: dict[str, Any]) -> dict[str, Any]:
         result = payload.get("result")
         if isinstance(result, dict) and isinstance(result.get("tools"), list):
-            result["tools"] = [self.decorate(t) for t in result["tools"] if self.allows(str(t.get("name") or ""))]
+            result["tools"] = self.filter_tools(result["tools"])
         return payload
+
+    def filter_tools(self, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [self.decorate(tool) for tool in tools if self.allows(str(tool.get("name") or ""))]

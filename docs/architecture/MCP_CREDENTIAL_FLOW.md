@@ -31,6 +31,28 @@ credential = await resolve_request_credential(
 
 Portal передаёт короткоживущий токен в `arguments.instance_context.credential_access`. Коннектор обменивает его на `auth_type`, `payload` и зарегистрированный `source_url` через внутренний брокер Portal. `configured_broker_url()` читает `MCP_CREDENTIAL_BROKER_BASE_URL` и `MCP_CREDENTIAL_BROKER_RESOLVE_PATH` из окружения сервера и ограничивает обмен этим адресом. Используйте полученные данные только в текущем вызове. Передавайте в прикладную часть только публичные аргументы инструмента. Обработчики `initialize` и `tools/list` должны работать до обращения к брокеру. Примеры прямых интеграций есть в [Outlook MCP](OUTLOOK_MCP.md) и [GitLab MCP](GITLAB_MCP.md).
 
+### Управление инструментами и уровнем риска
+
+Для собственного MCP вызовите `configured_tool_policy()` из [MCP-коннектора](../../mcp/helpers/mcp_connector.py) при запуске сервера. Передайте каталог MCP-дескрипторов с именами и схемами инструментов. Коннектор читает список разрешённых имён из `MCP_ADAPTER_ENABLED_TOOLS`. Чтобы использовать отдельную переменную для сервиса, передайте её имя в `allowlist_env`. Пустое значение включает весь переданный каталог. Непустой список принимает точные имена через запятую.
+
+```dotenv
+MY_MCP_ENABLED_TOOLS=my_search
+MCP_ADAPTER_TOOL_DESCRIPTORS='{"my_search":{"x-runtime":{"risk_level":"safe"}},"my_update":{"x-runtime":{"risk_level":"risky"}}}'
+```
+
+```python
+from helpers.mcp_connector import configured_tool_policy
+
+policy = configured_tool_policy(tool_catalog, allowlist_env="MY_MCP_ENABLED_TOOLS")
+published_tools = policy.filter_tools(tool_catalog)
+```
+
+Верните `published_tools` в `tools/list`. В `tools/call` проверяйте `policy.allows(tool_name)` до получения учётных данных и запуска инструмента. В примере в discovery попадёт только `my_search`, а прямой вызов `my_update` следует отклонить.
+
+Для каждого разрешённого инструмента укажите `safe` или `risky` в `inputSchema.x-runtime.risk_level` встроенного каталога или в `MCP_ADAPTER_TOOL_DESCRIPTORS`. Значение из env переопределяет встроенное. Через ту же переменную можно задать `description`, `title` и `annotations`. После изменения env пересоздайте контейнер и пересканируйте провайдер. Если для операции в реестре Portal уже сохранён уровень риска, пересканирование сохраняет его. Чтобы изменить такой уровень в Portal, откройте операцию в админке.
+
+GitLab, Outlook и NetBox используют этот коннектор со своими переменными `*_MCP_ENABLED_TOOLS`. Для готового внешнего MCP через шлюз смотрите правила его конфигурации. [Общий HTTP-адаптер MCP](MCP_ADAPTER.md)
+
 ## Порядок вызова
 
 1. Среда выполнения определяет операцию.
