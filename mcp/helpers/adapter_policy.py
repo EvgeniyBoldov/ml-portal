@@ -1,12 +1,29 @@
 """Tool visibility and descriptor enrichment shared by MCP adapters."""
 from __future__ import annotations
 
+import os
+from collections.abc import Collection
 from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any
+
 INTERNAL_ARGUMENTS = frozenset({
     "credential_access", "credentials", "instance_context", "collection_slug", "collection_id",
 })
+
+
+def enabled_tool_names(env_name: str, available: Collection[str]) -> frozenset[str]:
+    """Read an optional comma-separated allowlist for a built-in MCP catalog."""
+    configured = os.environ.get(env_name, "").strip()
+    if not configured:
+        return frozenset(available)
+
+    enabled = frozenset(name.strip() for name in configured.split(",") if name.strip())
+    unknown = enabled.difference(available)
+    if unknown or not enabled:
+        invalid = ", ".join(sorted(unknown)) or "(no tools)"
+        raise ValueError(f"{env_name} contains invalid tool names: {invalid}")
+    return enabled
 
 
 @dataclass(frozen=True)
