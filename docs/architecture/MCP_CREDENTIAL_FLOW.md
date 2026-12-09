@@ -1,21 +1,14 @@
-# MCP Credential Flow
+# Передача учётных данных в MCP
 
-## Purpose
+Документ описывает, как Portal выбирает учётные данные и передаёт их для выполнения вызовов MCP-инструментов.
 
-This document describes how credentials move from platform ownership to MCP-backed execution.
+## Получение учётных данных на время вызова
 
-## Core Rule
+Portal передаёт MCP-серверу короткоживущий токен брокера. При каждом вызове инструмента MCP-адаптер может обменять этот токен на учётные данные и использовать их в запросе к целевому сервису. Учётные данные разрешено использовать только в рамках текущего вызова. Хранить их в сессии, окружении процесса или состоянии общего клиента запрещено.
 
-MCP servers should receive short-lived credentials, not permanent raw secrets.
-An MCP adapter may resolve broker access for each tool call and attach the
-resolved credential to the upstream request. It must not retain the credential
-in a session, process environment, or shared client state. The Atlassian adapter
-is documented in [Atlassian MCP Adapter](ATLASSIAN_MCP_ADAPTER.md).
-The [shared HTTP MCP adapter](MCP_ADAPTER.md) owns broker resolution,
-authentication profiles, tool filtering, and descriptor enrichment. Raw
-credential delivery is an explicit local-only compatibility mode.
-The [Clouds Gateway shim](CLOUDS_MCP.md) also resolves per-call credentials
-through the broker and uses the integration API's `X-API-Key` scheme.
+Общий HTTP-адаптер MCP обменивает токен у брокера, применяет профили аутентификации, фильтрует инструменты и дополняет их дескрипторы. Прямая передача секрета доступна как явно включаемый режим совместимости для локальной разработки. [Общий HTTP-адаптер MCP](MCP_ADAPTER.md)
+
+Интеграция Clouds Gateway тоже получает учётные данные у брокера для каждого вызова и передаёт ключ в заголовке `X-API-Key`. [MCP для Clouds Gateway](CLOUDS_MCP.md)
 
 ## Подключение нового MCP-сервера
 
@@ -38,101 +31,47 @@ credential = await resolve_request_credential(
 
 Portal передаёт короткоживущий токен в `arguments.instance_context.credential_access`. Коннектор обменивает его на `auth_type`, `payload` и зарегистрированный `source_url` через внутренний брокер Portal. `configured_broker_url()` читает `MCP_CREDENTIAL_BROKER_BASE_URL` и `MCP_CREDENTIAL_BROKER_RESOLVE_PATH` из окружения сервера и ограничивает обмен этим адресом. Используйте полученные данные только в текущем вызове. Передавайте в прикладную часть только публичные аргументы инструмента. Обработчики `initialize` и `tools/list` должны работать до обращения к брокеру. Примеры прямых интеграций есть в [Outlook MCP](OUTLOOK_MCP.md) и [GitLab MCP](GITLAB_MCP.md).
 
-## Flow
+## Порядок вызова
 
-1. Runtime resolves an operation.
-2. Runtime selects credentials from the platform-owned operation risk: `risky`
-   requires a credential owned by the requesting user; `safe` resolves in
-   User → Tenant → Platform order. MCP `credential_scope` and side-effect
-   metadata do not select credential ownership.
-3. Runtime issues a short-lived signed retrieval token without decrypting the secret.
-4. MCP adapter exchanges that token for the data instance's secret for this call.
-5. The adapter authenticates to the upstream using the returned auth_type.
-   The broker also returns `source_url` from the bound active data instance.
-   The embedded Atlassian adapter requires this field for its per-call native
-   client and does not accept a caller-selected source URL or broker endpoint.
-   See [Atlassian MCP Adapter](ATLASSIAN_MCP_ADAPTER.md).
+1. Среда выполнения определяет операцию.
+2. Portal выбирает учётные данные по заданному в платформе уровню риска операции. Для `risky` нужны учётные данные пользователя, который вызвал операцию. Для `safe` порядок поиска следующий: пользователь → организация (`tenant`) → платформа. Владельца определяет политика Portal независимо от `credential_scope` и метаданных MCP о побочных эффектах.
+3. Portal выпускает короткоживущий подписанный токен для получения учётных данных. Секрет на этом шаге остаётся зашифрованным.
+4. MCP-адаптер обменивает токен у брокера на учётные данные источника для текущего вызова.
+5. Адаптер аутентифицируется в целевом сервисе по схеме из `auth_type`. Брокер также возвращает `source_url` привязанного активного источника данных. Встроенный адаптер Atlassian использует этот URL для создания клиента на время вызова. Адрес брокера берётся из конфигурации, адрес источника задаёт брокер. [Адаптер Atlassian MCP](ATLASSIAN_MCP_ADAPTER.md)
 
-For NetBox, `auth_type=token` uses the legacy `Authorization: Token …` scheme;
-`auth_type=bearer` uses `Authorization: Bearer …`. NetBox v2 API tokens require
-the Bearer scheme. The credential payload for bearer may store the value as
-`access_token` or `token`.
+Для NetBox значение `auth_type=token` соответствует заголовку `Authorization: Token …`, а `auth_type=bearer` соответствует `Authorization: Bearer …`. API-токены NetBox v2 требуют схему Bearer. При этой схеме токен может храниться в поле `access_token` или `token`.
 
-## Properties
+## Свойства токена
 
-- explicit expiry,
-- short lifetime,
-- revocation support,
-- auditability.
+- Явный срок действия
+- Короткое время жизни
+- Возможность отзыва
+- Возможность аудита
 
-## Security Boundary
+## Границы доступа
 
-Credential ownership stays in the platform.
-Transport is just delivery.
+Portal управляет принадлежностью учётных данных. MCP получает их на время вызова.
 
-Runtime resolves credentials only from the bound data instance. There is no
-fallback to credentials on the MCP transport endpoint. The broker token signs
-both data_instance_id and provider_instance_id. The stored credential must
-belong to the signed data instance, remain active and satisfy the signed owner
-and authentication-type claims. A different instance, including the MCP
-provider, is rejected before decryption. User credentials stay bound to the
-selected data connector and are never moved to the MCP service connector.
+Portal ищет учётные данные только на привязанном источнике данных. Токен брокера подписывает оба идентификатора, `data_instance_id` и `provider_instance_id`. Учётные данные должны принадлежать источнику с подписанным идентификатором, оставаться активными и соответствовать подписанным сведениям о владельце и типе аутентификации. Данные любого другого подключения, включая MCP-провайдер, отклоняются до расшифровки. Пользовательские учётные данные хранятся на выбранном коннекторе данных.
 
-If the required credential is unavailable, runtime keeps the authorized
-operation visible to the agent. Calling it returns a `credential_missing`
-tool result naming the operation, data instance, and required owner scope;
-runtime sends no upstream request.
+Если подходящих учётных данных нет, разрешённая операция остаётся видимой агенту. При её вызове Portal возвращает результат `credential_missing` с операцией, источником данных и требуемым типом владельца. Запрос к целевому сервису при этом не отправляется.
 
-Broker delivery is enforced in production, staging, and every non-local
-environment. `MCP_CREDENTIAL_BROKER_ENABLED` only controls local/development
-behavior; setting it false cannot disable broker delivery in a deployed
-environment. Raw-credential fallback is also limited to local/development.
-When `MCP_CREDENTIAL_BROKER_REQUIRED=true`, broker delivery is enabled even if
-`MCP_CREDENTIAL_BROKER_ENABLED` is omitted in local/development configuration.
-Runtime fails before sending an MCP request if it cannot issue
-`instance_context.credential_access`. The adapter resolves that reference
-against the internal broker for the call and uses the returned upstream
-credential. Broker enablement does not configure the upstream service's own
-Bearer authentication.
+На production, staging и в остальных нелокальных окружениях передача через брокер обязательна. Переменная `MCP_CREDENTIAL_BROKER_ENABLED` управляет этим поведением только в локальной среде разработки. Прямая передача секрета тоже ограничена локальной средой разработки. При `MCP_CREDENTIAL_BROKER_REQUIRED=true` брокер используется даже при отсутствии `MCP_CREDENTIAL_BROKER_ENABLED` в локальной конфигурации.
 
-## Request tracing
+Если Portal не может сформировать `instance_context.credential_access`, вызов завершается до отправки MCP-запроса. Адаптер обменивает токен у внутреннего брокера и применяет полученные учётные данные для текущего вызова. Схема Bearer целевого сервиса настраивается отдельно.
 
-Runtime uses the tool-call ID as `x-portal-request-id` and propagates it through
-the MCP server, broker exchange, and upstream request. API and adapter logs use
-the same ID. Logs include credential and instance IDs, `auth_type`, header
-names, target origin, response status, duration, and sanitized transport error
-details. They must not include JWTs, secret values, request or response bodies,
-tool arguments, prompts, or model inputs.
+## Трассировка запросов
 
-### Diagnosing credential selection and delivery
+Portal использует идентификатор вызова инструмента как `x-portal-request-id` и передаёт его MCP-серверу, брокеру и целевому сервису. Этот же идентификатор используется в журналах API и адаптера. В журналах указываются идентификаторы учётных данных и подключений, `auth_type`, имена заголовков, адрес целевого сервиса, статус ответа, длительность и очищенные сведения об ошибках транспорта. JWT, секреты, тела запросов и ответов, аргументы инструментов, промпты и входные данные модели в журналы записывать запрещено.
 
-API console logs expose resolution metadata in the message as well as structured
-fields, so the default message-only formatter retains it. Search for:
+### Диагностика выбора и передачи учётных данных
 
-- `runtime_credential_resolution_started/completed`: operation, selected data
-  instance, user/tenant context, risk-derived strategy, broker mode, and selected
-  credential ID, owner type and authentication type.
-- `credential_scope_lookup_started` / `credential_scope_candidate`: allowed
-  scope order and each attempted scope. Only active credentials on the selected
-  data instance and matching owner qualify. `owner_context_missing` means there
-  is no user/tenant identity to search; `no_active_credential_for_instance_and_owner`
-  means no row passed those filters. Selection stops at the first match; lower
-  priority scopes and unrelated owners are not enumerated.
-- `operation_credential_binding_built`: data/provider binding, selected credential
-  metadata and expected owner policy.
-- `runtime_mcp_credential_delivery_policy`: environment and configured versus
-  effective broker/fallback flags; only presence flags for broker URL settings.
-- `runtime_mcp_credential_access_not_issued`: run/tool-call correlation, selected
-  credential metadata and `broker_disabled` or `credential_id_missing`. A selected
-  credential followed by `broker_disabled` is a delivery configuration failure;
-  it does not indicate that the upstream service rejected its secret.
+API пишет метаданные выбора учётных данных и в структурированные поля, и в текст сообщения. Их видно даже со стандартным форматтером, который выводит только текст. Ищите следующие события.
 
-These are operator diagnostics, not user-facing progress or a credential dump.
-They never include credential payloads, encrypted payloads, broker tokens or
-configuration contents. In non-local environments the current runtime forces
-broker delivery; a disabled effective broker warrants checking the running image
-version and the configured environment.
+- `runtime_credential_resolution_started/completed` показывает операцию, выбранный источник, контекст пользователя и организации, стратегию выбора по уровню риска, режим брокера, идентификатор учётных данных, тип владельца и тип аутентификации.
+- `credential_scope_lookup_started` и `credential_scope_candidate` показывают порядок поиска по типам владельца и каждую попытку. Подходят только активные учётные данные выбранного источника с нужным владельцем. `owner_context_missing` означает, что отсутствует идентификатор пользователя или организации для поиска. `no_active_credential_for_instance_and_owner` означает, что подходящей записи нет. Поиск завершается на первом совпадении. Менее приоритетные варианты и данные других владельцев не перебираются.
+- `operation_credential_binding_built` показывает связь источника с провайдером, метаданные выбранных учётных данных и правило выбора владельца.
+- `runtime_mcp_credential_delivery_policy` показывает окружение, заданные и фактические настройки брокера и прямой передачи секретов. Для адреса брокера указывается только наличие настройки.
+- `runtime_mcp_credential_access_not_issued` связывает запуск с вызовом инструмента и показывает метаданные выбранных учётных данных и причину `broker_disabled` или `credential_id_missing`. Если учётные данные выбраны, а следом появляется `broker_disabled`, ошибка возникла в конфигурации передачи. Целевой сервис ещё не получил секрет.
 
-## Why This Exists
-
-This is the binding mechanism between tool execution and secure secret delivery.
+Эти события предназначены для диагностики. В них отсутствуют значения учётных данных, зашифрованные секреты, токены брокера и содержимое конфигурации. Если в нелокальном окружении журнал показывает, что брокер фактически выключен, проверьте версию запущенного образа и настройки окружения.
