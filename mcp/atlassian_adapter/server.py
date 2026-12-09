@@ -23,11 +23,6 @@ DEFAULT_RISK_DESCRIPTORS = {
     "confluence_search": {"x-runtime": {"risk_level": "safe"}},
     "confluence_get_page": {"x-runtime": {"risk_level": "safe"}},
 }
-DEFAULT_TOOLS = ",".join(DEFAULT_RISK_DESCRIPTORS)
-ENABLED_TOOLS = frozenset(
-    name.strip() for name in (os.environ.get("ATLASSIAN_MCP_ENABLED_TOOLS", "").strip() or DEFAULT_TOOLS).split(",")
-    if name.strip()
-)
 BROKER_TIMEOUT_SECONDS = int(os.environ.get("MCP_SECRET_BROKER_TIMEOUT_SECONDS", "10"))
 
 
@@ -67,9 +62,13 @@ def _build_app() -> MCPAdapter:
     if not isinstance(configured_descriptors, dict):
         raise ValueError("MCP_ADAPTER_TOOL_DESCRIPTORS must be an object keyed by tool name")
     descriptors.update(configured_descriptors)
+    enabled_tools = frozenset(
+        name.strip() for name in os.environ.get("ATLASSIAN_MCP_ENABLED_TOOLS", "").split(",")
+        if name.strip()
+    )
     return PortalAtlassianAdapter(AdapterConfig(
         name="portal-atlassian-mcp-adapter",
-        policy=AtlassianToolPolicy(ENABLED_TOOLS, descriptors),
+        policy=AtlassianToolPolicy(enabled_tools, descriptors),
         auth_profile=AuthProfile(),
         timeout_s=float(os.environ.get("ATLASSIAN_MCP_TIMEOUT_SECONDS", "120")),
         broker_timeout_s=BROKER_TIMEOUT_SECONDS,

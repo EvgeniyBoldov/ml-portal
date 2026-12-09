@@ -12,6 +12,7 @@ MCP_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(MCP_ROOT))
 
 from netbox import server  # noqa: E402
+from helpers.adapter_policy import ToolPolicy  # noqa: E402
 
 
 class SearchObjectTypesTest(unittest.TestCase):
@@ -47,6 +48,10 @@ class SearchObjectTypesTest(unittest.TestCase):
 class SearchErrorsTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self) -> None:
         server.SESSIONS.add("test-session")
+        descriptors = {tool["name"]: tool["inputSchema"] for tool in server.TOOL_DESCRIPTORS}
+        policy = patch.object(server, "TOOL_POLICY", ToolPolicy(frozenset(descriptors), descriptors))
+        policy.start()
+        self.addCleanup(policy.stop)
 
     async def asyncTearDown(self) -> None:
         server.SESSIONS.discard("test-session")

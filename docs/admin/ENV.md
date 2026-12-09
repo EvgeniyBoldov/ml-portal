@@ -200,7 +200,7 @@ variables. The separate experimental `server:app` remains in the source tree.
 
 ## MCP
 
-URL провайдера, включая порт и путь, задаётся в MCP-коннекторе Portal. Порты публикации Docker нужны для доступа к контейнеру с хоста. У шлюза `mcp-adapter` есть отдельный адрес внешнего MCP, к которому он пересылает вызовы. Этот адрес задаётся в `MCP_ADAPTER_UPSTREAM_URL`. [Настройка шлюза](../architecture/MCP_ADAPTER.md)
+URL провайдера, включая порт и путь, задаётся в MCP-коннекторе Portal. Порты публикации Docker нужны для доступа к контейнеру с хоста. Для Jira, Confluence, GitLab, Outlook и NetBox пустой или отсутствующий allowlist закрывает все инструменты. Укажите нужные имена в env до обновления образов.
 
 - `NETBOX_URL` — URL NetBox для `netbox-mcp-custom`. Credentials с `auth_type=token` передаются через общий broker adapter на каждый вызов; для локальной совместимости raw credentials требуют `MCP_ADAPTER_ALLOW_RAW_CREDENTIALS=true` и `ENV=local|dev|development`.
 - `CLOUDS_MCP_PORT` — loopback host port for the Clouds MCP shim (default `8020`). The Clouds Gateway API URL is configured on the linked data connector, not in this variable.
@@ -213,7 +213,7 @@ URL провайдера, включая порт и путь, задаётся 
 - `GITLAB_MCP_PORT` — локальный порт GitLab MCP (по умолчанию `8022`).
 - `GITLAB_TIMEOUT_SECONDS` — таймаут запросов к GitLab API (по умолчанию `20`).
 - `GITLAB_CA_BUNDLE` — путь к дополнительному PEM-файлу CA внутри контейнера GitLab MCP.
-- `NETBOX_MCP_ENABLED_TOOLS`, `OUTLOOK_MCP_ENABLED_TOOLS`, `GITLAB_MCP_ENABLED_TOOLS` — точные имена инструментов через запятую. Пустое значение включает полный встроенный каталог. Списки в `env.example` можно перенести в production env. Через `MCP_ADAPTER_TOOL_DESCRIPTORS` можно переопределить встроенные дескрипторы, включая уровень риска.
+- `NETBOX_MCP_ENABLED_TOOLS`, `OUTLOOK_MCP_ENABLED_TOOLS`, `GITLAB_MCP_ENABLED_TOOLS` — точные имена инструментов через запятую. Списки в `env.example` можно перенести в production env. Через `MCP_ADAPTER_TOOL_DESCRIPTORS` можно переопределить встроенные дескрипторы, включая уровень риска.
 - `JIRA_CA_BUNDLE`, `JIRA_TIMEOUT_SECONDS`, `JIRA_MCP_MAX_RESULTS` — настройки старого самописного Jira MCP (`atlassian-jira-legacy-mcp`).
 - URL Jira/Confluence задаются в источниках данных Portal. Adapter получает подтверждённый `source_url` вместе с credentials через broker на каждый вызов. `ATLASSIAN_JIRA_URL`, `ATLASSIAN_CONFLUENCE_URL` и `ATLASSIAN_ALLOWED_URL_DOMAINS` для adapter не нужны. API и adapter используют одинаковые `MCP_CREDENTIAL_BROKER_BASE_URL` / `MCP_CREDENTIAL_BROKER_RESOLVE_PATH` для адреса самого Portal broker; это не адреса источников.
 - `ATLASSIAN_JIRA_MCP_ENABLED_TOOLS` / `ATLASSIAN_CONFLUENCE_MCP_ENABLED_TOOLS` — независимые comma-separated allowlists инструментов соответствующих mcp-atlassian services.
@@ -221,11 +221,8 @@ URL провайдера, включая порт и путь, задаётся 
 - `ATLASSIAN_JIRA_ADAPTER_PORT` / `ATLASSIAN_CONFLUENCE_ADAPTER_PORT` — локальные host ports adapter services (по умолчанию `8017` и `8018`).
 - `VERIFY_SSL`, `NETBOX_CA_BUNDLE`, `NETBOX_TIMEOUT_SECONDS` — параметры контейнера NetBox MCP для его запросов к REST API NetBox. Штатный Compose фиксирует `VERIFY_SSL=false` и таймаут 20 секунд прямо в сервисе. Для передачи этих настроек из env понадобится изменить конфигурацию сервиса.
 - `MCP_HTTP_VERIFY_SSL`, `MCP_HTTP_CA_BUNDLE` — проверка TLS и необязательный путь к CA внутри контейнера Portal для исходящих HTTP-соединений, включая **Portal → MCP**, LLM и эмбеддинги. По умолчанию проверка включена, используется системное хранилище сертификатов. Задавайте эти переменные в env при необходимости переопределить настройки.
-- `MCP_ADAPTER_UPSTREAM_URL`, `MCP_ADAPTER_PORT`, `MCP_ADAPTER_AUTH_PROFILE` — optional shared HTTP MCP gateway target, host port and auth profile.
-- `MCP_ADAPTER_ENABLED_TOOLS` — exact comma-separated tool allowlist; empty publishes no tools and `*` explicitly enables all upstream tools.
-- `MCP_ADAPTER_TOKEN_HEADER`, `MCP_ADAPTER_TOKEN_SCHEME`, `MCP_ADAPTER_API_KEY_HEADER`, `MCP_ADAPTER_TARGET_URL_HEADER` — configured upstream auth and source URL headers.
+- `MCP_ADAPTER_ENABLED_TOOLS` — имя переменной по умолчанию для собственного MCP, который использует `configured_tool_policy()` без явного `allowlist_env`.
 - `MCP_ADAPTER_TOOL_DESCRIPTORS` — JSON map of upstream tool descriptors; every enabled operation needs an explicit `x-runtime.risk_level` of `safe` or `risky`.
-- `MCP_ADAPTER_TIMEOUT_SECONDS`, `MCP_ADAPTER_VERIFY_SSL`, `MCP_ADAPTER_CA_BUNDLE` — таймаут, проверка TLS и необязательный CA для отдельного соединения **шлюз `mcp-adapter` → внешний MCP**. По умолчанию таймаут 120 секунд и проверка TLS включена.
 
 ## MCP / Runtime Security
 - `MCP_CREDENTIAL_BROKER_ENABLED` — local/dev override. В production, staging и других non-local окружениях broker-flow включён принудительно. Если `MCP_CREDENTIAL_BROKER_REQUIRED=true`, broker включается и в local/dev.

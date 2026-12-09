@@ -3,12 +3,15 @@ import json
 import httpx
 import pytest
 
-from gitlab.server import app
+from gitlab.server import TOOLS, execute_tool
 from helpers.mcp_connector import configured_broker_url
+from helpers.native_mcp import create_native_app
 
 
 @pytest.mark.asyncio
 async def test_gitlab_mcp_binds_read_tools_to_portal_credentials(monkeypatch):
+    monkeypatch.setenv("GITLAB_MCP_ENABLED_TOOLS", ",".join(TOOLS))
+    app = create_native_app("GitLab", TOOLS, execute_tool)
     ipath = "/gitlab/api/v4/projects/team%2Fapp"
     source = "https://gitlab.example.com/gitlab/api/v4/"
     calls = []

@@ -5,11 +5,14 @@ import httpx
 import pytest
 
 from helpers.mcp_connector import configured_broker_url
-from outlook.server import app
+from helpers.native_mcp import create_native_app
+from outlook.server import TOOLS, execute_tool
 
 
 @pytest.mark.asyncio
 async def test_outlook_mcp_discovery_and_broker_bound_calls(monkeypatch):
+    monkeypatch.setenv("OUTLOOK_MCP_ENABLED_TOOLS", ",".join(TOOLS))
+    app = create_native_app("Outlook", TOOLS, execute_tool)
     calls = []
     mailbox = "https://graph.microsoft.com/v1.0/users/support@example.com"
     next_url = f"{mailbox}/mailFolders/inbox/messages?$skip=20"

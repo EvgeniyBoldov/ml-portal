@@ -16,7 +16,7 @@ def enabled_tool_names(env_name: str, available: Collection[str]) -> frozenset[s
     """Read an optional comma-separated allowlist for a built-in MCP catalog."""
     configured = os.environ.get(env_name, "").strip()
     if not configured:
-        return frozenset(available)
+        return frozenset()
 
     enabled = frozenset(name.strip() for name in configured.split(",") if name.strip())
     unknown = enabled.difference(available)

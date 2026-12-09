@@ -1,12 +1,9 @@
 # Shared HTTP MCP adapter
 
-New external HTTP MCP servers are connected through a Portal-owned adapter.
-Portal registers the adapter URL as its MCP connector; the data connector keeps
-the destination service URL and credentials. The MCP connector has no upstream
-service credentials.
-
-`mcp/adapter/server.py` is the standalone gateway; `mcp/helpers/mcp_adapter.py`
-owns the shared HTTP boundary. [The Portal MCP connector](MCP_CREDENTIAL_FLOW.md#подключение-нового-mcp-сервера) in `mcp/helpers/mcp_connector.py` resolves per-call credentials. The Atlassian adapter uses this boundary around
+The [Portal MCP connector](MCP_CREDENTIAL_FLOW.md#подключение-нового-mcp-сервера)
+in `mcp/helpers/mcp_connector.py` resolves per-call credentials.
+`mcp/helpers/mcp_adapter.py` implements the shared HTTP boundary.
+The Atlassian adapter uses this boundary around
 its embedded upstream ASGI app. The legacy Jira and ML facade shims reuse the
 shared credential resolver and authentication profiles for their REST calls.
 The NetBox REST shim uses that same per-call credential resolver and token
@@ -110,10 +107,9 @@ The contract supplies facts and does not authorize retries or define agent
 recovery policy. In particular, `tools/call` is still never replayed by the
 adapter.
 
-`MCP_ADAPTER_ENABLED_TOOLS` is an exact comma-separated allowlist. Empty exposes
-no tools; `*` explicitly permits all. It filters tools/list and rejects direct
-calls to hidden tools before secret resolution. Upstream cursors are preserved,
-including on empty filtered pages.
+The service allowlist filters `tools/list` and rejects direct calls to hidden
+tools before secret resolution. An empty or unset allowlist exposes no tools.
+Upstream cursors are preserved, including on empty filtered pages.
 
 `MCP_ADAPTER_TOOL_DESCRIPTORS` is a JSON object keyed by upstream tool name. It
 can override title, description, and annotations, and must provide an explicit
@@ -129,27 +125,7 @@ There is no inferred or global default risk. An enabled operation without an
 explicit descriptor is a configuration error. MCP metadata cannot select
 credential ownership or override platform authorization.
 
-## Deployment
-
-Build with `MCP_SERVER_DIR=adapter` using the existing MCP Dockerfile. Configure
-upstream, profile and allowlist before starting the optional local gateway:
-
-```bash
-docker compose --profile mcp-adapter up -d --build mcp-adapter
-```
-
-Set `MCP_CREDENTIAL_BROKER_BASE_URL` and `MCP_CREDENTIAL_BROKER_RESOLVE_PATH` to match the API when using a custom broker address. The default local port is 8019. Run one configured gateway per upstream provider.
-Register `http://mcp-adapter:8080/` as the MCP connector, link the data connector
-through access_via_instance_id, save credentials on that data connector, onboard
-discovery, and bind the collection to the agent.
-
-Settings: `MCP_ADAPTER_UPSTREAM_URL`, `MCP_ADAPTER_AUTH_PROFILE` (standard or
-atlassian), `MCP_ADAPTER_TOKEN_HEADER`, `MCP_ADAPTER_TOKEN_SCHEME`,
-`MCP_ADAPTER_API_KEY_HEADER`, `MCP_ADAPTER_TARGET_URL_HEADER`,
-`MCP_ADAPTER_TIMEOUT_SECONDS` (120), `MCP_SECRET_BROKER_TIMEOUT_SECONDS` (10),
-`MCP_ADAPTER_SESSION_TTL_SECONDS` (3600), `MCP_ADAPTER_MAX_REQUEST_BYTES` (262144),
-`MCP_ADAPTER_MAX_RESPONSE_BYTES` (1048576), `VERIFY_SSL`, and
-`MCP_ADAPTER_CA_BUNDLE`. No redirects are followed with credentials.
+## Request tracing
 
 Every runtime MCP call uses its runtime tool-call ID as `x-portal-request-id`.
 Runtime forwards it through initialize and tools/call; adapters send the same ID
