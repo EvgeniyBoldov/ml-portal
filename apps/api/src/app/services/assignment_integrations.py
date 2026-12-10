@@ -21,6 +21,10 @@ class DuplicateIntegrationSource(ValueError):
     pass
 
 
+class IntegrationRuntimeOwnerUnavailable(ValueError):
+    pass
+
+
 class AssignmentIntegrationsService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -60,24 +64,38 @@ class AssignmentIntegrationsService:
         token.requested_by = requested_by
         return integration, token, raw
 
-    async def ensure_runtime_owner(self, integration: AssignmentIntegration) -> UUID:
+    async def ensure_runtime_owner(self, integration: AssignmentIntegration) -> tuple[UUID, UUID]:
         # The execution ledger requires a user FK. This account has no login credentials.
         row = await self.session.scalar(select(AssignmentIntegration).where(
             AssignmentIntegration.id == integration.id,
         ).with_for_update().execution_options(populate_existing=True))
         if row is None or not row.is_active:
-            raise ValueError("Integration is inactive")
-        if row.runtime_user_id is None:
-            tenant = await AsyncTenantsRepository(self.session).get_platform_default()
-            if tenant is None or not tenant.is_active or tenant.lifecycle_status == "deprecated":
-                raise ValueError("Integration requires an active default tenant")
+            raise IntegrationRuntimeOwnerUnavailable("Integration is inactive")
+        tenant = await AsyncTenantsRepository(self.session).get_platform_default()
+        if tenant is None or not tenant.is_active or tenant.lifecycle_status == "deprecated":
+            raise IntegrationRuntimeOwnerUnavailable("Integration requires an active default tenant")
+
+        owner_id = row.runtime_user_id
+        if owner_id is None:
             owner = Users(login=f"@integration:{row.id}", auth_provider="integration")
             self.session.add(owner)
             await self.session.flush()
-            self.session.add(UserTenants(user_id=owner.id, tenant_id=tenant.id, is_default=True))
-            row.runtime_user_id = owner.id
-            await self.session.flush()
-        return row.runtime_user_id
+            owner_id = row.runtime_user_id = owner.id
+        else:
+            owner = await self.session.get(Users, owner_id)
+            if owner is None or owner.auth_provider != "integration" or not owner.is_enabled:
+                raise IntegrationRuntimeOwnerUnavailable("Integration runtime account is unavailable")
+
+        membership = await self.session.scalar(select(UserTenants).where(UserTenants.user_id == owner_id))
+        if membership is None:
+            self.session.add(UserTenants(user_id=owner_id, tenant_id=tenant.id, is_default=True))
+        elif membership.tenant_id != tenant.id:
+            membership.tenant_id = tenant.id
+            membership.is_default = True
+            membership.is_tenant_admin = False
+            membership.is_data_editor = False
+        await self.session.flush()
+        return owner_id, tenant.id
 
     async def revoke(self, token: AssignmentIntegrationToken) -> None:
         token.is_active = False

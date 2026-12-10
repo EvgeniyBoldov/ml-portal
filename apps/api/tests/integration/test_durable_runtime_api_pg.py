@@ -327,7 +327,8 @@ def test_a2a_admission_and_result_retry(database, monkeypatch):
     async def active_tenants(_repo, _user_id):
         return [str(tenant_id)]
 
-    monkeypatch.setattr(a2a.AssignmentIntegrationsService, "ensure_runtime_owner", AsyncMock(return_value=owner_id))
+    monkeypatch.setattr(a2a.AssignmentIntegrationsService, "ensure_runtime_owner",
+                        AsyncMock(return_value=(owner_id, tenant_id)))
     monkeypatch.setattr(a2a.ApiTokensRepository, "active_tenant_ids", active_tenants)
 
     @asynccontextmanager
@@ -662,13 +663,14 @@ def test_a2a_uses_token_principal_and_integration_rbac(database, monkeypatch):
     asyncio.run(verify())
 
 
-def test_a2a_agent_slug_routes_between_planner_and_single_agent(database, monkeypatch):
+def test_a2a_agent_slug_routes_between_planner_and_single_agent(database, monkeypatch, caplog):
     """A known A2A-enabled slug launches one agent; anything else runs the planner."""
     import asyncio
     from unittest.mock import AsyncMock
 
     from app.api.v1.routers import a2a
     from app.core.config import Settings
+    from app.core.exceptions import install_exception_handlers
     from app.workers import tasks_shadow_invocations
 
     sessions, _engine = database
@@ -706,6 +708,7 @@ def test_a2a_agent_slug_routes_between_planner_and_single_agent(database, monkey
     monkeypatch.setattr(tasks_shadow_invocations.execute_shadow_invocation, "delay", lambda *_: None)
 
     api = FastAPI()
+    install_exception_handlers(api)
     api.include_router(a2a.router, prefix="/api/v1")
 
     async def transaction_session():
@@ -736,13 +739,27 @@ def test_a2a_agent_slug_routes_between_planner_and_single_agent(database, monkey
     with TestClient(api) as client:
         headers = {"X-Test-Source": "express"}
         # Unknown, blank and runtime-only slugs fall back to the whole planner.
-        planner_cases = (("route-ghost", "ghost-agent"), ("route-blank", ""), ("route-runtime", "runtime-only"))
+        planner_cases = (
+            ("route-missing", None), ("route-ghost", "ghost-agent"),
+            ("route-blank", " "), ("route-runtime", "runtime-only"),
+        )
         for task_id, agent in planner_cases:
             response = client.post("/api/v1/a2a/tasks", json=task(task_id, agent), headers=headers)
             assert response.status_code == 202, response.text
         # A slug matching an A2A-enabled agent launches exactly that agent.
         direct = client.post("/api/v1/a2a/tasks", json=task("route-direct", "data-agent"), headers=headers)
         assert direct.status_code == 202, direct.text
+
+        settings.DURABLE_RUNTIME_ENABLED = False
+        for slug in (None, "ghost-agent"):
+            invalid = task("route-invalid", slug)
+            invalid["data"] = {"text": "   "}
+            rejected = client.post("/api/v1/a2a/tasks", json=invalid, headers=headers)
+            assert rejected.status_code == 422, rejected.text
+        disabled = client.post("/api/v1/a2a/tasks", json=task("route-disabled", None), headers=headers)
+        assert disabled.status_code == 503, disabled.text
+        assert disabled.json()["code"] == "a2a_runtime_disabled"
+        assert "task_id='route-disabled' http_status=503 code='a2a_runtime_disabled'" in caplog.text
 
     validator.assert_awaited_once()
     assert validator.await_args.args[0].agent == "data-agent"
@@ -959,7 +976,8 @@ def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
     from app.workers import tasks_shadow_invocations
 
     sessions, _engine = database
-    person_id, twin_id, tenant_id, agent_id = uuid4(), uuid4(), uuid4(), uuid4()
+    person_id, tenant_id, agent_id = uuid4(), uuid4(), uuid4()
+    old_tenant_id = uuid4()
     dupe_a, dupe_b = uuid4(), uuid4()
     settings = Settings(DURABLE_RUNTIME_ENABLED=True)
     monkeypatch.setattr(a2a, "get_settings", lambda: settings)
@@ -978,6 +996,7 @@ def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
     async def seed():
         async with sessions.begin() as session:
             await session.execute(text("INSERT INTO tenants (id) VALUES (:id)"), {"id": tenant_id})
+            await session.execute(text("INSERT INTO tenants (id) VALUES (:id)"), {"id": old_tenant_id})
             await session.execute(text(
                 "INSERT INTO users (id, login, email) VALUES "
                 "(:person, 'onbehalf-person', 'ivanov@example.org'), "
@@ -1002,9 +1021,9 @@ def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
             await session.execute(text(
                 "UPDATE users SET is_active = false WHERE login = 'onbehalf-disabled'"
             ))
-            return integration.id, token
+            return integration.id, integration.source, token
 
-    integration_id, token = asyncio.run(seed())
+    integration_id, source, token = asyncio.run(seed())
 
     api = FastAPI()
     install_exception_handlers(api)
@@ -1026,6 +1045,15 @@ def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
 
     headers = {"Authorization": f"Bearer {token}"}
 
+    async def move_runtime_owner_to_old_tenant():
+        async with sessions.begin() as session:
+            integration = await session.get(AssignmentIntegration, integration_id)
+            membership = await session.scalar(select(UserTenants).where(
+                UserTenants.user_id == integration.runtime_user_id,
+            ))
+            membership.tenant_id = old_tenant_id
+            membership.is_tenant_admin = True
+
     with TestClient(api) as client:
         path = "/api/v1/a2a/tasks"
         # Matched mail (case-insensitive): the task belongs to the portal user.
@@ -1036,6 +1064,16 @@ def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
         assert client.post(path, json=body("ambiguous", "dupe@example.org"), headers=headers).status_code == 202
         # Disabled account: keep the owner.
         assert client.post(path, json=body("disabled", "petrov@example.org"), headers=headers).status_code == 202
+        asyncio.run(move_runtime_owner_to_old_tenant())
+        planner = {"task_id": "no-user", "conversation_id": "conv", "data": {"text": "Проверь статус заявки"}}
+        accepted = client.post(path, json=planner, headers=headers)
+        assert accepted.status_code == 202, accepted.text
+        assert client.get(f"{path}/no-user", headers=headers).json()["status"] == "queued"
+        unavailable = client.post(path, json={
+            **planner, "task_id": "missing-callback", "reply_to": {"id": source, "data": {"chat_id": "conv"}},
+        }, headers=headers)
+        assert unavailable.status_code == 503, unavailable.text
+        assert unavailable.json()["code"] == "a2a_result_route_unavailable"
         # The owning integration can poll its on-behalf task.
         assert client.get(f"{path}/known", headers=headers).status_code == 200
         assert client.get(f"{path}/known", headers=headers).json()["status"] == "queued"
@@ -1053,6 +1091,16 @@ def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
             assert "on_behalf_of" not in invocations["unknown"].a2a_context
             assert invocations["ambiguous"].user_id == integration.runtime_user_id
             assert invocations["disabled"].user_id == integration.runtime_user_id
+            membership = await session.scalar(select(UserTenants).where(
+                UserTenants.user_id == integration.runtime_user_id,
+            ))
+            assert membership.tenant_id == tenant_id
+            assert not membership.is_tenant_admin
+            runs = (await session.scalars(select(DurableRuntimeRun))).all()
+            assert len(runs) == 1
+            assert runs[0].owner_user_id == integration.runtime_user_id
+            assert runs[0].request_payload["tenant_id"] == str(tenant_id)
+            assert runs[0].request_payload["event_id"] == "no-user"
 
     asyncio.run(verify())
 

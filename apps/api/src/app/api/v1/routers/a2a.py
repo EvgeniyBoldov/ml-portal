@@ -38,7 +38,9 @@ from app.services.durable_runtime_integration_service import (
     DurableRuntimeIntegrationService,
     a2a_task_key,
 )
-from app.services.assignment_integrations import AssignmentIntegrationsService, TOKEN_PREFIX
+from app.services.assignment_integrations import (
+    AssignmentIntegrationsService, IntegrationRuntimeOwnerUnavailable, TOKEN_PREFIX,
+)
 from app.services.shadow_agent_service import ShadowAgentService
 from app.services.shadow_invocation_service import ShadowInvocationService
 
@@ -79,21 +81,22 @@ class A2ATaskRoute(APIRoute):
                 )
                 raise
             except StarletteHTTPException as exc:
+                code = exc.detail.get("code") if isinstance(exc.detail, dict) else None
                 logger.warning(
-                    "a2a_task_request_rejected request_id=%r task_id=%r http_status=%s detail=%r",
-                    request_id, getattr(request.state, "a2a_task_id", None), exc.status_code, exc.detail,
+                    "a2a_task_request_rejected request_id=%r task_id=%r http_status=%s code=%r",
+                    request_id, getattr(request.state, "a2a_task_id", None), exc.status_code, code,
                 )
                 raise
             except (AppError, APIError) as exc:
                 logger.warning(
-                    "a2a_task_request_rejected request_id=%r http_status=%s code=%r",
-                    request_id, exc.http_status, exc.code,
+                    "a2a_task_request_rejected request_id=%r task_id=%r http_status=%s code=%r",
+                    request_id, getattr(request.state, "a2a_task_id", None), exc.http_status, exc.code,
                 )
                 raise
             except Exception as exc:
                 logger.error(
-                    "a2a_task_request_failed request_id=%r http_status=500 exception_type=%s",
-                    request_id, type(exc).__name__,
+                    "a2a_task_request_failed request_id=%r task_id=%r http_status=500 exception_type=%s",
+                    request_id, getattr(request.state, "a2a_task_id", None), type(exc).__name__,
                 )
                 raise
             logger.info(
@@ -205,21 +208,21 @@ async def authenticate_task(
 Principal = Annotated[TaskPrincipal, Depends(authenticate_task)]
 
 
-async def _launchable_agent_slug(session: Session, slug: str | None) -> str | None:
+async def _route_agent(session: Session, slug: str | None) -> tuple[str | None, str]:
     """Route the task to a single agent only when that agent serves A2A launches.
 
     A missing, unknown or non-A2A slug falls back to the whole-planner path: the
     task text stays answerable instead of being rejected.
     """
     if not slug:
-        return None
+        return None, "missing_slug"
     try:
         agent = await AgentService(session).get_agent_by_slug(slug)
     except AgentNotFoundError:
-        return None
+        return None, "unknown_slug"
     if AgentLaunchMode.A2A not in agent_launch_modes(agent):
-        return None
-    return agent.slug
+        return None, "a2a_mode_disabled"
+    return agent.slug, "a2a_agent"
 
 
 async def _match_on_behalf_user(session: Session, user: TaskUser | None) -> Users | None:
@@ -289,62 +292,113 @@ async def _resolve_task_credentials(
     return items
 
 
-@router.post("/tasks", status_code=202, response_model=AcceptedTask)
-async def admit_task(body: TaskRequest, session: Session, principal: Principal, request: Request) -> AcceptedTask:
-    request.state.a2a_task_id = body.task_id
-    request_id = (get_request_id(request) or "")[:255]
-    launch_slug = await _launchable_agent_slug(session, body.agent)
-    direct = launch_slug is not None
-    logger.info("a2a_task_target request_id=%r direct=%s agent=%r", request_id, direct, launch_slug)
-    settings = get_settings()
-    if direct and body.reply_to is not None:
-        raise HTTPException(422, "Direct agent tasks use polling")
-    if not direct:
-        if not settings.DURABLE_RUNTIME_ENABLED:
-            raise HTTPException(503, "Durable runtime admission is disabled")
-        if body.scope_keys is not None:
-            raise HTTPException(422, "scope_keys is supported for direct agent tasks")
-        if body.reply_to is not None:
-            integration = principal.integration
-            if integration is None or body.reply_to.key not in settings.ASSIGNMENT_REPLY_ROUTES.get(
-                integration.source, [integration.source],
-            ):
-                raise HTTPException(403, detail={"code": "reply_channel_not_allowed"})
-            if body.reply_to.key not in settings.A2A_RESULT_ROUTES:
-                raise HTTPException(503, detail={"code": "a2a_result_route_unavailable"})
+def _validate_planner_task(body: TaskRequest, principal: TaskPrincipal, request_id: str) -> AdmitRunRequest:
+    try:
+        data = AssignmentData.model_validate(body.data)
+        admission = AdmitRunRequest(
+            event_id=body.task_id,
+            text=data.text,
+            timezone=data.timezone,
+            referenced_context=data.referenced_context,
+            address={
+                "integration_id": principal.namespace,
+                "workspace_id": principal.namespace,
+                "conversation_id": body.conversation_id,
+                "thread_id": body.task_id,
+                "source_message_id": body.task_id,
+            },
+        )
+    except ValidationError as exc:
+        logger.warning(
+            "a2a_platform_task_data_invalid request_id=%r task_id=%r validation_errors=%r",
+            request_id, body.task_id,
+            [
+                (error["loc"][0] if error["loc"] and error["loc"][0] in AssignmentData.model_fields
+                 else "data", error["type"])
+                for error in exc.errors(include_input=False)[:10]
+            ],
+        )
+        raise HTTPException(422, "Invalid platform task data") from exc
 
+    if body.scope_keys is not None:
+        raise HTTPException(422, "scope_keys is supported for direct agent tasks")
+    settings = get_settings()
+    reply_key = body.reply_to.key if body.reply_to else None
+    if reply_key is not None:
+        integration = principal.integration
+        if integration is None or reply_key not in settings.ASSIGNMENT_REPLY_ROUTES.get(
+            integration.source, [integration.source],
+        ):
+            raise HTTPException(403, detail={"code": "reply_channel_not_allowed"})
+    if not settings.DURABLE_RUNTIME_ENABLED:
+        raise APIError("a2a_runtime_disabled", "Durable runtime admission is disabled", http_status=503)
+    if reply_key is not None and reply_key not in settings.A2A_RESULT_ROUTES:
+        logger.warning("a2a_result_route_missing request_id=%r task_id=%r reply_key=%r",
+                       request_id, body.task_id, reply_key)
+        raise APIError("a2a_result_route_unavailable", "A2A result route is unavailable", http_status=503)
+    return admission
+
+
+async def _execution_owner(
+    session: Session, principal: TaskPrincipal, user: TaskUser | None, request_id: str, task_id: str,
+) -> tuple[UUID, UUID, Users | None]:
     owner_id = principal.owner_id
     on_behalf: Users | None = None
     if principal.integration is not None:
-        # A matched initiator mail runs the task in that user's scope: their
-        # RBAC, their credentials, risky operations as the user. Without a
-        # match the integration runtime owner keeps the current behaviour.
-        on_behalf = await _match_on_behalf_user(session, body.user)
+        on_behalf = await _match_on_behalf_user(session, user)
         if on_behalf is not None:
             owner_id = on_behalf.id
         else:
             try:
-                owner_id = await AssignmentIntegrationsService(session).ensure_runtime_owner(principal.integration)
-            except ValueError as exc:
+                owner_id, tenant_id = await AssignmentIntegrationsService(session).ensure_runtime_owner(
+                    principal.integration,
+                )
+            except IntegrationRuntimeOwnerUnavailable as exc:
+                logger.warning("a2a_integration_owner_unavailable request_id=%r task_id=%r principal=%s reason=%s",
+                               request_id, task_id, principal.namespace, exc)
                 raise HTTPException(403, detail={"code": "tenant_required"}) from exc
+            return owner_id, tenant_id, None
     if owner_id is None:
         raise HTTPException(403, detail={"code": "tenant_required"})
     tenant_ids = await ApiTokensRepository(session).active_tenant_ids(owner_id)
     if not tenant_ids:
         raise HTTPException(403, detail={"code": "tenant_required"})
-    tenant_id = UUID(tenant_ids[0])
+    return owner_id, UUID(tenant_ids[0]), on_behalf
+
+
+@router.post("/tasks", status_code=202, response_model=AcceptedTask)
+async def admit_task(body: TaskRequest, session: Session, principal: Principal, request: Request) -> AcceptedTask:
+    request.state.a2a_task_id = body.task_id
+    request_id = (get_request_id(request) or "")[:255]
+    launch_slug, route_reason = await _route_agent(session, body.agent)
+    logger.info(
+        "a2a_task_target request_id=%r task_id=%r principal=%s requested_agent=%r target=%s reason=%s",
+        request_id, body.task_id, principal.namespace, body.agent, "agent" if launch_slug else "planner", route_reason,
+    )
+    if launch_slug is not None and body.reply_to is not None:
+        raise HTTPException(422, "Direct agent tasks use polling")
     service = DurableRuntimeIntegrationService(session)
     key = a2a_task_key(principal.namespace, body.task_id)
     await service.runs.lock_admission_key(key)
     invocation = await ShadowInvocationRepository(session).by_a2a_key(key)
-
+    if launch_slug is None and invocation is not None:
+        raise HTTPException(409, "Task ID was already used with another target")
+    admission = _validate_planner_task(body, principal, request_id) if launch_slug is None else None
+    owner_id, tenant_id, on_behalf = await _execution_owner(
+        session, principal, body.user, request_id, body.task_id,
+    )
+    identity = "on_behalf_of" if on_behalf else "integration" if principal.integration else "user"
+    logger.info(
+        "a2a_task_execution_owner request_id=%r task_id=%r identity=%s user_id=%s tenant_id=%s",
+        request_id, body.task_id, identity, owner_id, tenant_id,
+    )
     # Validate task credentials before anything is written: a bad credential
     # must reject the whole admission, not leave an accepted task behind.
     run_credentials = (
         await _resolve_task_credentials(session, principal, body) if body.credentials else []
     )
 
-    if direct:
+    if admission is None:
         payload = ShadowAgentRequest(agent=launch_slug, data=body.data, scope_keys=body.scope_keys)
         context = body.model_dump(mode="json", exclude={"data", "scope_keys"})
         if on_behalf is not None:
@@ -363,35 +417,6 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
                 a2a_key=key, a2a_context=context,
             )
     else:
-        if invocation is not None:
-            raise HTTPException(409, "Task ID was already used with another target")
-        try:
-            data = AssignmentData.model_validate(body.data)
-            admission = AdmitRunRequest(
-                event_id=body.task_id,
-                text=data.text,
-                timezone=data.timezone,
-                referenced_context=data.referenced_context,
-                address={
-                    "integration_id": principal.namespace,
-                    "workspace_id": principal.namespace,
-                    "conversation_id": body.conversation_id,
-                    "thread_id": body.task_id,
-                    "source_message_id": body.task_id,
-                },
-            )
-        except ValidationError as exc:
-            logger.warning(
-                "a2a_platform_task_data_invalid request_id=%r validation_errors=%r",
-                request_id,
-                [
-                    (error["loc"][0] if error["loc"] and error["loc"][0] in AssignmentData.model_fields
-                     else "data", error["type"])
-                    for error in exc.errors(include_input=False)[:10]
-                ],
-            )
-            raise HTTPException(422, "Invalid platform task data") from exc
-
         # The planner resolves its own agent, so the requested slug is not part of its task identity.
         context = body.model_dump(mode="json", exclude={"data", "agent", "scope_keys"})
         if on_behalf is not None:
@@ -410,7 +435,7 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
         # short-lived tokens under the same admission key.
         await RunCredentialService(session).store(a2a_key=key, items=run_credentials)
     await session.commit()
-    if not direct:
+    if admission is not None:
         logger.info("a2a_task_accepted task_id=%r run_id=%s connector=%s", body.task_id, accepted.run_id, principal.namespace)
     return AcceptedTask(task_id=body.task_id)
 
@@ -441,6 +466,7 @@ async def get_task(
     session: Session,
     principal: Principal,
     response: Response,
+    request: Request,
 ) -> TaskState:
     response.headers["Cache-Control"] = "no-store"
     key = a2a_task_key(principal.namespace, task_id)
@@ -470,5 +496,9 @@ async def get_task(
         ).order_by(DurableRuntimeEvent.sequence.desc()).limit(1))
         if event is not None:
             return TaskState.model_validate(result_payload(event))
-        raise HTTPException(503, "Terminal task result is unavailable")
+        logger.warning(
+            "a2a_terminal_result_unavailable request_id=%r task_id=%r run_id=%s status=%s http_status=503",
+            get_request_id(request), task_id, run.id, run.status,
+        )
+        raise APIError("a2a_terminal_result_unavailable", "Terminal task result is unavailable", http_status=503)
     return TaskState(task_id=task_id, conversation_id=context["conversation_id"], status=run.status)
