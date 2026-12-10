@@ -21,11 +21,22 @@ from app.models.durable_runtime import (
     DurableRuntimeSegment,
 )
 from app.models.runtime_plan import RuntimePlan
-from app.runtime.a2a_confirmation import CONFIRMATION_DECLINED, CONFIRMATION_EXPIRED, confirmation_failure
+from app.runtime.a2a_confirmation import CONFIRMATION_DECLINED, CONFIRMATION_EXPIRED, INPUT_EXPIRED, confirmation_failure
+from app.runtime.interaction import interaction_from_context
 from app.runtime.plan_store import SqlPlanStore
 
 
 DURABLE_CHECKPOINT_VERSION = 1
+A2A_SIGNAL_PAUSE_KINDS = {
+    "a2a_confirmation": "waiting_confirmation",
+    "a2a_confirmation_expired": "waiting_confirmation",
+    "a2a_input": "waiting_input",
+    "a2a_input_expired": "waiting_input",
+}
+A2A_EXPIRY_ERRORS = {
+    "a2a_confirmation_expired": CONFIRMATION_EXPIRED,
+    "a2a_input_expired": INPUT_EXPIRED,
+}
 
 
 @dataclass(frozen=True)
@@ -41,6 +52,14 @@ class DurableRuntimeClaim:
 
 class DurableRuntimeConflict(ValueError):
     """The requested transition conflicts with the persisted lifecycle."""
+
+    def __init__(self, message: str, *, pause_kind: str | None = None) -> None:
+        super().__init__(message)
+        self.pause_kind = pause_kind
+
+
+class DurableRuntimeResponseFormatError(ValueError):
+    """A response does not match the active A2A pause."""
 
 
 class DurableRuntimeService:
@@ -244,7 +263,7 @@ class DurableRuntimeService:
         wake_at: datetime | None = None,
         pause_id: uuid.UUID | None = None,
         event_key: str | None = None,
-        confirmation_ttl_seconds: int | None = None,
+        pause_ttl_seconds: int | None = None,
     ) -> DurableRuntimeRun:
         fenced = await self.fence_claim(claim.segment_id, claim.claim_id)
         if fenced is None:
@@ -255,8 +274,8 @@ class DurableRuntimeService:
         segment = await self.session.get(DurableRuntimeSegment, claim.segment_id)
         turn = await self.session.get(ChatTurn, run.chat_turn_id)
         now = await self._db_now()
-        if status == "waiting_confirmation" and confirmation_ttl_seconds is not None:
-            wake_at = now + timedelta(seconds=confirmation_ttl_seconds)
+        if status in {"waiting_confirmation", "waiting_input"} and pause_ttl_seconds is not None:
+            wake_at = now + timedelta(seconds=pause_ttl_seconds)
         if context is not None:
             run.context = {"version": DURABLE_CHECKPOINT_VERSION, "action": action, "context": context, "resume": None}
         segment.status = "completed"
@@ -309,7 +328,8 @@ class DurableRuntimeService:
         duplicate = await self.session.scalar(select(DurableRuntimeCommand).where(DurableRuntimeCommand.run_id == run_id, DurableRuntimeCommand.event_key == event_key))
         if duplicate is not None:
             if duplicate.kind != signal_type or duplicate.payload != payload or duplicate.actor_user_id != actor_user_id:
-                raise DurableRuntimeConflict("event key already used for a different signal")
+                raise DurableRuntimeConflict("event key already used for a different signal",
+                                             pause_kind=A2A_SIGNAL_PAUSE_KINDS.get(duplicate.kind))
             return run
         pause = await self.session.scalar(select(DurableRuntimePause).where(DurableRuntimePause.run_id == run_id, DurableRuntimePause.status == "active").with_for_update())
         now = await self._db_now()
@@ -320,24 +340,41 @@ class DurableRuntimeService:
         if signal_type == "timer_elapsed" and (pause.kind != "waiting_timer" or (pause.wake_at and pause.wake_at > now)):
             raise DurableRuntimeConflict("timer is not due")
         a2a_task = (run.recipient or {}).get("a2a")
-        is_a2a_confirmation = signal_type in {"a2a_confirmation", "a2a_confirmation_expired"}
-        if is_a2a_confirmation:
-            expiring = signal_type == "a2a_confirmation_expired"
+        expected_kind = A2A_SIGNAL_PAUSE_KINDS.get(signal_type)
+        expiry_error = A2A_EXPIRY_ERRORS.get(signal_type)
+        if expected_kind is not None:
+            supported = {"waiting_confirmation": "allow_confirmation", "waiting_input": "allow_input"}
+            flag = supported.get(pause.kind)
             due = pause.wake_at is not None and pause.wake_at <= now
-            if (not isinstance(a2a_task, dict) or a2a_task.get("allow_confirmation") is not True
-                    or run.status != "waiting_confirmation" or pause.kind != "waiting_confirmation"
-                    or pause_id is None or pause.wake_at is None or due != expiring):
-                raise DurableRuntimeConflict("A2A confirmation is no longer available")
-            if not expiring and (actor_user_id is None or not isinstance(payload.get("response"), bool)):
-                raise DurableRuntimeConflict("A2A confirmation requires an explicit decision by the run owner")
+            if (flag is None or not isinstance(a2a_task, dict) or a2a_task.get(flag) is not True
+                    or run.status != pause.kind or pause_id is None or pause.wake_at is None
+                    or due != (expiry_error is not None)):
+                raise DurableRuntimeConflict("A2A interaction is no longer available", pause_kind=pause.kind)
+            if expiry_error is None:
+                if actor_user_id is None:
+                    raise DurableRuntimeConflict("A2A response requires the run owner", pause_kind=pause.kind)
+                if pause.kind != expected_kind:
+                    value_type = "a JSON string" if pause.kind == "waiting_input" else "a JSON boolean"
+                    raise DurableRuntimeResponseFormatError(f"The active pause requires {value_type}")
+                interaction = interaction_from_context(pause.payload.get("context"))
+                if interaction is None or interaction.reason != pause.kind:
+                    raise DurableRuntimeConflict("A2A interaction is no longer available", pause_kind=pause.kind)
+                try:
+                    interaction.validate_response(payload.get("response"))
+                except ValueError as exc:
+                    raise DurableRuntimeResponseFormatError(str(exc)) from exc
+            elif pause.kind != expected_kind:
+                raise DurableRuntimeConflict("A2A interaction changed", pause_kind=pause.kind)
         elif isinstance(a2a_task, dict) and signal_type == "answer":
-            raise DurableRuntimeConflict("A2A confirmation requires an A2A response")
+            raise DurableRuntimeConflict("A2A interaction requires an A2A response")
         self.session.add(DurableRuntimeCommand(run_id=run_id, event_key=event_key, kind=signal_type, actor_user_id=actor_user_id, payload=payload))
         pause.status = "resolved"
         pause.resolved_at = now
         turn = await self.session.get(ChatTurn, run.chat_turn_id)
-        if is_a2a_confirmation and payload.get("response") is not True:
-            code = CONFIRMATION_EXPIRED if signal_type == "a2a_confirmation_expired" else CONFIRMATION_DECLINED
+        code = expiry_error
+        if signal_type == "a2a_confirmation" and payload.get("response") is False:
+            code = CONFIRMATION_DECLINED
+        if code is not None:
             failure = confirmation_failure(code)
             run.status = "failed"
             run.context = None
@@ -394,17 +431,20 @@ class DurableRuntimeService:
             accepted.append(run.id)
         return accepted
 
-    async def expire_due_a2a_confirmations(self, limit: int = 100) -> None:
-        pauses = await self.session.execute(select(DurableRuntimePause.id, DurableRuntimePause.run_id).where(
+    async def expire_due_a2a_interactions(self, limit: int = 100) -> None:
+        pauses = await self.session.execute(select(
+            DurableRuntimePause.id, DurableRuntimePause.run_id, DurableRuntimePause.kind,
+        ).where(
             DurableRuntimePause.status == "active",
-            DurableRuntimePause.kind == "waiting_confirmation",
+            DurableRuntimePause.kind.in_(("waiting_confirmation", "waiting_input")),
             DurableRuntimePause.wake_at <= func.clock_timestamp(),
         ).order_by(DurableRuntimePause.wake_at, DurableRuntimePause.id).limit(limit))
-        for pause_id, run_id in pauses:
+        for pause_id, run_id, kind in pauses:
+            signal_type = "a2a_input_expired" if kind == "waiting_input" else "a2a_confirmation_expired"
             try:
                 await self.accept_signal(
-                    run_id, event_key=f"a2a-confirmation-expired:{pause_id}",
-                    signal_type="a2a_confirmation_expired", payload={}, pause_id=pause_id,
+                    run_id, event_key=f"{signal_type}:{pause_id}",
+                    signal_type=signal_type, payload={}, pause_id=pause_id,
                 )
             except DurableRuntimeConflict:
                 # A response or another dispatcher resolved the pause first.

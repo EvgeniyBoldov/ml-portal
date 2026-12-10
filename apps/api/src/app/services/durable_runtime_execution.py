@@ -41,10 +41,15 @@ class DurableExecutionSegment:
         self.finished = False
         self.delegated = False
         self.a2a_confirmation_allowed = False
+        self.a2a_input_allowed = False
 
     def a2a_pause_failure(self, context: dict[str, Any] | None) -> dict[str, str] | None:
         interaction = interaction_from_context(context)
-        operation = interaction.operation if interaction is not None else None
+        if interaction is None:
+            return confirmation_failure(INPUT_REQUIRED)
+        operation = interaction.operation
+        if interaction.response_schema.get("type") == "string" and operation is None:
+            return None if self.a2a_input_allowed else confirmation_failure(INPUT_REQUIRED)
         if not operation or interaction.reason != "waiting_confirmation":
             return confirmation_failure(INPUT_REQUIRED)
         if not self.a2a_confirmation_allowed or operation.get("a2a_target_bound") is not True:
@@ -68,6 +73,7 @@ class DurableExecutionSegment:
         public_payload: dict[str, Any] | None = None,
     ) -> None:
         wake_at = None
+        pause_ttl_seconds = None
         pause_id = UUID(str(context["pause_id"])) if context and context.get("pause_id") else None
         if status == "waiting_timer":
             if context is None or pause_id is None:
@@ -81,6 +87,10 @@ class DurableExecutionSegment:
             interaction = interaction_from_context(context)
             if interaction is None:
                 raise ValueError("Durable user pause requires a typed interaction")
+            if self.delegated:
+                settings = get_settings()
+                pause_ttl_seconds = (settings.A2A_CONFIRMATION_TTL_SECONDS if status == "waiting_confirmation"
+                                     else settings.A2A_INPUT_TTL_SECONDS)
             public_payload = {
                 "pause_id": interaction.id,
                 "content": interaction.question,
@@ -90,10 +100,7 @@ class DurableExecutionSegment:
         await self.service.complete_segment(
             self.claim, status=status, context=context, action=action,
             wake_at=wake_at, pause_id=pause_id, public_payload=public_payload,
-            confirmation_ttl_seconds=(
-                get_settings().A2A_CONFIRMATION_TTL_SECONDS
-                if self.delegated and status == "waiting_confirmation" else None
-            ),
+            pause_ttl_seconds=pause_ttl_seconds,
         )
         self.finished = True
 
@@ -147,7 +154,7 @@ async def _build_execution_input(
                     or operation.get("a2a_target_bound") is not True or interaction is None):
                 raise ValueError("A2A confirmation is missing a bound operation")
             meta["a2a_confirmation_task_id"] = interaction.requester.task_id
-        if response is True and fingerprint:
+        if resume["signal_type"] != "a2a_input" and response is True and fingerprint:
             token, _ = get_confirmation_service().issue(
                 fingerprint=fingerprint, user_id=turn.user_id, chat_id=turn.chat_id,
             )
@@ -184,10 +191,11 @@ async def execute_claimed_segment(
     turn = await session.get(ChatTurn, claim.chat_turn_id)
     if run is None or turn is None:
         raise DurableClaimLost("Durable runtime run no longer exists")
-    segment.delegated = "a2a" in (run.recipient or {})
-    segment.a2a_confirmation_allowed = (
-        ((run.recipient or {}).get("a2a") or {}).get("allow_confirmation") is True
-    )
+    a2a_recipient = (run.recipient or {}).get("a2a")
+    if isinstance(a2a_recipient, dict):
+        segment.delegated = True
+        segment.a2a_confirmation_allowed = a2a_recipient.get("allow_confirmation") is True
+        segment.a2a_input_allowed = a2a_recipient.get("allow_input") is True
 
     tenant_id = UUID(str(run.request_payload["tenant_id"]))
     user = await session.get(Users, turn.user_id)
@@ -207,7 +215,6 @@ async def execute_claimed_segment(
         meta["durable_timezone"] = request_timezone
     if referenced_context := run.request_payload.get("referenced_context"):
         meta["durable_reference_context"] = referenced_context
-    a2a_recipient = (run.recipient or {}).get("a2a")
     if isinstance(a2a_recipient, dict):
         # Safe external identity for the runtime journal; the initiator
         # envelope stays in the durable recipient, not the trace.

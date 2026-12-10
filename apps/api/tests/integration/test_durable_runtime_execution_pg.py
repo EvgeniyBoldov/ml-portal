@@ -162,6 +162,7 @@ async def _seed(
     *,
     delegated: bool = False,
     allow_confirmation: bool = False,
+    allow_input: bool = False,
 ) -> tuple[UUID, UUID, UUID, UUID, UUID]:
     """User/tenant/chat/turn rows plus one queued durable run; returns ids."""
     user_id, tenant_id, chat_id, turn_id = uuid4(), uuid4(), uuid4(), uuid4()
@@ -186,7 +187,8 @@ async def _seed(
                 "content": "Watch the application status and tell me when it changes.",
             },
             idempotency_key=f"idem-{uuid4()}",
-            recipient={"a2a": {"task_id": "delegated-timer", "allow_confirmation": allow_confirmation}}
+            recipient={"a2a": {"task_id": "delegated-timer", "allow_confirmation": allow_confirmation,
+                               "allow_input": allow_input}}
             if delegated else None,
         )
         await session.commit()
@@ -228,8 +230,8 @@ def _install_pipeline_stubs(
     monkeypatch.setattr(core_db, "_engine", database)
 
 
-@pytest.mark.parametrize("allow_confirmation", [False, True])
-async def test_execute_a2a_confirmation_through_durable_pipeline(database, monkeypatch, allow_confirmation):
+@pytest.mark.parametrize(("allow_confirmation", "ask_input"), [(False, False), (True, False), (False, True), (True, True)])
+async def test_execute_a2a_interactions_through_durable_pipeline(database, monkeypatch, allow_confirmation, ask_input):
     from app.agents.runtime.confirmation import get_confirmation_service
     from app.runtime.events import RuntimeEvent
     from app.runtime.interaction import InteractionQuestion, InteractionRequester, InteractionRequired, RuntimeInteraction
@@ -240,9 +242,10 @@ async def test_execute_a2a_confirmation_through_durable_pipeline(database, monke
 
     sessions = async_sessionmaker(database, expire_on_commit=False)
     user_id, _tenant_id, chat_id, _turn_id, run_id = await _seed(
-        sessions, delegated=True, allow_confirmation=allow_confirmation,
+        sessions, delegated=True, allow_confirmation=allow_confirmation, allow_input=ask_input,
     )
     operation_fingerprint = uuid4().hex
+    agent_version_id = str(uuid4())
     executions = []
 
     class ConfirmationPlanner:
@@ -258,13 +261,22 @@ async def test_execute_a2a_confirmation_through_durable_pipeline(database, monke
 
     class ConfirmationExecutor:
         async def execute_attempt(self, *, request, ctx, **kwargs):
-            if not request.interaction_history:
+            responses = [item["response"] for item in request.interaction_history]
+            if ask_input and not responses:
+                raise InteractionRequired(RuntimeInteraction.create(
+                    InteractionQuestion(question="Какой проект?", response_type="text"),
+                    InteractionRequester(stage="agent", entity_id="agent", task_id=request.task_id),
+                    checkpoint={"agent_version_id": agent_version_id},
+                ))
+            if not responses or responses == ["да"]:
+                assert ctx.extra.get("confirmation_tokens", []) == []
                 raise InteractionRequired(RuntimeInteraction.create(
                     InteractionQuestion(question="Создать задачу в Jira?", response_type="boolean"),
                     InteractionRequester(stage="agent", entity_id="agent", task_id=request.task_id),
-                    checkpoint={"agent_version_id": str(uuid4())},
+                    checkpoint={"agent_version_id": agent_version_id},
                     operation={"operation_fingerprint": operation_fingerprint, "a2a_target_bound": True},
                 ))
+            assert responses == (["да", True] if ask_input else [True])
             tokens = ctx.extra["confirmation_tokens"]
             assert ctx.extra["a2a_confirmation_task_id"] == request.task_id
             assert len(tokens) == 1
@@ -298,15 +310,33 @@ async def test_execute_a2a_confirmation_through_durable_pipeline(database, monke
 
     await execute_next_segment()
     assert executions == []
+    input_pause_id = None
+    if ask_input:
+        async with sessions.begin() as session:
+            run = await session.get(DurableRuntimeRun, run_id)
+            assert run.status == "waiting_input"
+            pause = await session.scalar(select(DurableRuntimePause).where(
+                DurableRuntimePause.run_id == run_id, DurableRuntimePause.status == "active",
+            ))
+            input_pause_id = pause.id
+            await DurableRuntimeService(session).accept_signal(
+                run.id, event_key="input-1", signal_type="a2a_input",
+                payload={"response": "да"}, pause_id=input_pause_id, actor_user_id=user_id,
+            )
+        await execute_next_segment()
+        assert executions == []
     async with sessions.begin() as session:
         run = await session.get(DurableRuntimeRun, run_id)
-        pause = await session.scalar(select(DurableRuntimePause).where(DurableRuntimePause.run_id == run_id))
+        pause = await session.scalar(select(DurableRuntimePause).where(
+            DurableRuntimePause.run_id == run_id, DurableRuntimePause.status == "active",
+        ))
         if not allow_confirmation:
             assert run.status == "failed"
             assert pause is None
             return
         assert run.status == "waiting_confirmation"
         assert pause.kind == "waiting_confirmation"
+        assert pause.id != input_pause_id
         await DurableRuntimeService(session).accept_signal(
             run.id, event_key="confirm-1", signal_type="a2a_confirmation",
             payload={"response": True}, pause_id=pause.id, actor_user_id=user_id,
