@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.http.clients import LLMClientProtocol
+from app.core.config import get_settings
 from app.agents.runtime.confirmation import get_confirmation_service
 from app.core.db import get_session_factory
 from app.models.chat import Chats
@@ -18,6 +19,7 @@ from app.models.user import Users
 from app.repositories.api_tokens_repo import ApiTokensRepository
 from app.repositories.factory import AsyncRepositoryFactory
 from app.runtime.interaction import interaction_from_context
+from app.runtime.a2a_confirmation import CONFIRMATION_NOT_ALLOWED, INPUT_REQUIRED, confirmation_failure
 from app.schemas.runtime_continuation import RuntimeResumeRequest
 from app.services.chat_stream_service import ChatStreamService
 from app.services.durable_runtime_service import (
@@ -38,6 +40,16 @@ class DurableExecutionSegment:
         self.claim = claim
         self.finished = False
         self.delegated = False
+        self.a2a_confirmation_allowed = False
+
+    def a2a_pause_failure(self, context: dict[str, Any] | None) -> dict[str, str] | None:
+        interaction = interaction_from_context(context)
+        operation = interaction.operation if interaction is not None else None
+        if not operation or interaction.reason != "waiting_confirmation":
+            return confirmation_failure(INPUT_REQUIRED)
+        if not self.a2a_confirmation_allowed or operation.get("a2a_target_bound") is not True:
+            return confirmation_failure(CONFIRMATION_NOT_ALLOWED)
+        return None
 
     async def fence(self) -> None:
         if await self.service.fence_claim(self.claim.segment_id, self.claim.claim_id) is None:
@@ -78,6 +90,10 @@ class DurableExecutionSegment:
         await self.service.complete_segment(
             self.claim, status=status, context=context, action=action,
             wake_at=wake_at, pause_id=pause_id, public_payload=public_payload,
+            confirmation_ttl_seconds=(
+                get_settings().A2A_CONFIRMATION_TTL_SECONDS
+                if self.delegated and status == "waiting_confirmation" else None
+            ),
         )
         self.finished = True
 
@@ -126,6 +142,11 @@ async def _build_execution_input(
         interaction = interaction_from_context(context)
         operation = interaction.operation if interaction else None
         fingerprint = (operation or {}).get("operation_fingerprint")
+        if resume["signal_type"] == "a2a_confirmation":
+            if (response is not True or not fingerprint or not operation
+                    or operation.get("a2a_target_bound") is not True or interaction is None):
+                raise ValueError("A2A confirmation is missing a bound operation")
+            meta["a2a_confirmation_task_id"] = interaction.requester.task_id
         if response is True and fingerprint:
             token, _ = get_confirmation_service().issue(
                 fingerprint=fingerprint, user_id=turn.user_id, chat_id=turn.chat_id,
@@ -164,6 +185,9 @@ async def execute_claimed_segment(
     if run is None or turn is None:
         raise DurableClaimLost("Durable runtime run no longer exists")
     segment.delegated = "a2a" in (run.recipient or {})
+    segment.a2a_confirmation_allowed = (
+        ((run.recipient or {}).get("a2a") or {}).get("allow_confirmation") is True
+    )
 
     tenant_id = UUID(str(run.request_payload["tenant_id"]))
     user = await session.get(Users, turn.user_id)

@@ -443,6 +443,8 @@ class RuntimePipeline:
                     launch_fields[field] = value[:255]
             # The planning stage forwards this identity to agent_start events.
             ctx.extra["a2a_launch"] = launch_fields
+            if confirmed_task := request.continuation_meta.get("a2a_confirmation_task_id"):
+                ctx.extra["a2a_confirmation_task_id"] = confirmed_task
         run_terminal = False
 
         async def finish_run(status: str, *, error_stage: str | None = None) -> None:

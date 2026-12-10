@@ -161,6 +161,7 @@ async def _seed(
     sessions: async_sessionmaker,
     *,
     delegated: bool = False,
+    allow_confirmation: bool = False,
 ) -> tuple[UUID, UUID, UUID, UUID, UUID]:
     """User/tenant/chat/turn rows plus one queued durable run; returns ids."""
     user_id, tenant_id, chat_id, turn_id = uuid4(), uuid4(), uuid4(), uuid4()
@@ -185,7 +186,8 @@ async def _seed(
                 "content": "Watch the application status and tell me when it changes.",
             },
             idempotency_key=f"idem-{uuid4()}",
-            recipient={"a2a": {"task_id": "delegated-timer"}} if delegated else None,
+            recipient={"a2a": {"task_id": "delegated-timer", "allow_confirmation": allow_confirmation}}
+            if delegated else None,
         )
         await session.commit()
         return user_id, tenant_id, chat_id, turn_id, run.id
@@ -194,7 +196,10 @@ async def _seed(
 def _install_pipeline_stubs(
     monkeypatch: pytest.MonkeyPatch,
     database: Any,
-    planner: SleepingPlanner,
+    planner: Any,
+    *,
+    executor: Any = None,
+    synthesizer: Any = None,
 ) -> None:
     """Swap the LLM planner for the sleeping one and pin session globals."""
 
@@ -205,8 +210,8 @@ def _install_pipeline_stubs(
             orchestrator=GraphOrchestrator(
                 store=store,
                 planner=planner,
-                executor=Mock(),
-                synthesizer=Mock(),
+                executor=executor if executor is not None else Mock(),
+                synthesizer=synthesizer if synthesizer is not None else Mock(),
             ),
             max_steps=max_steps,
         )
@@ -221,6 +226,95 @@ def _install_pipeline_stubs(
     # the app-level factory/engine globals; point them at the test schema.
     monkeypatch.setattr(core_db, "_session_factory", async_sessionmaker(database, expire_on_commit=False))
     monkeypatch.setattr(core_db, "_engine", database)
+
+
+@pytest.mark.parametrize("allow_confirmation", [False, True])
+async def test_execute_a2a_confirmation_through_durable_pipeline(database, monkeypatch, allow_confirmation):
+    from app.agents.runtime.confirmation import get_confirmation_service
+    from app.runtime.events import RuntimeEvent
+    from app.runtime.interaction import InteractionQuestion, InteractionRequester, InteractionRequired, RuntimeInteraction
+    from app.runtime.orchestrator_contracts import (
+        IterationProposal, PlannedTask, SynthesisBrief, TaskCompletionDeclaration, TaskExecutionReceipt, TerminalKind,
+    )
+    from app.runtime.pipeline import RuntimePipeline
+
+    sessions = async_sessionmaker(database, expire_on_commit=False)
+    user_id, _tenant_id, chat_id, _turn_id, run_id = await _seed(
+        sessions, delegated=True, allow_confirmation=allow_confirmation,
+    )
+    operation_fingerprint = uuid4().hex
+    executions = []
+
+    class ConfirmationPlanner:
+        async def plan(self, *, request, **kwargs):
+            return IterationProposal(
+                tasks=[PlannedTask(task_id="jira", executor="workflow", intent="write", instructions="Create issue")],
+                terminal=TerminalKind.SYNTHESIS,
+                synthesis_brief=SynthesisBrief(
+                    user_question=request.context.goal, planned_work="Create issue", purpose="Report result",
+                    answer_requirements="short",
+                ),
+            )
+
+    class ConfirmationExecutor:
+        async def execute_attempt(self, *, request, ctx, **kwargs):
+            if not request.interaction_history:
+                raise InteractionRequired(RuntimeInteraction.create(
+                    InteractionQuestion(question="Создать задачу в Jira?", response_type="boolean"),
+                    InteractionRequester(stage="agent", entity_id="agent", task_id=request.task_id),
+                    checkpoint={"agent_version_id": str(uuid4())},
+                    operation={"operation_fingerprint": operation_fingerprint, "a2a_target_bound": True},
+                ))
+            tokens = ctx.extra["confirmation_tokens"]
+            assert ctx.extra["a2a_confirmation_task_id"] == request.task_id
+            assert len(tokens) == 1
+            assert get_confirmation_service().verify(
+                token=tokens[0], user_id=user_id, chat_id=chat_id, fingerprint=operation_fingerprint, consume=True,
+            )
+            executions.append(request.task_id)
+            return TaskExecutionReceipt(
+                declaration=TaskCompletionDeclaration(completion="fulfilled", report="Created"),
+                verified={},
+            )
+
+    class ConfirmationSynthesizer:
+        async def stream(self, *, runtime_state, run_id, **kwargs):
+            runtime_state.final_answer = "Created"
+            yield RuntimeEvent.final("Created", sources=[], run_id=str(run_id), attachments=[])
+
+    async def available_agents(*args, **kwargs):
+        return [{"slug": "workflow"}], {}
+
+    _install_pipeline_stubs(monkeypatch, database, ConfirmationPlanner(),
+                            executor=ConfirmationExecutor(), synthesizer=ConfirmationSynthesizer())
+    monkeypatch.setattr(RuntimePipeline, "_resolve_available_agents_for_planner", available_agents)
+
+    async def execute_next_segment():
+        async with sessions.begin() as session:
+            claim = await DurableRuntimeService(session).claim_next(worker_id="test", lease_seconds=300)
+            assert claim is not None
+        async with sessions() as session:
+            await execute_claimed_segment(claim, session=session, llm_client=Mock(), redis_client=Mock())
+
+    await execute_next_segment()
+    assert executions == []
+    async with sessions.begin() as session:
+        run = await session.get(DurableRuntimeRun, run_id)
+        pause = await session.scalar(select(DurableRuntimePause).where(DurableRuntimePause.run_id == run_id))
+        if not allow_confirmation:
+            assert run.status == "failed"
+            assert pause is None
+            return
+        assert run.status == "waiting_confirmation"
+        assert pause.kind == "waiting_confirmation"
+        await DurableRuntimeService(session).accept_signal(
+            run.id, event_key="confirm-1", signal_type="a2a_confirmation",
+            payload={"response": True}, pause_id=pause.id, actor_user_id=user_id,
+        )
+    await execute_next_segment()
+    assert executions == ["jira"]
+    async with sessions() as session:
+        assert (await session.get(DurableRuntimeRun, run_id)).status == "completed"
 
 
 @pytest.mark.parametrize("delegated", [False, True])

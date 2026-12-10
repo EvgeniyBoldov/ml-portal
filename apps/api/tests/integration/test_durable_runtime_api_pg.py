@@ -385,6 +385,8 @@ def test_a2a_admission_and_result_retry(database, monkeypatch):
     assert submit({**body, "source": {"type": "clouds"}}).status_code == 422
     assert poll("task-184").json()["status"] == "queued"
     assert poll("task-184", source="other").status_code == 404
+    assert submit({**body, "allow_confirmation": False}).status_code == 202
+    assert submit({**body, "allow_confirmation": True}).status_code == 409
 
     async def verify_delivery():
         async with sessions() as session:
@@ -749,6 +751,11 @@ def test_a2a_agent_slug_routes_between_planner_and_single_agent(database, monkey
         # A slug matching an A2A-enabled agent launches exactly that agent.
         direct = client.post("/api/v1/a2a/tasks", json=task("route-direct", "data-agent"), headers=headers)
         assert direct.status_code == 202, direct.text
+        direct_confirmation = client.post("/api/v1/a2a/tasks", json={
+            **task("route-direct-confirmation", "data-agent"), "allow_confirmation": True,
+        }, headers=headers)
+        assert direct_confirmation.status_code == 422, direct_confirmation.text
+        assert direct_confirmation.json()["code"] == "confirmation_unsupported_for_target"
 
         settings.DURABLE_RUNTIME_ENABLED = False
         for slug in (None, "ghost-agent"):
@@ -775,6 +782,136 @@ def test_a2a_agent_slug_routes_between_planner_and_single_agent(database, monkey
             }
 
     asyncio.run(verify_routing())
+
+
+def test_a2a_confirmation_polling_and_responses(database, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import datetime, timedelta, timezone
+
+    from fastapi import Header
+
+    from app.api.v1.routers import a2a
+    from app.core.config import Settings
+    from app.core.exceptions import install_exception_handlers
+    from app.runtime.interaction import InteractionQuestion
+    from app.services.durable_runtime_execution import DurableExecutionSegment, _build_execution_input
+    from app.services.durable_runtime_integration_service import a2a_task_key
+
+    sessions, _engine = database
+    owner_id, tenant_id = uuid4(), uuid4()
+    monkeypatch.setattr(a2a, "get_settings", lambda: Settings(DURABLE_RUNTIME_ENABLED=True))
+
+    async def seed():
+        async with sessions.begin() as session:
+            await session.execute(text("INSERT INTO tenants (id) VALUES (:id)"), {"id": tenant_id})
+            await session.execute(text("INSERT INTO users (id, login) VALUES (:id, 'a2a-confirm')"), {"id": owner_id})
+            session.add(UserTenants(user_id=owner_id, tenant_id=tenant_id, is_default=True))
+
+    async def transaction_session():
+        async with sessions.begin() as session:
+            yield session
+
+    def connector(x_test_source: str = Header("origin")):
+        return a2a.TaskPrincipal(f"test:{x_test_source}", owner_id)
+
+    async def pause_task(task_id, *, allow, expired=False):
+        async with sessions.begin() as session:
+            runtime = DurableRuntimeService(session)
+            run = await runtime.get_run_by_admission_key(a2a_task_key("test:origin", task_id))
+            segment_id = await session.scalar(select(DurableRuntimeSegment.id).where(
+                DurableRuntimeSegment.run_id == run.id,
+            ))
+            claim = await runtime.claim_segment(segment_id, worker_id="test", lease_seconds=60)
+            interaction = RuntimeInteraction.create(
+                InteractionQuestion(question="Создать тикет в NIMS?", response_type="boolean"),
+                InteractionRequester(stage="agent", entity_id="agent", task_id="jira"),
+                checkpoint={"private_data": "private"},
+                operation={"a2a_target_bound": True, "operation_fingerprint": "private"},
+            )
+            context = {"interaction": interaction.model_dump(), "pause_id": interaction.id}
+            segment = DurableExecutionSegment(session, claim)
+            segment.delegated = True
+            segment.a2a_confirmation_allowed = allow
+            failure = segment.a2a_pause_failure(context)
+            if failure is not None:
+                await segment.finish("failed", public_payload=failure)
+            else:
+                await segment.finish("waiting_confirmation", context=context)
+            if expired:
+                pause = await session.get(DurableRuntimePause, UUID(interaction.id))
+                pause.wake_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+            return interaction.id
+
+    async def expire():
+        async with sessions.begin() as session:
+            await DurableRuntimeService(session).expire_due_a2a_confirmations()
+
+    async def verify_approval():
+        async with sessions.begin() as session:
+            runtime = DurableRuntimeService(session)
+            run = await runtime.get_run_by_admission_key(a2a_task_key("test:origin", "approval/1"))
+            segments = (await session.scalars(select(DurableRuntimeSegment).where(
+                DurableRuntimeSegment.run_id == run.id,
+            ).order_by(DurableRuntimeSegment.sequence))).all()
+            assert [segment.status for segment in segments] == ["completed", "queued"]
+            claim = await runtime.claim_segment(segments[-1].id, worker_id="test", lease_seconds=60)
+            turn = await session.get(ChatTurn, run.chat_turn_id)
+            _, meta, tokens = await _build_execution_input(session, claim, turn, tenant_id, "Create issue")
+            assert meta["a2a_confirmation_task_id"] == "jira"
+            assert len(tokens) == 1
+
+    asyncio.run(seed())
+    api = FastAPI()
+    install_exception_handlers(api)
+    api.include_router(a2a.router, prefix="/api/v1")
+    api.dependency_overrides[db_uow] = transaction_session
+    api.dependency_overrides[a2a.authenticate_task] = connector
+    path = "/api/v1/a2a/tasks"
+
+    with TestClient(api) as client:
+        for task_id in ("approval/1", "declined", "expired", "automatic"):
+            allow = task_id != "automatic"
+            accepted = client.post(path, json={
+                "task_id": task_id, "conversation_id": "conv", "allow_confirmation": allow,
+                "data": {"text": "Create issue"},
+            })
+            assert accepted.status_code == 202, accepted.text
+            pause_id = asyncio.run(pause_task(task_id, allow=allow, expired=task_id == "expired"))
+            url = f"{path}/{task_id}"
+            state = client.get(url).json()
+            if not allow:
+                assert state["status"] == "failed"
+                assert state["error"]["code"] == "confirmation_not_allowed"
+                assert "confirmation" not in state
+                continue
+            assert state["status"] == "waiting_confirmation"
+            assert state["confirmation"]["pause_id"] == pause_id
+            assert state["confirmation"]["question"] == "Создать тикет в NIMS?"
+            assert state == client.get(url).json()
+            assert "private" not in str(state)
+
+            answer = {"event_id": "message-1", "pause_id": pause_id, "value": task_id != "declined"}
+            assert client.post(f"{url}/responses", json=answer, headers={"X-Test-Source": "other"}).status_code == 404
+            assert client.post(f"{url}/responses", json={**answer, "value": "true"}).status_code == 422
+            if task_id == "expired":
+                assert client.post(f"{url}/responses", json=answer).status_code == 409
+                asyncio.run(expire())
+                assert client.get(url).json()["error"]["code"] == "confirmation_expired"
+                continue
+            if task_id == "approval/1":
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    replies = list(executor.map(
+                        lambda _attempt: client.post(f"{url}/responses", json=answer), range(2),
+                    ))
+                assert all(reply.status_code == 202 for reply in replies)
+                assert client.get(url).json()["status"] == "queued"
+                asyncio.run(verify_approval())
+            else:
+                assert client.post(f"{url}/responses", json=answer).status_code == 202
+                assert client.get(url).json()["error"]["code"] == "confirmation_declined"
+            assert client.post(f"{url}/responses", json=answer).status_code == 202
+            assert client.post(f"{url}/responses", json={**answer, "value": not answer["value"]}).status_code == 409
+            assert client.post(f"{url}/responses", json={**answer, "event_id": "late"}).status_code == 409
 
 
 def test_a2a_task_credentials_are_decrypted_stored_and_loaded(database, monkeypatch):

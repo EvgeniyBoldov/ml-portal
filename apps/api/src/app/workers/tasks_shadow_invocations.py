@@ -9,11 +9,13 @@ from app.celery_app import app as celery_app
 from app.core.config import get_settings
 from app.core.di import cleanup_clients, get_llm_client, reset_llm_client
 from app.core.db import dispose_db_engine
+from app.core.exceptions import ExternalServiceError
 from app.services.tool_result_store import dispose_tool_results_engine
 from app.core.logging import get_logger
 from app.models.shadow_invocation import ShadowInvocation
 from app.models.user import Users
 from app.repositories.api_tokens_repo import ApiTokensRepository
+from app.runtime.a2a_confirmation import CONFIRMATION_ERRORS
 from app.schemas.shadow_agents import ShadowAgentRequest
 from app.services.shadow_agent_service import ShadowAgentService
 from app.workers.session_factory import get_worker_session
@@ -114,10 +116,14 @@ async def _execute(invocation_id: str) -> None:
                 )
             result = await _invoke_under_lease(UUID(invocation_id), claim, invoke)
             status, output, error = "completed", result.result, None
-        except Exception:
+        except Exception as exc:
             logger.exception("shadow_invocation_failed", extra={"invocation_id": invocation_id})
             await session.rollback()
             status, output, error = "failed", None, "Shadow agent execution failed"
+            if launch and isinstance(exc, ExternalServiceError):
+                code = exc.details.get("error_code")
+                if isinstance(code, str) and code in CONFIRMATION_ERRORS:
+                    output, error = {"code": code}, CONFIRMATION_ERRORS[code]
         finally:
             try:
                 await cleanup_clients()

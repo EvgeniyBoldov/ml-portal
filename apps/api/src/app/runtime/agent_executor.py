@@ -30,6 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents.context import ToolContext
 from app.agents.execution_preflight import ExecutionMode, ExecutionPreflight
 from app.core.config import get_settings
+from app.core.exceptions import AgentUnavailableError
 from app.agents.operation_executor import DirectOperationExecutor
 from app.agents.runtime.agent import AgentToolRuntime
 from app.agents.operation_publication import PUBLIC_RETRIEVAL_OPERATIONS
@@ -377,6 +378,23 @@ class AgentExecutor:
         # 1. Preflight for the sub-agent.
         preflight_timeout_s = get_settings().PREFLIGHT_TIMEOUT_SECONDS
         try:
+            if task.interaction_history or task.resume_checkpoint:
+                saved_version = task.resume_checkpoint.get("agent_version_id")
+                if saved_version is None:
+                    raise AgentUnavailableError(
+                        "Agent version is missing from the resume checkpoint",
+                        reason_code="checkpoint_agent_version_missing",
+                    )
+                try:
+                    saved_version = UUID(saved_version) if isinstance(saved_version, str) else saved_version
+                except ValueError:
+                    saved_version = None
+                if not isinstance(saved_version, UUID):
+                    raise AgentUnavailableError(
+                        "Agent version in the resume checkpoint is not a valid UUID",
+                        reason_code="checkpoint_agent_version_invalid",
+                    )
+                agent_version_id = saved_version
             sub_request = await self._prepare_sub_agent_request(
                 ctx=ctx,
                 agent_slug=agent_slug,
@@ -384,7 +402,7 @@ class AgentExecutor:
                 tenant_id=tenant_id,
                 request_text=str(task.instructions or state.goal)[:500],
                 platform_config=platform_config,
-                agent_version_id=UUID(task.resume_checkpoint["agent_version_id"]) if task.resume_checkpoint.get("agent_version_id") else agent_version_id,
+                agent_version_id=agent_version_id,
                 lifecycle_agent_execution_id=lifecycle_agent_execution_id,
                 timeout_s=preflight_timeout_s,
             )
@@ -395,11 +413,13 @@ class AgentExecutor:
                 if isinstance(exc, asyncio.TimeoutError)
                 else str(exc)
             )
+            reason_code = exc.reason_code if isinstance(exc, AgentUnavailableError) else None
             logger.warning("Sub-agent preflight failed for %s: %s", agent_slug, error_message)
             ctx.extra["agent_execution_failure"] = {
                 "code": RuntimeErrorCode.AGENT_PRECHECK_FAILED.value,
                 "message": error_message,
                 "retryable": False,
+                "details": {"reason_code": reason_code} if reason_code else {},
             }
             yield RuntimeEvent.error(
                 f"Sub-agent {agent_slug} unavailable: {error_message}",
@@ -408,6 +428,7 @@ class AgentExecutor:
                 retryable=False,
                 stage="sub_agent_unavailable",
                 agent=agent_slug,
+                **({"reason_code": reason_code} if reason_code else {}),
                 debug={
                     "exception_type": type(exc).__name__,
                     "traceback": debug_traceback,
@@ -522,7 +543,6 @@ class AgentExecutor:
         ctx.extra["runtime_task_id"] = task.task_id
         root_run_id = ctx.extra.get("runtime_root_run_id")
         if root_run_id:
-            from uuid import UUID
             from app.services.runtime_execution_guard_service import RuntimeExecutionGuardService
 
             ctx.extra["runtime_execution_guard_required"] = True

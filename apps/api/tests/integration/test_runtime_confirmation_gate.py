@@ -130,3 +130,31 @@ async def test_confirmation_gate_blocks_in_sandbox_without_preapproval_and_allow
     result, _ = await executor.execute(call, ctx_allowed, [operation])
     assert result.success is True
     runtime_executor_allowed.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a2a_approval_is_bound_to_task_and_current_provider_even_after_risk_changes():
+    executor = ToolExecutor()
+    operation = _operation(requires_confirmation=False)
+    call = ToolCall(id="call-1", tool_name=operation.operation_slug, arguments={"id": "dev-1"})
+    ctx, dispatch = _context(confirmation_tokens=[])
+    ctx.extra.update(a2a_launch={"launch_source": "a2a"}, runtime_root_run_id=str(uuid4()), runtime_task_id="delete")
+    with pytest.raises(ConfirmationRequiredError) as first:
+        await executor.execute(call, ctx, [operation])
+    assert first.value.payload["a2a_target_bound"] is True
+    fingerprint = first.value.payload["operation_fingerprint"]
+    token, _ = ConfirmationService().issue(user_id=ctx.user_id, chat_id=ctx.chat_id, fingerprint=fingerprint)
+    ctx.extra.update(confirmation_tokens=[token], a2a_confirmation_task_id="delete")
+    changed_binding = operation.model_copy(update={
+        "target": operation.target.model_copy(update={"provider_instance_id": str(uuid4())}),
+        "risk_level": "safe",
+        "side_effects": False,
+    })
+
+    with pytest.raises(ConfirmationRequiredError) as second:
+        await executor.execute(call, ctx, [changed_binding])
+    assert second.value.payload["operation_fingerprint"] != fingerprint
+    dispatch.assert_not_awaited()
+    assert (await executor.execute(call, ctx, [operation]))[0].success
+    assert "a2a_confirmation_task_id" not in ctx.extra
+    dispatch.assert_awaited_once()

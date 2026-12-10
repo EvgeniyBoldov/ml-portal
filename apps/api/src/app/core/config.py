@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     ASSIGNMENT_CONNECTOR_TOKENS: dict[str, SecretStr] = Field(default_factory=dict)
     ASSIGNMENT_REPLY_ROUTES: dict[str, list[str]] = Field(default_factory=dict)
     A2A_RESULT_ROUTES: dict[str, A2AResultRoute] = Field(default_factory=dict)
+    A2A_CONFIRMATION_TTL_SECONDS: int = Field(default=1800, ge=60, le=86400)
     DURABLE_RUNTIME_ENABLED: bool = False
     DURABLE_RUNTIME_LEASE_SECONDS: int = Field(default=900, ge=60, le=86400)
     # Environment

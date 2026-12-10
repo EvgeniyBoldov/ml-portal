@@ -1,6 +1,7 @@
 """Shared task interface for platform runs and direct agent invocations."""
 import logging
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -8,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.security import HTTPAuthorizationCredentials
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, StringConstraints, ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -18,12 +19,14 @@ from app.core.config import get_settings
 from app.core.exceptions import APIError, AgentNotFoundError, AppError, CryptoError
 from app.core.middleware import get_request_id
 from app.models.agent import AgentLaunchMode, agent_launch_modes
-from app.models.durable_runtime import DurableRuntimeEvent
+from app.models.durable_runtime import DurableRuntimeEvent, DurableRuntimePause, DurableRuntimeRun
 from app.repositories.api_tokens_repo import ApiTokensRepository
 from app.models.assignment_integration import AssignmentIntegration
 from app.repositories.shadow_invocation_repository import ShadowInvocationRepository
 from app.repositories.tool_instance_repository import ToolInstanceRepository
 from app.models.user import Users
+from app.runtime.a2a_confirmation import CONFIRMATION_ERRORS
+from app.runtime.interaction import interaction_from_context
 from app.schemas.durable_runtime import AdmitRunRequest
 from app.schemas.external_assignment import AssignmentData, Connector, DeliveryConnector, ExternalUser
 from app.schemas.memory_scope_preferences import MemoryScopeKeys
@@ -38,6 +41,7 @@ from app.services.durable_runtime_integration_service import (
     DurableRuntimeIntegrationService,
     a2a_task_key,
 )
+from app.services.durable_runtime_service import DurableRuntimeConflict
 from app.services.assignment_integrations import (
     AssignmentIntegrationsService, IntegrationRuntimeOwnerUnavailable, TOKEN_PREFIX,
 )
@@ -152,6 +156,7 @@ class TaskRequest(BaseModel):
     user: TaskUser | None = None
     agent: AgentSlug | None = None
     scope_keys: MemoryScopeKeys | None = None
+    allow_confirmation: StrictBool = False
     # Transient credentials for external data sources, used as run-scoped
     # overrides during execution. Excluded from the stored a2a context: the
     # ciphertext is per-encryption random and must not affect task identity.
@@ -170,12 +175,27 @@ class TaskError(BaseModel):
     message: str
 
 
+class TaskConfirmation(BaseModel):
+    pause_id: UUID
+    question: str
+    expires_at: datetime
+
+
+class TaskConfirmationResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: TaskIdentifier
+    pause_id: UUID
+    value: StrictBool
+
+
 class TaskState(AcceptedTask):
     conversation_id: str
     status: str
     event_id: str | None = None
     result: JsonValue = None
     error: TaskError | None = None
+    confirmation: TaskConfirmation | None = None
 
 
 @dataclass(frozen=True)
@@ -375,12 +395,20 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
         "a2a_task_target request_id=%r task_id=%r principal=%s requested_agent=%r target=%s reason=%s",
         request_id, body.task_id, principal.namespace, body.agent, "agent" if launch_slug else "planner", route_reason,
     )
-    if launch_slug is not None and body.reply_to is not None:
+    if launch_slug is not None and not body.allow_confirmation and body.reply_to is not None:
         raise HTTPException(422, "Direct agent tasks use polling")
     service = DurableRuntimeIntegrationService(session)
     key = a2a_task_key(principal.namespace, body.task_id)
     await service.runs.lock_admission_key(key)
     invocation = await ShadowInvocationRepository(session).by_a2a_key(key)
+    if launch_slug is not None and body.allow_confirmation:
+        if invocation is not None or await service.runs.get_run_by_admission_key(key) is not None:
+            raise HTTPException(409, "Task ID was already used with different content")
+        raise APIError(
+            "confirmation_unsupported_for_target",
+            "Direct A2A agent tasks do not support confirmation",
+            http_status=422,
+        )
     if launch_slug is None and invocation is not None:
         raise HTTPException(409, "Task ID was already used with another target")
     admission = _validate_planner_task(body, principal, request_id) if launch_slug is None else None
@@ -400,7 +428,7 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
 
     if admission is None:
         payload = ShadowAgentRequest(agent=launch_slug, data=body.data, scope_keys=body.scope_keys)
-        context = body.model_dump(mode="json", exclude={"data", "scope_keys"})
+        context = body.model_dump(mode="json", exclude={"data", "scope_keys", "allow_confirmation"})
         if on_behalf is not None:
             # Non-secret marker so the owning integration can poll the task
             # it admitted on behalf of a portal user.
@@ -418,7 +446,9 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
             )
     else:
         # The planner resolves its own agent, so the requested slug is not part of its task identity.
-        context = body.model_dump(mode="json", exclude={"data", "agent", "scope_keys"})
+        context = body.model_dump(mode="json", exclude={"data", "agent", "scope_keys", "allow_confirmation"})
+        if body.allow_confirmation:
+            context["allow_confirmation"] = True
         if on_behalf is not None:
             # Non-secret marker so the owning integration can poll the task
             # it admitted on behalf of a portal user.
@@ -480,15 +510,22 @@ async def get_task(
         if invocation.status == "completed":
             return TaskState(**identity, status="succeeded", event_id=str(invocation.id), result=invocation.result)
         if invocation.status == "failed":
+            code = invocation.result.get("code") if isinstance(invocation.result, dict) else None
             return TaskState(**identity, status="failed", event_id=str(invocation.id), error=TaskError(
-                code="execution_failed", message=invocation.error or "Не удалось выполнить поручение.",
+                code=code if isinstance(code, str) and code in CONFIRMATION_ERRORS else "execution_failed",
+                message=invocation.error or "Не удалось выполнить поручение.",
             ))
         return TaskState(**identity, status=invocation.status)
 
-    run = await DurableRuntimeIntegrationService(session).runs.get_run_by_admission_key(key)
-    context = (run.recipient or {}).get("a2a") if run is not None else None
-    if not context:
+    state = (await session.execute(
+        select(DurableRuntimeRun, DurableRuntimePause)
+        .outerjoin(DurableRuntimePause, (DurableRuntimePause.run_id == DurableRuntimeRun.id)
+                   & (DurableRuntimePause.status == "active"))
+        .where(DurableRuntimeRun.admission_key == key)
+    )).one_or_none()
+    if state is None or not (context := (state[0].recipient or {}).get("a2a")):
         raise HTTPException(404, "Task not found")
+    run, pause = state
     await _authorize_read(session, principal, run.owner_user_id, run.request_payload["tenant_id"], context)
     if run.status in {"completed", "failed", "cancelled"}:
         event = await session.scalar(select(DurableRuntimeEvent).where(
@@ -501,4 +538,39 @@ async def get_task(
             get_request_id(request), task_id, run.id, run.status,
         )
         raise APIError("a2a_terminal_result_unavailable", "Terminal task result is unavailable", http_status=503)
+    if run.status == "waiting_confirmation" and context.get("allow_confirmation") is True:
+        interaction = interaction_from_context(pause.payload.get("context")) if pause is not None else None
+        if interaction is None or pause.wake_at is None:
+            raise APIError("a2a_confirmation_unavailable", "Active confirmation is unavailable", http_status=503)
+        return TaskState(
+            task_id=task_id, conversation_id=context["conversation_id"], status=run.status,
+            confirmation=TaskConfirmation(pause_id=pause.id, question=interaction.question, expires_at=pause.wake_at),
+        )
     return TaskState(task_id=task_id, conversation_id=context["conversation_id"], status=run.status)
+
+
+@router.post("/tasks/{task_id:path}/responses", status_code=202, response_model=AcceptedTask)
+async def respond_to_task(
+    task_id: Annotated[str, Path(min_length=1, max_length=255)],
+    body: TaskConfirmationResponse,
+    session: Session,
+    principal: Principal,
+    request: Request,
+) -> AcceptedTask:
+    request.state.a2a_task_id = task_id
+    runs = DurableRuntimeIntegrationService(session).runs
+    run = await runs.get_run_by_admission_key(a2a_task_key(principal.namespace, task_id))
+    context = (run.recipient or {}).get("a2a") if run is not None else None
+    if not context:
+        raise HTTPException(404, "Task not found")
+    await _authorize_read(session, principal, run.owner_user_id, run.request_payload["tenant_id"], context)
+    try:
+        await runs.accept_signal(
+            run.id, event_key=a2a_task_key("confirmation", body.event_id),
+            signal_type="a2a_confirmation", payload={"response": body.value, "pause_id": str(body.pause_id)},
+            pause_id=body.pause_id, actor_user_id=run.owner_user_id,
+        )
+    except DurableRuntimeConflict as exc:
+        raise APIError("confirmation_conflict", str(exc), http_status=409) from exc
+    await session.commit()
+    return AcceptedTask(task_id=task_id)

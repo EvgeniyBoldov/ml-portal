@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.available_actions import AvailableActionsBuilder
 from app.agents.contracts import AvailableActions, ResolvedOperation
+from app.core.exceptions import AgentUnavailableError
 from app.core.logging import get_logger
 from app.models.agent import Agent
 from app.models.agent_version import AgentVersion
@@ -62,28 +63,32 @@ class AgentResolver:
             agent_slug: Slug агента.
             tenant_id: Tenant UUID.
             resolved_operations: Список доступных operations.
-            agent_version_id: Override версии (sandbox).
+            agent_version_id: Закреплённая версия для возобновления или явного запуска.
 
         Returns:
             AgentResolveResult с agent, agent_version, available_actions.
         """
-        if agent_version_id:
+        agent = await self.agent_service.get_agent_by_slug(agent_slug) if agent_slug else None
+        if agent_version_id is not None:
             ver_result = await self.session.execute(
                 select(AgentVersion).where(AgentVersion.id == agent_version_id)
             )
             agent_version = ver_result.scalar_one_or_none()
-            if not agent_version:
-                raise ValueError(f"AgentVersion {agent_version_id} not found")
-            agent = await self.agent_service.get_agent_with_versions_by_id(agent_version.agent_id)
-        elif agent_slug:
-            agent = await self.agent_service.get_agent_by_slug(agent_slug)
+            if agent_version is None:
+                raise AgentUnavailableError(
+                    f"AgentVersion {agent_version_id} not found",
+                    reason_code="agent_version_not_found",
+                )
+            if agent is not None and agent_version.agent_id != agent.id:
+                raise AgentUnavailableError(
+                    f"AgentVersion {agent_version_id} does not belong to agent '{agent.slug}'",
+                    reason_code="agent_version_mismatch",
+                )
+        else:
             agent_version = await self.agent_service.resolve_published_version(
                 agent_slug, tenant_id=tenant_id
             )
-        else:
-            agent_version = await self.agent_service.resolve_published_version(
-                None, tenant_id=tenant_id
-            )
+        if agent is None:
             agent = await self.agent_service.get_agent_with_versions_by_id(agent_version.agent_id)
 
         routable_agents = await self.agent_service.list_routable_agents() if include_routable_agents else []

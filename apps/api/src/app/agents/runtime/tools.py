@@ -440,12 +440,27 @@ class OperationExecutionFacade:
         operation_call: ToolCall,
         ctx: ToolContext,
     ) -> None:
-        if not bool(operation.requires_confirmation):
+        resumed_task = ctx.extra.get("a2a_confirmation_task_id")
+        awaiting_confirmed_call = bool(resumed_task and resumed_task == ctx.extra.get("runtime_task_id"))
+        a2a_launch = bool(ctx.extra.get("a2a_launch"))
+        a2a_risky_operation = a2a_launch and (operation.risk_level != "safe" or operation.side_effects)
+        if not (operation.requires_confirmation or awaiting_confirmed_call or a2a_risky_operation):
             return
+        target = operation.target
+        a2a_target = None
+        if a2a_launch:
+            a2a_target = target.model_dump(mode="json", include={
+                "provider_type", "provider_instance_id", "data_instance_id", "provider_url",
+                "mcp_tool_name", "handler_slug",
+            })
+            a2a_target["tenant_id"] = str(ctx.tenant_id)
+            a2a_target["run_id"] = ctx.extra.get("runtime_root_run_id")
+            a2a_target["task_id"] = ctx.extra.get("runtime_task_id")
         fingerprint = build_operation_fingerprint(
             tool_slug=operation.operation_slug,
             operation=operation.operation,
             args=operation_call.arguments or {},
+            a2a_target=a2a_target,
         )
         if ctx.chat_id is None:
             # This compatibility path is for non-chat callers that cannot
@@ -453,7 +468,7 @@ class OperationExecutionFacade:
             # always use the signed-token path below.
             approved = ctx.extra.get("sandbox_confirmed_fingerprints")
             approved_list = approved if isinstance(approved, list) else []
-            if fingerprint in approved_list:
+            if not a2a_launch and fingerprint in approved_list:
                 return
             args_preview = json.dumps(
                 operation_call.arguments or {},
@@ -483,6 +498,8 @@ class OperationExecutionFacade:
                 fingerprint=fingerprint,
                 consume=True,
             ):
+                if awaiting_confirmed_call:
+                    ctx.extra.pop("a2a_confirmation_task_id", None)
                 return
 
         args_preview = json.dumps(
@@ -490,6 +507,15 @@ class OperationExecutionFacade:
             ensure_ascii=False,
             default=str,
         )[:600]
+        question = {}
+        if a2a_target is not None:
+            destination = target.provider_instance_slug or target.data_instance_slug
+            description = f"Выполнить операцию «{operation.name[:160]}» в «{destination[:120]}»?"
+            if target.mcp_tool_name == "jira_create_issue":
+                project = str(operation_call.arguments.get("project_key") or "")[:60]
+                title = str(operation_call.arguments.get("summary") or "")[:160]
+                description = f"Создать тикет «{title}» в проекте «{project}» ({destination[:120]})?"
+            question = {"question": " ".join(description.split()), "a2a_target_bound": True}
         raise ConfirmationRequiredError(
             payload={
                 "operation_fingerprint": fingerprint,
@@ -498,6 +524,7 @@ class OperationExecutionFacade:
                 "risk_level": operation.risk_level,
                 "args_preview": args_preview,
                 "summary": operation.description or "Operation requires explicit confirmation",
+                **question,
             }
         )
 

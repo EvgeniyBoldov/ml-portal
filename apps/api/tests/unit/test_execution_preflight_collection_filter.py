@@ -340,7 +340,7 @@ async def test_collection_filter_intersects_agent_allowlist_and_rbac():
 
 
 @pytest.mark.asyncio
-async def test_preflight_passes_agent_version_id_to_agent_resolver():
+async def test_preflight_passes_version_and_checks_rbac_for_resolved_agent():
     collection_id = str(uuid4())
     preflight = _build_preflight(
         allowed_collection_ids=None,
@@ -356,7 +356,7 @@ async def test_preflight_passes_agent_version_id_to_agent_resolver():
     version_id = uuid4()
 
     await preflight.prepare(
-        agent_slug="agent-a",
+        agent_slug="Agent-A",
         user_id=uuid4(),
         tenant_id=uuid4(),
         include_routable_agents=False,
@@ -365,6 +365,8 @@ async def test_preflight_passes_agent_version_id_to_agent_resolver():
 
     preflight.agent_resolver.resolve.assert_awaited_once()
     assert preflight.agent_resolver.resolve.await_args.kwargs["agent_version_id"] == version_id
+    assert preflight.agent_resolver.resolve.await_args.kwargs["agent_slug"] == "Agent-A"
+    assert preflight.runtime_rbac_resolver.is_agent_allowed.call_args.kwargs["agent_slug"] == "agent-a"
 
 
 @pytest.mark.asyncio

@@ -18,6 +18,7 @@ from app.models.agent_version import AgentVersion, AgentVersionStatus
 from app.runtime.agent_executor import AgentExecutor
 from app.runtime.events import OrchestrationPhase, RuntimeEvent
 from app.runtime.interaction import InteractionRequired
+from app.runtime.a2a_confirmation import CONFIRMATION_ERRORS, CONFIRMATION_NOT_ALLOWED, INPUT_REQUIRED
 from app.runtime.orchestrator_contracts import (
     FreshnessPolicy, ResponseSpec, TaskConfirmationRequired, TaskExecutionError, TaskRequest,
 )
@@ -94,6 +95,8 @@ class ShadowAgentService:
             extra={"shadow_execution": True, "runtime_root_run_id": str(run_id),
                    "runtime_event_logger": journal},
         )
+        if a2a:
+            ctx.extra["a2a_launch"] = launch_identity
         if a2a_key is not None:
             # Transient A2A credentials, decrypted in-memory for this run only;
             # the runtime resolves them as overrides for matching source slugs.
@@ -193,20 +196,26 @@ class ShadowAgentService:
             raise
         except (TaskExecutionError, TaskConfirmationRequired, InteractionRequired, RuntimeExecutionGuardError) as exc:
             details = exc.details if isinstance(exc, TaskExecutionError) else {}
+            error_code = getattr(exc, "code", "shadow_confirmation_required")
             if isinstance(exc, (TaskConfirmationRequired, InteractionRequired)):
                 outcome = "interaction_required"
+                if a2a:
+                    needs_confirmation = isinstance(exc, TaskConfirmationRequired) or (
+                        isinstance(exc, InteractionRequired) and bool(exc.interaction.operation)
+                    )
+                    error_code = CONFIRMATION_NOT_ALLOWED if needs_confirmation else INPUT_REQUIRED
             diagnostics = {key: details[key] for key in (
                 "status_code", "provider_type", "provider_code", "provider_message", "provider_param",
             ) if details.get(key) is not None}
             await self._safe_emit(agent_journal, RuntimeEvent.error(
                 "Shadow agent execution failed",
-                error_code=getattr(exc, "code", "shadow_confirmation_required"),
+                error_code=error_code,
                 operator_message=details.get("operator_message") or "Shadow agent execution failed",
                 **diagnostics,
             ), OrchestrationPhase.AGENT)
             raise ExternalServiceError(
-                details.get("user_message") or "Shadow agent execution failed",
-                details={"error_code": getattr(exc, "code", "shadow_confirmation_required"),
+                CONFIRMATION_ERRORS.get(error_code) or details.get("user_message") or "Shadow agent execution failed",
+                details={"error_code": error_code,
                          "retryable": bool(getattr(exc, "retryable", False))},
             ) from exc
         except Exception as exc:

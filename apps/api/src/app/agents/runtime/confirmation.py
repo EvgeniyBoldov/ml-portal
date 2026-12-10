@@ -25,13 +25,18 @@ def canonical_json(value: Dict[str, Any]) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
 
 
-def build_operation_fingerprint(*, tool_slug: str, operation: str, args: Dict[str, Any]) -> str:
+def build_operation_fingerprint(
+    *, tool_slug: str, operation: str, args: Dict[str, Any], a2a_target: Dict[str, Any] | None = None,
+) -> str:
     digest = hashlib.sha256()
     digest.update(str(tool_slug).encode("utf-8"))
     digest.update(b"|")
     digest.update(str(operation).encode("utf-8"))
     digest.update(b"|")
     digest.update(canonical_json(args).encode("utf-8"))
+    if a2a_target is not None:
+        digest.update(b"|a2a-target-v1|")
+        digest.update(canonical_json(a2a_target).encode("utf-8"))
     return digest.hexdigest()
 
 

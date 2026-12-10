@@ -166,6 +166,52 @@ def test_provider_terminal_schema_matches_need_and_limitation_contract() -> None
 
 
 @pytest.mark.asyncio
+async def test_resume_uses_checkpoint_version_for_preflight(monkeypatch) -> None:
+    executor = AgentExecutor(session=AsyncMock(), llm_client=AsyncMock())
+    preflight = AsyncMock(side_effect=asyncio.TimeoutError)
+    monkeypatch.setattr(executor, "_prepare_sub_agent_request", preflight)
+    version = uuid4()
+    request = _request()
+    request.resume_checkpoint = {"agent_version_id": str(version)}
+
+    with pytest.raises(TaskExecutionError, match="Preflight timed out"):
+        await executor.execute_attempt(
+            request=request, runtime_state=SimpleNamespace(), messages=[],
+            ctx=SimpleNamespace(extra={}), user_id=uuid4(), tenant_id=uuid4(),
+            agent_version_id=uuid4(),
+        )
+
+    assert preflight.await_args.kwargs["agent_version_id"] == version
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("checkpoint", "reason"), [
+    ({}, "checkpoint_agent_version_missing"),
+    ({"agent_version_id": None}, "checkpoint_agent_version_missing"),
+    ({"agent_version_id": ""}, "checkpoint_agent_version_invalid"),
+    ({"agent_version_id": "bad-id"}, "checkpoint_agent_version_invalid"),
+])
+async def test_resume_rejects_missing_or_invalid_checkpoint_version(monkeypatch, checkpoint, reason) -> None:
+    executor = AgentExecutor(session=AsyncMock(), llm_client=AsyncMock())
+    preflight = AsyncMock()
+    monkeypatch.setattr(executor, "_prepare_sub_agent_request", preflight)
+    request = _request()
+    request.interaction_history = [{"id": "pause-1", "response": True}]
+    request.resume_checkpoint = checkpoint
+
+    with pytest.raises(TaskExecutionError) as error:
+        await executor.execute_attempt(
+            request=request, runtime_state=SimpleNamespace(), messages=[],
+            ctx=SimpleNamespace(extra={}), user_id=uuid4(), tenant_id=uuid4(),
+            agent_version_id=uuid4(),
+        )
+
+    assert error.value.details["reason_code"] == reason
+    assert error.value.retryable is False
+    preflight.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_preflight_timeout_uses_dedicated_session(monkeypatch) -> None:
     """Cancelling preflight must not invalidate the plan-store session."""
     plan_session = AsyncMock()

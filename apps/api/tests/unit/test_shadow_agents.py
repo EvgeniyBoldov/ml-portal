@@ -189,6 +189,20 @@ async def test_runtime_failure_maps_to_upstream_error(invocation):
 
 
 @pytest.mark.asyncio
+async def test_direct_a2a_stops_when_confirmation_is_required(invocation):
+    from app.runtime.orchestrator_contracts import TaskConfirmationRequired
+
+    invocation.agent.execution_modes = ["a2a"]
+    invocation.service.executor.execute_attempt.side_effect = TaskConfirmationRequired({"summary": "Create Jira issue"})
+
+    with pytest.raises(ExternalServiceError) as error:
+        await invocation.service.invoke(ShadowAgentRequest(agent="shadow-a", data={}), a2a=True, **invocation.kwargs)
+
+    assert error.value.details == {"error_code": "confirmation_not_allowed", "retryable": False}
+    assert "требует подтверждения" in str(error.value)
+
+
+@pytest.mark.asyncio
 async def test_shadow_keeps_provider_reason_in_trace_and_safe_public_explanation(invocation):
     invocation.service.executor.execute_attempt.side_effect = TaskExecutionError(
         code="llm_invalid_request", message="Agent LLM call failed", retryable=False,

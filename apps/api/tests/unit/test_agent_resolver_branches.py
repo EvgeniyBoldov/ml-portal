@@ -15,6 +15,7 @@ import pytest
 
 from app.agents.agent_resolver import AgentResolver, AgentResolveResult
 from app.agents.contracts import AvailableActions
+from app.core.exceptions import AgentUnavailableError
 
 
 # ---------------------------------------------------------------------------
@@ -81,17 +82,54 @@ async def test_resolve_by_version_id_loads_version_then_agent():
 async def test_resolve_by_version_id_raises_when_version_not_found():
     tenant_id = uuid4()
     resolver = _make_resolver()
+    agent = _make_agent()
+    resolver.agent_service.get_agent_by_slug = AsyncMock(return_value=agent)
+    resolver.agent_service.resolve_published_version = AsyncMock()
 
     execute_result = MagicMock()
     execute_result.scalar_one_or_none.return_value = None
     resolver.session.execute = AsyncMock(return_value=execute_result)
 
-    with pytest.raises(ValueError, match="not found"):
+    with pytest.raises(AgentUnavailableError, match="not found") as error:
         await resolver.resolve(
-            agent_slug=None,
+            agent_slug=agent.slug,
             tenant_id=tenant_id,
             agent_version_id=uuid4(),
         )
+    assert error.value.reason_code == "agent_version_not_found"
+    resolver.agent_service.resolve_published_version.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("matching_agent", [True, False])
+async def test_resolve_pinned_version_checks_agent_ownership(matching_agent):
+    agent = _make_agent()
+    current_version = _make_version(agent_id=agent.id)
+    agent.current_version_id = current_version.id
+    pinned_version = _make_version(agent_id=agent.id if matching_agent else uuid4())
+    resolver = _make_resolver()
+    resolver.agent_service.get_agent_by_slug = AsyncMock(return_value=agent)
+    resolver.agent_service.resolve_published_version = AsyncMock(return_value=current_version)
+    resolver.session.execute.return_value = MagicMock()
+    resolver.session.execute.return_value.scalar_one_or_none.return_value = pinned_version
+    resolver.available_actions_builder.build = AsyncMock(return_value=_make_available_actions())
+
+    async def resolve():
+        return await resolver.resolve(
+            agent_slug=agent.slug, tenant_id=uuid4(), agent_version_id=pinned_version.id,
+            include_routable_agents=False,
+        )
+
+    if matching_agent:
+        result = await resolve()
+        assert result.agent is agent
+        assert result.agent_version is pinned_version
+    else:
+        with pytest.raises(AgentUnavailableError) as error:
+            await resolve()
+        assert error.value.reason_code == "agent_version_mismatch"
+        resolver.available_actions_builder.build.assert_not_awaited()
+    resolver.agent_service.resolve_published_version.assert_not_awaited()
 
 
 # ---------------------------------------------------------------------------

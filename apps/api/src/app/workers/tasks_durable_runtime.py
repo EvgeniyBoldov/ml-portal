@@ -117,6 +117,7 @@ async def _dispatch_batch(limit: int = 25) -> int:
     async with get_worker_session() as session:
         service = DurableRuntimeService(session)
         await service.accept_due_timers(limit=limit)
+        await service.expire_due_a2a_confirmations(limit=limit)
         ready_ids = await service.list_ready_segment_ids(limit=limit)
         await session.commit()
     for segment_id in ready_ids:

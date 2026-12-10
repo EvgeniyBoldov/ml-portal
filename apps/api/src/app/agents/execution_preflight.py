@@ -185,7 +185,7 @@ class ExecutionPreflight:
             tenant_id: Tenant UUID.
             request_text: Текст запроса (для логирования).
             allow_partial: Разрешить partial execution.
-            agent_version_id: Override версии (sandbox).
+            agent_version_id: Закреплённая версия для возобновления или явного запуска.
             enable_operations: False skips all collection/system operation discovery.
 
         Returns:
@@ -246,6 +246,7 @@ class ExecutionPreflight:
                 agent_version_id=agent_version_id,
                 include_routable_agents=include_routable_agents,
             )
+            agent_slug = agent_result.agent.slug
             if launch_mode is not None and launch_mode not in agent_launch_modes(agent_result.agent):
                 raise AgentUnavailableError(
                     f"This agent does not allow {launch_mode.value} invocation",
