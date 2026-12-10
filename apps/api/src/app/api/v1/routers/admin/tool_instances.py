@@ -174,6 +174,7 @@ async def list_tool_instances(
             health_status=inst.health_status,
             is_active=inst.is_active,
             access_via_instance_id=inst.access_via_instance_id,
+            mcp_connection_mode=inst.mcp_connection_mode,
             created_at=inst.created_at,
         )
         result.append(item)
@@ -204,6 +205,7 @@ async def create_tool_instance(
         config=data.config,
         provider_kind=data.provider_kind,
         access_via_instance_id=data.access_via_instance_id,
+        mcp_connection_mode=data.mcp_connection_mode,
     )
     await db.commit()
     await db.refresh(instance)
@@ -326,6 +328,7 @@ async def get_tool_instance(
         health_status=instance.health_status,
         is_active=instance.is_active,
         access_via_instance_id=instance.access_via_instance_id,
+        mcp_connection_mode=instance.mcp_connection_mode,
         created_at=instance.created_at,
         updated_at=instance.updated_at,
         access_via_name=instance.access_via.name if instance.access_via else None,
@@ -356,6 +359,11 @@ async def update_tool_instance(
         access_via_instance_id=(
             data.access_via_instance_id
             if "access_via_instance_id" in data.model_fields_set
+            else _UNSET
+        ),
+        mcp_connection_mode=(
+            data.mcp_connection_mode
+            if "mcp_connection_mode" in data.model_fields_set and data.mcp_connection_mode is not None
             else _UNSET
         ),
     )

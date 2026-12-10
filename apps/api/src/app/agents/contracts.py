@@ -166,6 +166,9 @@ class ProviderExecutionTarget(BaseModel):
     timeout_s: Optional[int] = None
     has_credentials: bool = False
     credential_policy: Literal["not_required", "user_only", "user_tenant_platform"] = "user_tenant_platform"
+    # MCP providers only: adapter (platform shim + broker) | direct (native
+    # external MCP server authenticated over HTTP transport).
+    mcp_connection_mode: Literal["adapter", "direct"] = "adapter"
     health_status: Optional[str] = None
 
 

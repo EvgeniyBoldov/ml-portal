@@ -377,7 +377,9 @@ class TestDiscoverSqlTablesViaConnector:
             )
             discovered = await core._discover_sql_tables_via_connector(session, collection)
 
-        init_mock.assert_awaited_once_with(provider_url="https://mcp.example/sse", timeout_s=10)
+        init_mock.assert_awaited_once_with(
+            provider_url="https://mcp.example/sse", timeout_s=10, auth_headers=None
+        )
         cred_cls.return_value.resolve_credentials.assert_awaited_once_with(
             instance_id=INSTANCE_ID, strategy="PLATFORM_FIRST"
         )
@@ -408,6 +410,39 @@ class TestDiscoverSqlTablesViaConnector:
                 },
             },
         ]
+
+    async def test_direct_provider_attaches_transport_auth_headers(self):
+        session = AsyncMock()
+        session.execute = AsyncMock(
+            side_effect=[
+                scalar_result(make_data_instance()),
+                scalar_result(make_provider(
+                    connector_type="MCP", id=PROVIDER_ID, mcp_connection_mode="direct",
+                )),
+            ]
+        )
+        collection = make_collection(collection_type="sql", data_instance_id=INSTANCE_ID)
+
+        with patch(f"{MODULE}.mcp_initialize", AsyncMock(return_value="sess-1")) as init_mock, \
+                patch(f"{MODULE}.mcp_call_tool", AsyncMock(return_value={"structuredContent": {"rows": []}})) as call_mock, \
+                patch(f"{MODULE}.mcp_result_error_message", MagicMock(return_value=None)), \
+                patch(f"{MODULE}.CredentialService") as cred_cls:
+            cred_cls.return_value.resolve_credentials = AsyncMock(side_effect=[
+                # 1) provider transport credential (direct auth header)
+                SimpleNamespace(auth_type="bearer", payload={"access_token": "static-bearer"}),
+                # 2) data-instance credential for the postgres DSN
+                SimpleNamespace(payload={"username": "svc", "password": "secret"}),
+            ])
+            discovered = await core._discover_sql_tables_via_connector(session, collection)
+
+        assert discovered == []
+        init_mock.assert_awaited_once_with(
+            provider_url="https://mcp.example/sse", timeout_s=10,
+            auth_headers={"Authorization": "Bearer static-bearer"},
+        )
+        assert call_mock.await_args.kwargs["auth_headers"] == {
+            "Authorization": "Bearer static-bearer"
+        }
 
     async def test_dsn_failure_is_tolerated(self):
         session = AsyncMock()

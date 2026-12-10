@@ -35,6 +35,7 @@ from app.schemas.collections import (
     UpdateCollectionRequest,
 )
 from app.services.credential_service import CredentialService
+from app.services.mcp_direct_auth import is_direct_mcp_provider, transport_auth_headers
 from app.services.mcp_jsonrpc_client import (
     mcp_call_tool,
     mcp_initialize,
@@ -124,7 +125,21 @@ async def _discover_sql_tables_via_connector(
     if not provider_url:
         return []
 
-    session_id = await mcp_initialize(provider_url=provider_url, timeout_s=10)
+    # Direct-mode providers authenticate over HTTP transport; the SQL
+    # discovery flow must carry the provider credential as well.
+    auth_headers: dict = {}
+    if is_direct_mcp_provider(provider):
+        provider_creds = await CredentialService(session).resolve_credentials(
+            instance_id=provider.id,
+            strategy="PLATFORM_FIRST",
+        )
+        if provider_creds is not None:
+            auth_headers = transport_auth_headers(provider_creds.auth_type, provider_creds.payload)
+
+    session_id = await mcp_initialize(
+        provider_url=provider_url, timeout_s=10,
+        auth_headers=auth_headers or None,
+    )
     creds = await CredentialService(session).resolve_credentials(
         instance_id=data_instance.id,
         strategy="PLATFORM_FIRST",
@@ -154,6 +169,7 @@ async def _discover_sql_tables_via_connector(
         tool_name="execute_sql",
         arguments=arguments,
         timeout_s=30,
+        auth_headers=auth_headers or None,
     )
     tool_error = mcp_result_error_message(result)
     if tool_error:

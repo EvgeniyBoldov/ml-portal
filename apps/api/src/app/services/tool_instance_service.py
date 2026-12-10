@@ -190,6 +190,7 @@ class ToolInstanceService:
         provider_kind: Optional[str] = None,
         access_via_instance_id: Optional[UUID] = None,
         allow_local: bool = False,
+        mcp_connection_mode: Optional[str] = None,
     ) -> ToolInstance:
         """Create a new tool instance."""
         self._validate_slug(slug)
@@ -201,6 +202,8 @@ class ToolInstanceService:
             connector_subtype=connector_subtype,
             legacy_domain=domain,
         )
+        if mcp_connection_mode is not None and connector_type != "mcp":
+            raise ToolInstanceError("mcp_connection_mode is allowed only for mcp connectors")
         instance_kind = ToolInstanceValidationService.derive_instance_kind(connector_type)
         self._validate_classification(instance_kind, placement)
 
@@ -270,6 +273,7 @@ class ToolInstanceService:
             config=normalized_config,
             access_via_instance_id=access_via_instance_id,
             is_active=True,
+            mcp_connection_mode=(mcp_connection_mode or "adapter") if connector_type == "mcp" else "adapter",
         )
 
         return await self.repo.create(instance)
@@ -295,6 +299,7 @@ class ToolInstanceService:
         provider_kind: Optional[str] = None,
         is_active: Optional[bool] = None,
         access_via_instance_id: Any = _UNSET,
+        mcp_connection_mode: Any = _UNSET,
     ) -> ToolInstance:
         """Update tool instance."""
         instance = await self.get_instance(instance_id)
@@ -350,6 +355,8 @@ class ToolInstanceService:
             access_via_instance_id=next_access_via,
             current_instance_id=instance.id,
         )
+        if mcp_connection_mode is not _UNSET and next_connector_type != "mcp":
+            raise ToolInstanceError("mcp_connection_mode is allowed only for mcp connectors")
 
         next_config: Dict[str, Any] = dict(config if config is not None else (instance.config or {}))
         if provider_kind is not None:
@@ -402,6 +409,8 @@ class ToolInstanceService:
             instance.domain = next_domain
         if access_via_instance_id is not _UNSET:
             instance.access_via_instance_id = access_via_instance_id
+        if mcp_connection_mode is not _UNSET:
+            instance.mcp_connection_mode = mcp_connection_mode
 
         instance.updated_at = datetime.now(timezone.utc)
         await self.session.flush()

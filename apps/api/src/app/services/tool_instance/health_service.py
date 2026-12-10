@@ -5,6 +5,7 @@ from urllib.parse import quote, urlparse
 from app.core.http.tls import outbound_http_verify
 from app.models.tool_instance import ConnectorType
 from app.services.credential_service import CredentialService
+from app.services.mcp_direct_auth import is_direct_mcp_provider, transport_auth_headers
 from app.services.mcp_jsonrpc_client import (
     mcp_call_tool,
     mcp_initialize,
@@ -89,6 +90,23 @@ class ToolInstanceHealthService:
                 details={"error": str(e), "error_type": type(e).__name__, "url": str(url)},
             )
 
+    async def _provider_auth_headers(self, provider) -> dict:
+        """Transport auth headers for a direct-mode MCP provider.
+
+        Health probes are platform-level operations outside any chat run, so
+        only the static provider credential applies here; per-run header
+        credentials are chat-scoped and attached by the runtime executor.
+        """
+        if not is_direct_mcp_provider(provider):
+            return {}
+        cred_service = CredentialService(self.host.session)
+        creds = await cred_service.resolve_credentials(
+            instance_id=provider.id, strategy="PLATFORM_FIRST",
+        )
+        if creds is None:
+            return {}
+        return transport_auth_headers(creds.auth_type, creds.payload)
+
     async def _check_mcp_connector(self, instance) -> HealthCheckResult:
         provider_url = str(instance.url or "").strip()
         if not provider_url:
@@ -97,7 +115,11 @@ class ToolInstanceHealthService:
                 message="MCP connector has empty URL",
             )
         try:
-            session_id = await mcp_initialize(provider_url=provider_url, timeout_s=10)
+            auth_headers = await self._provider_auth_headers(instance)
+            session_id = await mcp_initialize(
+                provider_url=provider_url, timeout_s=10,
+                auth_headers=auth_headers or None,
+            )
             return HealthCheckResult(
                 status="healthy",
                 message="MCP session initialized",
@@ -133,7 +155,11 @@ class ToolInstanceHealthService:
             )
 
         try:
-            session_id = await mcp_initialize(provider_url=provider_url, timeout_s=10)
+            auth_headers = await self._provider_auth_headers(provider)
+            session_id = await mcp_initialize(
+                provider_url=provider_url, timeout_s=10,
+                auth_headers=auth_headers or None,
+            )
         except Exception as exc:
             return HealthCheckResult(
                 status="unhealthy",
@@ -172,6 +198,7 @@ class ToolInstanceHealthService:
                 tool_name="execute_sql",
                 arguments=arguments,
                 timeout_s=15,
+                auth_headers=auth_headers or None,
             )
         except Exception as exc:
             return HealthCheckResult(
@@ -255,7 +282,11 @@ class ToolInstanceHealthService:
             )
 
         try:
-            tools = await mcp_list_tools(provider_url=provider_url, timeout_s=10)
+            auth_headers = await self._provider_auth_headers(provider)
+            tools = await mcp_list_tools(
+                provider_url=provider_url, timeout_s=10,
+                auth_headers=auth_headers or None,
+            )
         except Exception as exc:
             return HealthCheckResult(
                 status="unhealthy",

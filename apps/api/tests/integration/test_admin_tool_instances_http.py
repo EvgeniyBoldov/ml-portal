@@ -29,6 +29,7 @@ def _instance(**overrides):
         "health_status": "healthy",
         "is_active": True,
         "access_via_instance_id": None,
+        "mcp_connection_mode": "adapter",
         "created_at": now,
         "updated_at": now,
         "access_via": None,
