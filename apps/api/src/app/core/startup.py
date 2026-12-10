@@ -289,6 +289,49 @@ async def sync_periodic_tasks(session_factory: async_sessionmaker[AsyncSession])
     logger.info("Periodic tasks synced from beat schedule")
 
 
+async def ensure_s3_buckets(session_factory: async_sessionmaker[AsyncSession]) -> None:
+    """Create configured S3/MinIO buckets if they do not exist.
+
+    The chat turn pipeline saves its run context to ``S3_BUCKET_CHAT_UPLOADS``
+    without lazily creating the bucket (unlike the attachment/RAG upload
+    services). On a fresh MinIO volume the bucket is absent, so the first chat
+    turn fails with ``NoSuchBucket``. Creating the buckets at startup makes the
+    storage layout self-healing regardless of which flow runs first.
+    """
+    try:
+        from app.core.config import get_settings
+
+        settings = get_settings()
+        bucket_names = [
+            settings.S3_BUCKET_CHAT_UPLOADS,
+            settings.S3_BUCKET_RAG,
+            settings.S3_BUCKET_ARTIFACTS,
+        ]
+        # Deduplicate while preserving order; skip empty values.
+        unique_names = list(dict.fromkeys(name for name in bucket_names if name))
+        if not unique_names:
+            return
+
+        from app.adapters.s3_client import s3_manager
+
+        client = s3_manager._get_client()
+        created = []
+        for name in unique_names:
+            try:
+                client.head_bucket(Bucket=name)
+            except Exception:
+                try:
+                    client.create_bucket(Bucket=name)
+                    created.append(name)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(f"[startup] Failed to create S3 bucket {name}: {exc}")
+        if created:
+            logger.info(f"[startup] Created S3 buckets: {', '.join(created)}")
+    except Exception as exc:  # noqa: BLE001
+        # Isolated task: never abort startup over storage provisioning.
+        logger.warning(f"[startup] ensure_s3_buckets failed: {exc}")
+
+
 async def run_all(session_factory: async_sessionmaker[AsyncSession]) -> None:
     """Run all startup tasks in order. Each failure is isolated."""
     tasks: list[tuple[str, Callable]] = [
@@ -302,6 +345,7 @@ async def run_all(session_factory: async_sessionmaker[AsyncSession]) -> None:
         ("sync_discovered_tools", sync_discovered_tools),
         ("validate_connectors", validate_connectors),
         ("sync_periodic_tasks", sync_periodic_tasks),
+        ("ensure_s3_buckets", ensure_s3_buckets),
     ]
     for name, task in tasks:
         logger.info(f"[startup] Running {name}...")
