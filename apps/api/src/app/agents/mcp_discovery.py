@@ -78,7 +78,9 @@ def parse_discovered_operation(
     else:
         # An external MCP server may describe capabilities, but it cannot
         # select credential ownership or platform policy. Only the binary
-        # risk classification survives discovery; runtime authorization is
+        # risk classification survives discovery — either an explicit
+        # x-runtime risk_level or MCP standard annotation hints, which the
+        # catalog normalizes to safe/risky. Runtime authorization is
         # resolved from the platform's per-operation policy later.
         risk_level = str(
             runtime_payload.get("risk_level") or ""
@@ -94,7 +96,11 @@ def parse_discovered_operation(
             requires_confirmation=False,
             credential_scope="auto",
         )
-        reported_risk_level = trusted_risk
+        # Priority: explicit x-runtime risk_level > annotation hints >
+        # unclassified. Annotation-derived labels ("destructive"/"read_only")
+        # are normalized to the binary enum by the discovery catalog.
+        if trusted_risk is not None:
+            reported_risk_level = trusted_risk
     if trust_runtime_metadata:
         normalized_input_schema["x-runtime"] = {
             "risk_level": runtime_flags.risk_level,

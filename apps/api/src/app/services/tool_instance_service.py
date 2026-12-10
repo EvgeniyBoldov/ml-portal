@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import (
     ToolInstanceNotFoundError,
     LocalInstanceProtectedError,
+    ProtectedError,
     AppError as ToolInstanceError,
 )
 from app.core.logging import get_logger
@@ -428,6 +429,34 @@ class ToolInstanceService:
             raise LocalInstanceProtectedError(
                 "System-managed instances are managed by platform internals and cannot be deleted manually"
             )
+        # collections.data_instance_id is a RESTRICT foreign key: deleting an
+        # instance still bound to collections would surface as a raw
+        # IntegrityError (HTTP 500). Fail fast with a 409 naming the blockers.
+        from sqlalchemy import select
+
+        blocking_slugs = (
+            await self.session.execute(
+                select(Collection.slug).where(Collection.data_instance_id == instance.id)
+            )
+        ).scalars().all()
+        if blocking_slugs:
+            raise ProtectedError(
+                f"Tool instance '{instance.slug}' is still bound to collection(s): "
+                f"{', '.join(sorted(blocking_slugs))}. Delete or rebind those collections first."
+            )
+        # A deleted MCP provider can never rescan its tools, so drop the
+        # provider's discovered tools here. The model declares an
+        # ON DELETE CASCADE FK, but the constraint is absent from the live
+        # schema (migration drift), so orphans would otherwise linger; the
+        # rescan cleanup also skips tools that carry a risk_level.
+        from sqlalchemy import delete
+        from app.models.discovered_tool import DiscoveredTool
+
+        await self.session.execute(
+            delete(DiscoveredTool).where(
+                DiscoveredTool.provider_instance_id == instance.id
+            )
+        )
         await self.repo.delete(instance)
     
     async def _invalidate_discovered_tools(self, instance_id: UUID) -> None:

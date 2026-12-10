@@ -521,7 +521,9 @@ class LifecycleAdminService:
                 resource_id=entity_id,
             )
             service = CollectionService(self.session)
-            deleted = await service.delete_collection(collection.slug, drop_table=True)
+            deleted = await service.delete_collection(
+                collection.slug, drop_table=True, include_inactive=True
+            )
             if not deleted:
                 raise ValueError("not_found")
             return LifecycleReport(

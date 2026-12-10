@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.services.tool_discovery_service import LocalProviderKind, ToolDiscoveryService
+from app.services.tool_discovery_service import LocalProviderKind, ToolDiscoveryService, _normalize_policy_risk
 
 
 @pytest.mark.asyncio
@@ -304,3 +304,17 @@ async def test_catalog_source_types_are_scoped_by_provider():
     query = session.execute.await_args.args[0]
     assert "tool_instances.is_active IS true" in str(query)
     assert set(query.compile().params["access_via_instance_id_1"]) == {linked_provider, unlinked_provider}
+
+
+def test_normalize_policy_risk_maps_annotation_labels_to_binary_enum():
+    # MCP standard annotation labels (read by discovery for external servers)
+    # must normalize into the platform binary enum stored in discovered_tools.
+    assert _normalize_policy_risk("read_only") == "safe"
+    assert _normalize_policy_risk("readonly") == "safe"
+    assert _normalize_policy_risk("safe") == "safe"
+    assert _normalize_policy_risk("destructive") == "risky"
+    assert _normalize_policy_risk("risky") == "risky"
+    assert _normalize_policy_risk("write") == "risky"
+    assert _normalize_policy_risk(None) is None
+    assert _normalize_policy_risk("") is None
+    assert _normalize_policy_risk("banana") is None

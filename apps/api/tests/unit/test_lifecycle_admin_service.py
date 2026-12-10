@@ -199,3 +199,66 @@ async def test_hard_delete_agent_accepts_deprecated_agent(monkeypatch):
     assert report.rbac_rules_removed == 2
     remove_rules.assert_awaited_once_with(resource_type="agent", resource_id=agent.id)
     session.delete.assert_awaited_once_with(agent)
+
+
+@pytest.mark.asyncio
+async def test_hard_delete_collection_accepts_deprecated_collection(monkeypatch):
+    from app.services import lifecycle_admin_service as lifecycle_module
+
+    collection_id = uuid4()
+    collection = SimpleNamespace(
+        id=collection_id,
+        slug="dcplaner",
+        lifecycle_status="deprecated",
+        is_active=False,
+    )
+    session = AsyncMock()
+    session.get.return_value = collection
+    remove_rules = AsyncMock(return_value=1)
+    monkeypatch.setattr(
+        lifecycle_module.RbacCleanupService,
+        "remove_rules_for_resource",
+        remove_rules,
+    )
+    delete_collection = AsyncMock(return_value=True)
+    monkeypatch.setattr(
+        lifecycle_module.CollectionService, "delete_collection", delete_collection
+    )
+    svc = LifecycleAdminService(session)
+    svc._remove_collection_from_agent_bindings = AsyncMock()  # type: ignore[attr-defined]
+
+    report = await svc.hard_delete("collection", collection_id)
+
+    assert report.lifecycle_status == "deleted"
+    # Deprecated collections are filtered out by get_by_slug by default, so the
+    # hard-delete path must opt into include_inactive=True.
+    delete_collection.assert_awaited_once_with(
+        "dcplaner", drop_table=True, include_inactive=True
+    )
+
+
+@pytest.mark.asyncio
+async def test_hard_delete_collection_raises_when_delete_reports_not_found(monkeypatch):
+    from app.services import lifecycle_admin_service as lifecycle_module
+
+    collection_id = uuid4()
+    collection = SimpleNamespace(id=collection_id, slug="dcplaner")
+    session = AsyncMock()
+    session.get.return_value = collection
+    monkeypatch.setattr(
+        lifecycle_module.RbacCleanupService,
+        "remove_rules_for_resource",
+        AsyncMock(return_value=0),
+    )
+    monkeypatch.setattr(
+        lifecycle_module.CollectionService,
+        "delete_collection",
+        AsyncMock(return_value=False),
+    )
+    svc = LifecycleAdminService(session)
+    svc._remove_collection_from_agent_bindings = AsyncMock()  # type: ignore[attr-defined]
+
+    with pytest.raises(ValueError) as exc_info:
+        await svc.hard_delete("collection", collection_id)
+
+    assert str(exc_info.value) == "not_found"

@@ -64,3 +64,85 @@ def test_discovery_rejects_invalid_credential_scope() -> None:
             },
             output_schema=None,
         )
+
+
+# ── External MCP servers (trust_runtime_metadata=False): annotation fallback ──
+
+
+def test_external_destructive_hint_survives_as_reported_risk() -> None:
+    discovered = parse_discovered_operation(
+        tool_name="dcplaner.discard_timeslot",
+        description="Отменяет тайм-слот",
+        input_schema={"type": "object"},
+        output_schema=None,
+        annotations={"destructiveHint": True, "readOnlyHint": False},
+        trust_runtime_metadata=False,
+    )
+    assert discovered.reported_risk_level == "destructive"
+    # Runtime flags stay at safe defaults: the platform resolves
+    # confirmation policy from the stored binary risk, not from the server.
+    assert discovered.risk_level == "safe"
+    assert discovered.requires_confirmation is False
+    assert "x-runtime" not in discovered.input_schema
+
+
+def test_external_read_only_hint_survives_as_reported_risk() -> None:
+    discovered = parse_discovered_operation(
+        tool_name="dcplaner.search_job_cards",
+        description="Ищет карточки работ",
+        input_schema={"type": "object"},
+        output_schema=None,
+        annotations={"destructiveHint": False, "readOnlyHint": True},
+        trust_runtime_metadata=False,
+    )
+    assert discovered.reported_risk_level == "read_only"
+
+
+def test_external_explicit_x_runtime_wins_over_annotations() -> None:
+    discovered = parse_discovered_operation(
+        tool_name="dcplaner.discard_timeslot",
+        description="Отменяет тайм-слот",
+        input_schema={"type": "object", "x-runtime": {"risk_level": "risky"}},
+        output_schema=None,
+        annotations={"readOnlyHint": True},
+        trust_runtime_metadata=False,
+    )
+    assert discovered.reported_risk_level == "risky"
+    assert discovered.input_schema["x-runtime"] == {"risk_level": "risky"}
+
+
+def test_external_invalid_x_runtime_falls_back_to_annotations() -> None:
+    discovered = parse_discovered_operation(
+        tool_name="dcplaner.discard_timeslot",
+        description="Отменяет тайм-слот",
+        input_schema={"type": "object", "x-runtime": {"risk_level": "write"}},
+        output_schema=None,
+        annotations={"destructiveHint": True},
+        trust_runtime_metadata=False,
+    )
+    assert discovered.reported_risk_level == "destructive"
+
+
+def test_external_without_hints_stays_unclassified() -> None:
+    discovered = parse_discovered_operation(
+        tool_name="dcplaner.unknown_tool",
+        description="Неизвестный тулз",
+        input_schema={"type": "object"},
+        output_schema=None,
+        trust_runtime_metadata=False,
+    )
+    assert discovered.reported_risk_level is None
+
+
+def test_external_non_true_hints_stay_unclassified() -> None:
+    # Both hints present but neither is True (e.g. explicit False/False) —
+    # no classification signal, the tool stays unclassified by design.
+    discovered = parse_discovered_operation(
+        tool_name="dcplaner.ambiguous_tool",
+        description="Амбивалентный тулз",
+        input_schema={"type": "object"},
+        output_schema=None,
+        annotations={"destructiveHint": False, "readOnlyHint": False},
+        trust_runtime_metadata=False,
+    )
+    assert discovered.reported_risk_level is None
