@@ -199,3 +199,41 @@ schema_validation, synthesis-fallback) в UI не посмотреть — то�
 с минимальными правками страничку для просмотра»): добавлены страницы
 `/admin/chat-runs` (список) и `/admin/chat-runs/:id` (трейс) под уже готовый
 бэкенд `/admin/runtime-runs`. Бэкенд не менялся. Подробности — FIXED.md, раздел J.
+
+## 2026-12-11 · Смена MCP-аннотаций риска не применяется при рескане: `coalesce` блокирует обновление
+
+**Суть.** При рескане `ToolDiscoveryService._upsert` (tool_discovery_service.py,
+стр. 574–604) для существующей строки ставит
+`risk_level = coalesce(DiscoveredTool.risk_level, effective_risk)` — любое
+существующее ненулевое значение побеждает новое. При этом в схеме
+`discovered_tools` **нет признака «ручное vs аннотационное» происхождение**
+(единственная колонка `risk_level`), поэтому `coalesce` не может отличить
+ручной override оператора от устаревшего значения, выведенного из аннотаций
+предыдущего скана.
+
+**Воспроизведение (2026-12-11, dcplaner).** Тулз `search_job_cards` изначально
+был аннотирован `readOnlyHint=True` → скан 02:52 записал `risk_level='safe'`.
+Пользователь сменил в dcplaner на `destructiveHint=True, read_only_hint=False`
+и сделал рескан (03:57, `updated_at` обновился — скан прошёл). Проверка живого
+MCP-ответа (read-only скрипт в api-контейнере): dcplaner отдаёт
+`{"destructiveHint": true, "readOnlyHint": false}` → `parse_discovered_operation`
+→ `reported_risk_level='destructive'` → `_normalize_policy_risk` → `risky`.
+Но `coalesce('safe', 'risky') = 'safe'` — в БД осталось `safe`.
+
+**Влияние.** Рантайм читает именно колонку БД: `ToolResolver.resolve`
+(tool_resolver.py, стр. 151–161) — `stored_risk` приоритетнее всего остального;
+MCP-тулз без `safe`/`risky` вообще исключается из рантайма. Устаревший `safe`
+означает, что тулз, помеченный в dcplaner как destructive, продолжит исполняться
+**без confirmation-gate** (`operation_is_risky = resolution.risk_level != "safe"`,
+operation_builder.py стр. 142). То есть смена аннотаций на стороне MCP-сервера
+не доезжает до политики безопасности платформы.
+
+**Варианты исправления (код).** A) колонка `risk_level_source`
+(manual/discovery): `coalesce` сохраняет только manual; B) отдельная колонка
+`risk_level_override` для ручных значений, рескан всегда перезаписывает
+производный `risk_level`; C) минимально: при рескане перезаписывать
+`risk_level`, если новое значение отличается от выведенного из текущих
+аннотаций, а старое совпадает с предыдущим производным (требует хранения
+предыдущей аннотации — сложно). Предпочтительнее A или B.
+
+**Статус.** Не исправлено (код по находкам не меняется без явного заказа).
