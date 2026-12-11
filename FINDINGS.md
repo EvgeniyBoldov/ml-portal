@@ -1,8 +1,11 @@
 # FINDINGS
 
-Журнал находок, обнаруженных в ходе работ над проектом: баги, расхождения
-«ORM-модель ↔ реальная схема БД», технический долг. Файл ведётся для отслеживания;
-код правится только по отдельному решению (не автоматически).
+Журнал находок, обнаруженных в ходе работ над проектом. **Записывается только то,
+что чинится правкой кода**: баги кода и блокирующие задачу вещи, которые нельзя
+решить конфигурацией/деплоем/UI. Инсталляционные/деплойные нюансы и настройки UI
+сюда не заносятся (примеры — в `scripts/chat_bot_experiment/README.md`);
+нестабильность вывода моделей тоже не баг кода. Код правится только по
+отдельному решению (не автоматически).
 
 Формат записи: `дата · заголовок` → суть → доказательства → влияние → статус / варианты.
 
@@ -43,14 +46,6 @@ discovered_tools провайдера перед удалением инстан
   уровне БД, а явный `DELETE` в коде становится избыточным (можно убрать).
 - Чистый вариант — (б) + убрать ручной delete, раз модель уже декларирует каскад. Но это
   изменение схемы, поэтому отложено по решению.
-
-**Побочное наблюдение (стиль, не баг).** В `tool_instance_service.py` импорты
-(`sqlalchemy.select/delete/update`, `DiscoveredTool`) расположены **внутри методов** —
-это существующее соглашение файла (так уже было в `_invalidate_discovered_tools` и в
-оригинальном `delete_instance`). Объективной необходимости нет: циклического импорта
-не возникает — модель `Collection` уже импортирована наверху (стр. 25), а
-`discovered_tool.py` не импортирует сервисы (`tool_instance` тянется только под
-`TYPE_CHECKING`). Можно вынести наверх; пока не меняем.
 
 ---
 
@@ -114,60 +109,6 @@ if placement == InstancePlacement.REMOTE.value and not (url or "").strip():
 (а) не требовать URL при заданном `access_via_instance_id`;
 (б) уточнить тултип для data-инстансов с `access_via`.
 
-**Побочное наблюдение (не баг).** Статус API-коллекции без схемы отображается как
-`created` / `no_schema_discovered` (`collection/status_snapshot_service.py`,
-стр. 64–89), но рантайм это **не блокирует**: `OperationRouter` пропускает
-коллекции только по `readiness_reason` инстанса (`operation_router.py`,
-стр. 131–137), а статус-снапшот используется лишь для readiness-DTO
-(стр. 142, 176–182). Тулзы API-коллекции резолвятся из каталога инструментов
-MCP-провайдера, схема не нужна. Отображаемый статус может смущать администратора.
-
----
-
-## 2026-12-11 · Первый реальный чат-ход упал на стадии planning: planner-модель возвращает пустой tool_call
-
-**Суть.** Ход «Найди работы по тикету CRQ000003792068» (чат `0cc124af`,
-run `00000000-0000-4000-8000-de8daff7aa00`) завершился `failed` /
-`runtime_execution_failed` **до запуска любого агента**. Planner-LLM
-(роль `planner`, модель `llm.chat.default` → `qwen4-35b`, temp 0.2) на всех
-3 попытки вернула `{"tool_call":{},"kind":"tool_call"}` — пустой payload.
-
-**Доказательства.**
-- Логи API: `StructuredLLMCall schema mismatch role=SystemLLMRoleType.PLANNER
-  attempt=1..3: schema validation failed: [{"path": "$.tool_call.tool",
-  "type": "missing"}, {"path": "$.tool_call.arguments", "type": "missing"}]`.
-- `runtime_execution_events`: seq 26–37 (3 × llm_request/llm_response
-  `schema_validation` → `protocol_retry` → `planner_iteration_end`
-  `failure_code=planner_execution_failed`), seq 38 `plan_failed`
-  (`initial_planning_failed`).
-- Схема `PlannerStep` (`runtime/planner/response_contract.py`, стр. 63–99):
-  при `kind=tool_call` payload `tool_call` (MemoryToolCall) обязателен с
-  полями `tool`/`arguments`; для задачи такого типа верным решением был бы
-  `kind=proposal` с делегированием агенту.
-- Подключение при этом **сработало**: RBAC-фильтр планировщика
-  `allowed: ['dcplaner-expert']` (единственный кандидат), агент виден в
-  `access_snapshot` с корректным short_info.
-
-**Влияние.** Агент `dcplaner-expert` не запускался, MCP-вызовов ноль
-(ни одного `tool_call`-события). Сообщение, которое увидел пользователь,
-сгенерировал fallback-synthesis (`synthesis_run`, seq 39–49, purpose
-`final_answer`) — текст без данных. UI показывает уведомление о сбое, но сам
-текст выглядит как содержательный ответ («список связанных работ не
-получен…»), что может вводил в заблуждение.
-
-**Статус.** Не исправлено (проблема модели/конфигурации, не баг кода).
-Варианты: (а) повторить вопрос — возможно, транзиентно; (б) назначить роли
-`planner` модель с более стабильным structured output (System LLM Roles;
-сейчас в `models` единственная запись `qwen4-35b`).
-
-**Побочное наблюдение (robustness, не баг).** `PlannerStep.accept_legacy_proposal`
-(`response_contract.py`, стр. 101–132) восстанавливает решение, когда модель
-опускает дискриминатор `kind`, но **не** восстанавливает пустой payload `{}`:
-`{"tool_call":{},"kind":"tool_call"}` уходит в `schema_validation` без
-нормализации. Для reasoning-модели с ~700 reasoning-токенами на ход
-(`completion_tokens=715, reasoning_tokens=703`) Degenerate-вывод повторялся
-3 раза подряд.
-
 ---
 
 ## 2026-12-11 · Трейс чат-рана есть на бэкенде, но во фронте не показывается (UI-пробел)
@@ -186,7 +127,7 @@ grep по `apps/web/src` на `runtime-runs|runtimeRuns|runtime_runs` — 0 со
 - `/admin/agent-runs` + `/admin/agent-runs/:id` (`AgentRunsPage`/`AgentRunPage`,
   трейс `ExecutionTrace`+`TraceInspector`, кнопка «Скачать лог») — но только
   **agent_execution**-события (`runtime_event_journal_service.py`, стр. 68–92).
-  Чат-ран, упавший до запуска агента (как planning-провал выше), туда не попадает.
+  Чат-ран, упавший до запуска агента (например, planner-провал), туда не попадает.
 - `/admin/audit` (`AuditPage`) — аудит админ-действий (CRUD), не рантайм-трейс.
 
 **Влияние.** Полный трейс чат-рана (preflight/planner LLM-вызовы, ошибки
@@ -199,6 +140,8 @@ schema_validation, synthesis-fallback) в UI не посмотреть — то�
 с минимальными правками страничку для просмотра»): добавлены страницы
 `/admin/chat-runs` (список) и `/admin/chat-runs/:id` (трейс) под уже готовый
 бэкенд `/admin/runtime-runs`. Бэкенд не менялся. Подробности — FIXED.md, раздел J.
+
+---
 
 ## 2026-12-11 · Смена MCP-аннотаций риска не применяется при рескане: `coalesce` блокирует обновление
 
