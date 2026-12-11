@@ -15,6 +15,8 @@ class ExternalRequestSummary(BaseModel):
     conversation_id: str | None = None
     initiator: dict[str, JsonValue] | None = None
     route: str = "planner"
+    agent_slug: str | None = None
+    agent_name: str | None = None
     wake_at: datetime | None = None
 
 
@@ -30,6 +32,7 @@ class ExternalRequestPage(BaseModel):
 class ExternalRequestTimelineItem(BaseModel):
     id: UUID
     kind: str
+    pause_id: UUID | None = None
     occurred_at: datetime
     text: str | None = None
     answer: str | bool | None = None

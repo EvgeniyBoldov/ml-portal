@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import db_session, require_admin
 from app.core.security import UserCtx
 from app.repositories.external_requests import external_run_ids, get_external_request, list_external_requests
-from app.schemas.admin_external_requests import ExternalRequestDetail, ExternalRequestPage
+from app.schemas.admin_external_requests import ExternalRequestDetail, ExternalRequestPage, ExternalRequestTimelineItem
 from app.schemas.runtime_events import RuntimeJournalEventResponse
 from app.services.runtime_event_journal_service import RuntimeEventJournalService
 from app.models.agent import Agent
@@ -134,15 +134,78 @@ async def get_external_assignment_run(
     return request
 
 
+def _response_trace_events(
+    events: list[RuntimeExecutionEvent],
+    step: ExternalRequestTimelineItem,
+    timeline: list[ExternalRequestTimelineItem],
+) -> list[RuntimeExecutionEvent]:
+    """Read the foreground lifecycle for a durable reply from the existing journal."""
+    foreground = [event for event in events if event.origin == "chat"]
+    resumed_at = max(
+        (item.resolved_at for item in timeline
+         if item.occurred_at < step.occurred_at and item.resolved_at
+         and item.resolved_at <= step.occurred_at),
+        default=None,
+    )
+    start = next((
+        event for event in reversed(foreground)
+        if event.event_type == "run_start" and event.occurred_at <= step.occurred_at
+        and (resumed_at is None or event.occurred_at >= resumed_at)
+    ), None)
+    if start is None:
+        return []
+
+    segment = []
+    for event in foreground:
+        if event.sequence < start.sequence:
+            continue
+        if event.sequence > start.sequence and event.event_type == "run_start":
+            break
+        segment.append(event)
+        if event.event_type == "run_end":
+            if event.payload.get("status") != step.kind:
+                return []
+            timer_pause_ids = {
+                item.payload.get("pause_id") for item in segment
+                if item.payload.get("stage") == "timer_paused"
+            }
+            if step.kind == "waiting_timer" and step.pause_id and timer_pause_ids:
+                if str(step.pause_id) not in timer_pause_ids:
+                    return []
+            return segment
+    if step.kind == "completed":
+        marker = next((
+            event for event in reversed(segment)
+            if event.event_type == "final_answer_marker" and event.occurred_at <= step.occurred_at
+        ), None)
+        if marker is not None:
+            return [event for event in segment if event.sequence <= marker.sequence]
+    return []
+
+
 @router.get("/external-requests/{run_id}/trace")
 async def get_external_request_trace(
     run_id: UUID,
+    event_id: UUID | None = None,
     db: AsyncSession = Depends(db_session),
     _: UserCtx = Depends(require_admin),
 ):
     if not await external_run_ids(db, {run_id}):
         raise HTTPException(status_code=404, detail="External assignment not found")
     events = await RuntimeEventJournalService(db).list_run_events(run_id)
+    if event_id is not None:
+        assignment = await get_external_request(db, run_id)
+        if assignment is None:
+            raise HTTPException(status_code=404, detail="External assignment not found")
+        step = next((item for item in assignment.timeline if item.id == event_id), None)
+        if step is None:
+            raise HTTPException(status_code=404, detail="Assignment event not found")
+        return {
+            "run_id": str(run_id),
+            "agent_execution_id": str(run_id),
+            "external_request_id": str(run_id),
+            "events": [_event(row) for row in _response_trace_events(list(events), step, assignment.timeline)],
+        }
     serialized = [_event(row).model_dump(mode="json") for row in events]
     cancellation = await db.scalar(select(DurableRuntimeEvent).where(
         DurableRuntimeEvent.run_id == run_id,

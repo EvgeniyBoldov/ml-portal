@@ -3,6 +3,7 @@ from uuid import UUID
 from sqlalchemy import case, func, literal, or_, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.agent import Agent
 from app.models.chat_turn import ChatTurn
 from app.models.assignment_integration import AssignmentIntegration
 from app.models.durable_runtime import (
@@ -54,6 +55,8 @@ _direct_columns = (
     _shadow.a2a_context["user"].label("initiator"),
     _integration_id.label("integration_id"),
     literal("agent").label("route"), literal(None).label("wake_at"),
+    _shadow.agent.label("agent_slug"),
+    select(Agent.name).where(Agent.slug == _shadow.agent).scalar_subquery().label("agent_name"),
 )
 _request_text = func.coalesce(_run.request_payload["content"].astext, "")
 _summary_columns = (
@@ -69,6 +72,8 @@ _summary_columns = (
     _integration_id.label("integration_id"),
     literal("planner").label("route"),
     _wake_at.label("wake_at"),
+    literal(None).label("agent_slug"),
+    literal(None).label("agent_name"),
 )
 
 
@@ -185,6 +190,7 @@ async def _load_timeline(session: AsyncSession, run_id: UUID) -> list[ExternalRe
         timeline.append(ExternalRequestTimelineItem(
             id=event.id,
             kind=event.kind,
+            pause_id=pause.id if pause else None,
             occurred_at=event.created_at,
             text=text if isinstance(text, str) else None,
             wake_at=pause.wake_at if pause else None,
@@ -197,6 +203,8 @@ async def _load_timeline(session: AsyncSession, run_id: UUID) -> list[ExternalRe
     timeline.extend(ExternalRequestTimelineItem(
         id=pause.id,
         kind=pause.kind,
+        pause_id=pause.id,
+        text=_pause_message(pause),
         occurred_at=pause.created_at,
         wake_at=pause.wake_at,
         resolved_at=pause.resolved_at,
@@ -213,3 +221,10 @@ async def _load_timeline(session: AsyncSession, run_id: UUID) -> list[ExternalRe
         occurred_at=segment.created_at,
     ) for segment in timer_resumes)
     return sorted(timeline, key=lambda item: item.occurred_at)
+
+
+def _pause_message(pause: DurableRuntimePause) -> str | None:
+    context = pause.payload.get("context") or {}
+    interaction = context.get("interaction") or {}
+    text = context.get("user_update") if pause.kind == "waiting_timer" else interaction.get("question")
+    return text if isinstance(text, str) else None

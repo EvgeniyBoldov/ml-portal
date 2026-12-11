@@ -1388,10 +1388,10 @@ export interface AgentRunDetail {
 }
 
 export const agentRunsApi = {
-  getAssignmentTrace: (id: string): Promise<AgentRunDetail> =>
+  getAssignmentTrace: (id: string, eventId?: string): Promise<AgentRunDetail> =>
     apiRequest(
       `/admin/agent-runs/external-requests/${encodeURIComponent(id)}/trace`,
-      { method: 'GET' }
+      { method: 'GET', query: eventId ? { event_id: eventId } : undefined }
     ),
   page: (limit: number, offset: number) =>
     apiRequest<{ items: AgentRunListItem[]; total: number }>(

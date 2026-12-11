@@ -11,6 +11,8 @@ interface ExternalRequestSummary {
   conversation_id?: string | null;
   initiator?: Record<string, unknown> | null;
   route?: 'agent' | 'planner';
+  agent_slug?: string | null;
+  agent_name?: string | null;
   wake_at?: string | null;
 }
 

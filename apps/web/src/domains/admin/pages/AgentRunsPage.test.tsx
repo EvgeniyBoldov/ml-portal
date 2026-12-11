@@ -1,16 +1,24 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 
 import AgentRunsPage, { ExternalRequestsPage } from './AgentRunsPage';
 import ExternalRequestPage from './ExternalRequestPage';
+import { agentRunsApi } from '@/shared/api/admin';
 
 const { getExternalRequest, listExternalRequests } = vi.hoisted(() => ({
   getExternalRequest: vi.fn().mockResolvedValue({
     run_id: 'run-1',
     source: 'clouds:express',
     status: 'completed',
+    route: 'planner',
     text: 'Проверить завтра и сообщить результат',
     user_name: 'Иван',
     created_at: '2026-11-27T09:00:00Z',
@@ -84,7 +92,11 @@ const { getExternalRequest, listExternalRequests } = vi.hoisted(() => ({
 }));
 
 vi.mock('@/shared/api/admin', () => ({
-  agentRunsApi: { list: vi.fn().mockResolvedValue([]) },
+  agentRunsApi: {
+    list: vi.fn().mockResolvedValue([]),
+    get: vi.fn().mockResolvedValue({ events: [] }),
+    getAssignmentTrace: vi.fn().mockResolvedValue({ events: [] }),
+  },
 }));
 vi.mock('@/shared/api/externalRequests', () => ({
   getExternalRequest,
@@ -131,11 +143,15 @@ it('opens an assignment from its row and returns to the assignments list', async
     screen.getByRole('heading', { name: 'Ход поручения' })
   ).toBeInTheDocument();
   expect(
-    screen.getByRole('heading', { name: 'Сведения о запросе' })
-  ).toBeInTheDocument();
-  expect(screen.getByText('Источник')).toBeInTheDocument();
-  expect(screen.getByText('clouds:express')).toBeInTheDocument();
-  expect(screen.getByText('1 мин 0 с')).toBeInTheDocument();
+    screen.queryByRole('heading', { name: 'Сведения о запросе' })
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('heading', { name: 'Исполнение' })
+  ).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Полный трейс' })).toHaveAttribute(
+    'href',
+    '/admin/assignments/run-1/trace'
+  );
   expect(screen.getByRole('status')).toHaveTextContent('Завершён');
   const timeline = within(
     screen.getByRole('list', { name: 'Сообщения и события поручения' })
@@ -154,7 +170,16 @@ it('opens an assignment from its row and returns to the assignments list', async
     'Ответ пользователя',
     'Итоговый ответ',
   ]);
-  expect(within(steps[0]).getByText('Иван')).toBeInTheDocument();
+  const incoming = within(steps[0]);
+  const route = within(screen.getByLabelText('Отправитель и получатель'));
+  expect(route.getByText('clouds:express · Иван')).toBeInTheDocument();
+  expect(route.getByText('Почемучка')).toBeInTheDocument();
+  expect(screen.getByText('Durable')).toBeInTheDocument();
+  expect(screen.getByText('1 мин 0 с')).toBeInTheDocument();
+  expect(incoming.queryByText('Durable')).not.toBeInTheDocument();
+  expect(
+    screen.getByText('Детали запроса').closest('details')
+  ).not.toHaveAttribute('open');
   expect(
     within(steps[2]).getByText('Проверка запланирована.')
   ).toBeInTheDocument();
@@ -163,7 +188,58 @@ it('opens an assignment from its row and returns to the assignments list', async
   expect(screen.getByText(/задержка 2 с/)).toBeInTheDocument();
   expect(screen.getByText('Нет')).toBeInTheDocument();
   expect(screen.getByText('Ожидает доставки')).toBeInTheDocument();
+  expect(agentRunsApi.getAssignmentTrace).not.toHaveBeenCalled();
+  fireEvent.click(within(steps[2]).getByText('Ход выполнения'));
+  await waitFor(() =>
+    expect(agentRunsApi.getAssignmentTrace).toHaveBeenCalledWith(
+      'run-1',
+      'timer'
+    )
+  );
+  expect(
+    await screen.findByText('Открыть полный трейс поручения')
+  ).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: 'Назад: Поручения' }));
   expect(await screen.findByText('Проверить завтра')).toBeInTheDocument();
+});
+
+it('loads the direct agent run when the result trace is opened', async () => {
+  getExternalRequest.mockResolvedValueOnce({
+    run_id: 'direct-1',
+    route: 'agent',
+    agent_name: 'Агент заявок',
+    agent_execution_ids: ['execution-1'],
+    source: 'A2A',
+    user_name: 'Иван',
+    status: 'completed',
+    text: '',
+    created_at: '2026-11-27T09:00:00Z',
+    updated_at: '2026-11-27T09:01:00Z',
+    completed_at: '2026-11-27T09:01:00Z',
+    timeline: [],
+    result: { status: 'ok' },
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={['/admin/assignments/direct-1']}>
+        <Routes>
+          <Route
+            path="/admin/assignments/:id"
+            element={<ExternalRequestPage />}
+          />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+
+  expect(
+    await screen.findByLabelText('Отправитель и получатель')
+  ).toHaveTextContent('Агент заявок');
+  expect(screen.getByText('Прямой запуск')).toBeInTheDocument();
+  expect(agentRunsApi.get).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('Ход выполнения'));
+  await waitFor(() =>
+    expect(agentRunsApi.get).toHaveBeenCalledWith('execution-1')
+  );
 });

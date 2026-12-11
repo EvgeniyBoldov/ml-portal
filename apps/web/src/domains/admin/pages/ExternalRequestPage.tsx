@@ -13,7 +13,11 @@ import { Block } from '@/shared/ui/GridLayout';
 
 import { runStatusLabel, runStatusTone } from './agentRunStatus';
 import styles from './ExternalRequestPage.module.css';
-import { duration, ExternalRequestTimeline } from './ExternalRequestTimeline';
+import {
+  duration,
+  ExternalRequestTimeline,
+  Timestamp,
+} from './ExternalRequestTimeline';
 
 const externalRequestsPath = '/admin/assignments';
 
@@ -24,93 +28,118 @@ function RequestDetails({
   request: ExternalRequestDetail;
   refreshedAt: number;
 }) {
+  const recipient =
+    request.route === 'agent'
+      ? request.agent_name || request.agent_slug || 'Агент'
+      : 'Почемучка';
+  const initiator = [
+    request.initiator?.name,
+    request.initiator?.ad_login,
+    request.initiator?.mail,
+  ].find(value => typeof value === 'string' && value.trim());
+  const integration =
+    request.source === 'A2A' || request.source.startsWith('user:')
+      ? undefined
+      : request.source;
+  const sender = [
+    ...new Set(
+      [
+        integration,
+        initiator ??
+          (request.user_name.startsWith('@integration:')
+            ? undefined
+            : request.user_name),
+      ].filter(Boolean)
+    ),
+  ].join(' · ');
+
+  const agentExecutionId = request.agent_execution_ids?.[0];
+  const tracePath =
+    request.route === 'planner'
+      ? `/admin/assignments/${request.run_id}/trace`
+      : agentExecutionId
+        ? `/admin/agent-runs/${agentExecutionId}`
+        : undefined;
+
   return (
-    <>
-      <Block
-        title="Ход поручения"
-        icon="activity"
-        iconVariant="primary"
-        width="2/3"
-        className={styles['overview-block']}
-        headerActions={
+    <Block
+      title="Ход поручения"
+      icon="activity"
+      iconVariant="primary"
+      width="full"
+      headerActions={
+        <div className={styles['timeline-actions']}>
+          {tracePath && <Link to={tracePath}>Полный трейс</Link>}
           <div role="status">
             <Badge tone={runStatusTone(request.status)}>
               {runStatusLabel[request.status] ?? request.status}
             </Badge>
           </div>
-        }
-      >
-        <ExternalRequestTimeline request={request} />
-      </Block>
-      <Block
-        title="Сведения о запросе"
-        icon="file-text"
-        iconVariant="info"
-        width="1/3"
-        className={styles['overview-block']}
-        fields={[
-          {
-            key: 'source',
-            type: 'text',
-            label: 'Источник',
-          },
-          { key: 'task_id', type: 'text', label: 'ID поручения' },
-          { key: 'conversation_id', type: 'text', label: 'ID диалога' },
-          { key: 'initiatorLabel', type: 'text', label: 'Инициатор' },
-          { key: 'responseMode', type: 'text', label: 'Получение результата' },
-          { key: 'created_at', type: 'date', label: 'Принято' },
-          request.completed_at
-            ? { key: 'completed_at', type: 'date', label: 'Завершено' }
-            : { key: 'updated_at', type: 'date', label: 'Обновлено' },
-          {
-            key: 'duration',
-            type: 'text',
-            label: request.completed_at ? 'Длительность' : 'Прошло с принятия',
-            tooltip: request.completed_at
-              ? 'Время от приёма поручения (`created_at`) до его завершения (`completed_at`). Показывает, как долго выполнялось поручение, и используется для оценки производительности агента. Если значение близко к таймауту выполнения, стоит разобрать ход поручения в таймлайне.'
-              : 'Время, прошедшее с приёма поручения (`created_at`) до текущего момента; пока поручение не завершено, значение растёт. Если оно приближается к таймауту выполнения, проверьте шаги поручения в таймлайне.',
-          },
-        ]}
-        data={{
-          ...request,
-          initiatorLabel: request.initiator
-            ? Object.values(request.initiator)
-                .filter(
-                  value =>
-                    typeof value === 'string' || typeof value === 'number'
-                )
-                .join(' · ')
-            : undefined,
-          responseMode:
-            request.response_mode === 'polling'
-              ? 'Опрос'
-              : request.response_mode === 'callback'
-                ? 'Callback'
-                : undefined,
-          duration: duration(
-            request.created_at,
-            request.completed_at ?? refreshedAt
-          ),
-        }}
-      />
-      {(request.route === 'planner' ||
-        Boolean(request.agent_execution_ids?.length)) && (
-        <Block title="Исполнение" width="full">
-          {request.route === 'planner' && (
-            <Link to={`/admin/assignments/${request.run_id}/trace`}>
-              Открыть трейс поручения
-            </Link>
-          )}
-          <ul>
-            {request.agent_execution_ids?.map(id => (
-              <li key={id}>
-                <Link to={`/admin/agent-runs/${id}`}>{id}</Link>
-              </li>
-            ))}
-          </ul>
-        </Block>
-      )}
-    </>
+        </div>
+      }
+    >
+      <div className={styles['request-overview']}>
+        <div className={styles['request-heading']}>
+          <div
+            className={styles['assignment-route']}
+            aria-label="Отправитель и получатель"
+          >
+            {sender && (
+              <>
+                <span>{sender}</span>
+                <span aria-hidden="true">→</span>
+              </>
+            )}
+            <strong>{recipient}</strong>
+          </div>
+          <Badge tone="neutral" size="sm">
+            {request.route === 'agent' ? 'Прямой запуск' : 'Durable'}
+          </Badge>
+          <span
+            className={styles['step-time']}
+            title={
+              request.completed_at
+                ? 'Время от приёма до завершения'
+                : 'Прошло с принятия'
+            }
+          >
+            {duration(request.created_at, request.completed_at ?? refreshedAt)}
+          </span>
+        </div>
+        <details className={styles['request-details']}>
+          <summary>Детали запроса</summary>
+          <dl className={styles['request-metadata']}>
+            {request.task_id && (
+              <div>
+                <dt>ID поручения</dt>
+                <dd>{request.task_id}</dd>
+              </div>
+            )}
+            {request.conversation_id && (
+              <div>
+                <dt>ID диалога</dt>
+                <dd>{request.conversation_id}</dd>
+              </div>
+            )}
+            {request.response_mode && (
+              <div>
+                <dt>Получение результата</dt>
+                <dd>
+                  {request.response_mode === 'polling' ? 'Опрос' : 'Callback'}
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt>{request.completed_at ? 'Завершено' : 'Обновлено'}</dt>
+              <dd>
+                <Timestamp value={request.completed_at ?? request.updated_at} />
+              </dd>
+            </div>
+          </dl>
+        </details>
+      </div>
+      <ExternalRequestTimeline request={request} />
+    </Block>
   );
 }
 

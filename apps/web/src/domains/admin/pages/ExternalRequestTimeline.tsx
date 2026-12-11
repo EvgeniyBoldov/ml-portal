@@ -5,6 +5,7 @@ import type {
 import { Badge, Icon } from '@/shared/ui';
 import MarkdownRenderer from '@/shared/ui/MarkdownRenderer';
 
+import { AssignmentResponseTrace } from './AssignmentResponseTrace';
 import { runStatusLabel, runStatusTone } from './agentRunStatus';
 import styles from './ExternalRequestPage.module.css';
 
@@ -54,9 +55,11 @@ const deliveryLabels: Record<string, string> = {
 function TimelineStep({
   step,
   acceptedAt,
+  request,
 }: {
   step: ExternalRequestTimelineItem;
   acceptedAt: string;
+  request: ExternalRequestDetail;
 }) {
   const isReply = step.kind === 'answer';
   const hasMessage =
@@ -103,13 +106,29 @@ function TimelineStep({
         </div>
       </div>
       {step.text?.trim() && (
-        <div className={styles.message}>
-          <MarkdownRenderer
-            content={step.text}
-            allowImages={false}
-            enableSyntaxHighlighting={false}
-          />
-        </div>
+        <>
+          {request.route === 'planner' && (
+            <AssignmentResponseTrace
+              runId={request.run_id}
+              eventId={step.id}
+              executor="Почемучка"
+            />
+          )}
+          {request.route === 'agent' && request.agent_execution_ids?.[0] && (
+            <AssignmentResponseTrace
+              runId={request.run_id}
+              agentExecutionId={request.agent_execution_ids[0]}
+              executor={request.agent_name || request.agent_slug || 'Агент'}
+            />
+          )}
+          <div className={styles.message}>
+            <MarkdownRenderer
+              content={step.text}
+              allowImages={false}
+              enableSyntaxHighlighting={false}
+            />
+          </div>
+        </>
       )}
       {isReply && (
         <div className={styles.message}>
@@ -162,6 +181,14 @@ export function ExternalRequestTimeline({
 }: {
   request: ExternalRequestDetail;
 }) {
+  const acceptedWithMessage = request.timeline.find(
+    step =>
+      step.kind === 'accepted' &&
+      !step.delivery_status &&
+      Math.floor(Date.parse(step.occurred_at) / 1000) ===
+        Math.floor(Date.parse(request.created_at) / 1000)
+  );
+
   return (
     <ol
       className={styles.timeline}
@@ -173,11 +200,9 @@ export function ExternalRequestTimeline({
           <Icon name="user" size={14} />
         </span>
         <div className={styles['step-header']}>
-          <div>
-            <h3>Входящее сообщение</h3>
-            <p className={styles.sender}>{request.user_name}</p>
-          </div>
+          <h3>Входящее сообщение</h3>
           <div className={styles['step-time']}>
+            {acceptedWithMessage && <span>Принято</span>}
             <Timestamp value={request.created_at} />
           </div>
         </div>
@@ -193,19 +218,31 @@ export function ExternalRequestTimeline({
           )}
         </div>
       </li>
-      {request.timeline.map(step => (
-        <TimelineStep
-          key={`${step.kind}-${step.id}`}
-          step={step}
-          acceptedAt={request.created_at}
-        />
-      ))}
+      {request.timeline
+        .filter(step => step !== acceptedWithMessage)
+        .map(step => (
+          <TimelineStep
+            key={`${step.kind}-${step.id}`}
+            step={step}
+            acceptedAt={request.created_at}
+            request={request}
+          />
+        ))}
       {request.route === 'agent' && request.status === 'completed' && (
         <li className={styles.step}>
           <h3>Результат</h3>
-          <pre className={styles['plain-text']}>
-            {JSON.stringify(request.result, null, 2)}
-          </pre>
+          {request.agent_execution_ids?.[0] && (
+            <AssignmentResponseTrace
+              runId={request.run_id}
+              agentExecutionId={request.agent_execution_ids[0]}
+              executor={request.agent_name || request.agent_slug || 'Агент'}
+            />
+          )}
+          <div className={styles.message}>
+            <pre className={styles['plain-text']}>
+              {JSON.stringify(request.result, null, 2)}
+            </pre>
+          </div>
         </li>
       )}
     </ol>
