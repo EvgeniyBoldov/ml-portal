@@ -82,3 +82,120 @@ for coll_id in collection_ids:
 выбирать `Collection.slug` вместо `Collection.id` и передавать slug в
 `delete_collection` (+ обновить тест
 `test_hard_delete_tenant_cascade_deletes_users_collections_sandboxes`).
+
+---
+
+## 2026-12-11 · Remote data-инстанс с `access_via` требует непустой URL, который не используется
+
+**Суть.** `create_instance` (`apps/api/src/app/services/tool_instance_service.py`,
+стр. 219–220) требует непустой `url` для любого remote-инстанса:
+
+```python
+if placement == InstancePlacement.REMOTE.value and not (url or "").strip():
+    raise ToolInstanceError("Remote instances require non-empty url")
+```
+
+Проверка выполняется **независимо** от `access_via_instance_id`. Для data-инстанса
+подтипа `api`, привязанного к MCP-провайдеру через `access_via`, URL фактически
+нигде не используется:
+
+- выполнение инструментов идёт через провайдера (`operation_builder.py`:
+  `provider_for_target = provider`, транспорт/креды — у MCP-инстанса);
+- health-check `_check_api_connector`
+  (`apps/api/src/app/services/tool_instance/health_service.py`, стр. 249–305)
+  проверяет только непустоту URL data-инстанса, а реальный зонд —
+  `mcp_list_tools(provider_url)` у провайдера (`api_endpoint_probed: False`).
+
+**Влияние.** Пользователь, создающий data-коннектор «через MCP» в UI, обязан
+ввести URL-заглушку. Тултип поля URL вводит в заблуждение («Платформа шлёт
+запросы к этому адресу») — для такой схемы запросы уходят на URL провайдера.
+
+**Статус.** Не исправлено (вне текущего скоупа, по решению). Варианты:
+(а) не требовать URL при заданном `access_via_instance_id`;
+(б) уточнить тултип для data-инстансов с `access_via`.
+
+**Побочное наблюдение (не баг).** Статус API-коллекции без схемы отображается как
+`created` / `no_schema_discovered` (`collection/status_snapshot_service.py`,
+стр. 64–89), но рантайм это **не блокирует**: `OperationRouter` пропускает
+коллекции только по `readiness_reason` инстанса (`operation_router.py`,
+стр. 131–137), а статус-снапшот используется лишь для readiness-DTO
+(стр. 142, 176–182). Тулзы API-коллекции резолвятся из каталога инструментов
+MCP-провайдера, схема не нужна. Отображаемый статус может смущать администратора.
+
+---
+
+## 2026-12-11 · Первый реальный чат-ход упал на стадии planning: planner-модель возвращает пустой tool_call
+
+**Суть.** Ход «Найди работы по тикету CRQ000003792068» (чат `0cc124af`,
+run `00000000-0000-4000-8000-de8daff7aa00`) завершился `failed` /
+`runtime_execution_failed` **до запуска любого агента**. Planner-LLM
+(роль `planner`, модель `llm.chat.default` → `qwen4-35b`, temp 0.2) на всех
+3 попытки вернула `{"tool_call":{},"kind":"tool_call"}` — пустой payload.
+
+**Доказательства.**
+- Логи API: `StructuredLLMCall schema mismatch role=SystemLLMRoleType.PLANNER
+  attempt=1..3: schema validation failed: [{"path": "$.tool_call.tool",
+  "type": "missing"}, {"path": "$.tool_call.arguments", "type": "missing"}]`.
+- `runtime_execution_events`: seq 26–37 (3 × llm_request/llm_response
+  `schema_validation` → `protocol_retry` → `planner_iteration_end`
+  `failure_code=planner_execution_failed`), seq 38 `plan_failed`
+  (`initial_planning_failed`).
+- Схема `PlannerStep` (`runtime/planner/response_contract.py`, стр. 63–99):
+  при `kind=tool_call` payload `tool_call` (MemoryToolCall) обязателен с
+  полями `tool`/`arguments`; для задачи такого типа верным решением был бы
+  `kind=proposal` с делегированием агенту.
+- Подключение при этом **сработало**: RBAC-фильтр планировщика
+  `allowed: ['dcplaner-expert']` (единственный кандидат), агент виден в
+  `access_snapshot` с корректным short_info.
+
+**Влияние.** Агент `dcplaner-expert` не запускался, MCP-вызовов ноль
+(ни одного `tool_call`-события). Сообщение, которое увидел пользователь,
+сгенерировал fallback-synthesis (`synthesis_run`, seq 39–49, purpose
+`final_answer`) — текст без данных. UI показывает уведомление о сбое, но сам
+текст выглядит как содержательный ответ («список связанных работ не
+получен…»), что может вводил в заблуждение.
+
+**Статус.** Не исправлено (проблема модели/конфигурации, не баг кода).
+Варианты: (а) повторить вопрос — возможно, транзиентно; (б) назначить роли
+`planner` модель с более стабильным structured output (System LLM Roles;
+сейчас в `models` единственная запись `qwen4-35b`).
+
+**Побочное наблюдение (robustness, не баг).** `PlannerStep.accept_legacy_proposal`
+(`response_contract.py`, стр. 101–132) восстанавливает решение, когда модель
+опускает дискриминатор `kind`, но **не** восстанавливает пустой payload `{}`:
+`{"tool_call":{},"kind":"tool_call"}` уходит в `schema_validation` без
+нормализации. Для reasoning-модели с ~700 reasoning-токенами на ход
+(`completion_tokens=715, reasoning_tokens=703`) Degenerate-вывод повторялся
+3 раза подряд.
+
+---
+
+## 2026-12-11 · Трейс чат-рана есть на бэкенде, но во фронте не показывается (UI-пробел)
+
+**Суть.** Бэкенд отдаёт полный персистентный трейс чат-рана:
+`GET /admin/runtime-runs` (список ранов по `run_start`/`origin=chat`) и
+`GET /admin/runtime-runs/{run_id}` (все `runtime_execution_events` рана,
+`api/v1/routers/admin/runtime_runs.py`). **Фронт эти эндпоинты не вызывает**:
+grep по `apps/web/src` на `runtime-runs|runtimeRuns|runtime_runs` — 0 совпадений.
+
+**Что во фронте есть вместо этого.**
+- Живой прогресс чата: карточка `ChatRunStatus` (`domains/chat/components/`) —
+  статус + последние 2 этапа + раскрываемая история (10), по SSE
+  `/chats/{chatId}/runs/{runId}/events` (`chat/messages.py`, стр. 412; только
+  для observable-ранов).
+- `/admin/agent-runs` + `/admin/agent-runs/:id` (`AgentRunsPage`/`AgentRunPage`,
+  трейс `ExecutionTrace`+`TraceInspector`, кнопка «Скачать лог») — но только
+  **agent_execution**-события (`runtime_event_journal_service.py`, стр. 68–92).
+  Чат-ран, упавший до запуска агента (как planning-провал выше), туда не попадает.
+- `/admin/audit` (`AuditPage`) — аудит админ-действий (CRUD), не рантайм-трейс.
+
+**Влияние.** Полный трейс чат-рана (preflight/planner LLM-вызовы, ошибки
+schema_validation, synthesis-fallback) в UI не посмотреть — только через API
+(`/admin/runtime-runs/{run_id}`) или напрямую в БД (`runtime_execution_events`).
+Для отладки чат-сценариев это заметно: страница «Запуски агентов» пустая, хотя
+ран в БД есть.
+
+**Статус.** Исправлено 2026-12-11 по явному запросу пользователя («давай добавим
+с минимальными правками страничку для просмотра»): добавлены страницы
+`/admin/chat-runs` (список) и `/admin/chat-runs/:id` (трейс) под уже готовый
+бэкенд `/admin/runtime-runs`. Бэкенд не менялся. Подробности — FIXED.md, раздел J.

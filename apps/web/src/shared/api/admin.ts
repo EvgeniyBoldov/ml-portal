@@ -1408,6 +1408,32 @@ export const agentRunsApi = {
     }),
 };
 
+export interface ChatRunListItem {
+  run_id: string;
+  tenant_id?: string | null;
+  user_id?: string | null;
+  chat_id?: string | null;
+  started_at: string;
+  logging_level?: string | null;
+}
+
+export interface ChatRunDetail {
+  run_id: string;
+  events: AgentRunDetail['events'];
+  next_after_sequence?: number | null;
+  has_more?: boolean;
+}
+
+export const chatRunsApi = {
+  list: (limit = 500, offset = 0): Promise<ChatRunListItem[]> =>
+    apiRequest('/admin/runtime-runs', { query: { limit, offset } }),
+  get: (runId: string): Promise<ChatRunDetail> =>
+    apiRequest(`/admin/runtime-runs/${encodeURIComponent(runId)}`, {
+      method: 'GET',
+      query: { limit: 2000 },
+    }),
+};
+
 export interface MemoryJobListItem {
   id: string;
   document_id: string;

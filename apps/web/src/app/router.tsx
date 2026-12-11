@@ -139,6 +139,8 @@ const ExternalRequestPage = lazy(
   () => import('@/domains/admin/pages/ExternalRequestPage')
 );
 const MemoryJobPage = lazy(() => import('@/domains/admin/pages/MemoryJobPage'));
+const ChatRunsPage = lazy(() => import('@/domains/admin/pages/ChatRunsPage'));
+const ChatRunPage = lazy(() => import('@/domains/admin/pages/ChatRunPage'));
 
 // Sandbox pages
 const SandboxLayout = lazy(
@@ -252,6 +254,8 @@ const router = createBrowserRouter([
         path: 'agent-runs/external-requests/:id',
         element: <ExternalRequestRedirect />,
       },
+      { path: 'chat-runs', element: withSuspense(<ChatRunsPage />) },
+      { path: 'chat-runs/:id', element: withSuspense(<ChatRunPage />) },
       { path: 'assignments', element: withSuspense(<ExternalRequestsPage />) },
       {
         path: 'assignments/:id',

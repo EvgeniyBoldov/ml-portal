@@ -62,6 +62,7 @@ const navigation: NavGroup[] = [
     title: 'Мониторинг',
     items: [
       { path: '/admin/agent-runs', label: 'Запуски агентов', icon: 'activity' },
+      { path: '/admin/chat-runs', label: 'Чат-раны', icon: 'activity' },
       { path: '/admin/audit', label: 'Аудит', icon: 'file' },
     ],
   },

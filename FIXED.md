@@ -173,6 +173,45 @@ MCP» (`adapter` / `direct`), отображается только при `conn
 
 ---
 
+## J. UI — страница «Чат-раны»: трейс чат-ходов в админке (frontend)
+
+**Проблема.** Полный персистентный трейс чат-рана существует на бэкенде
+(`GET /admin/runtime-runs`, `GET /admin/runtime-runs/{run_id}` — все
+`runtime_execution_events` хода: preflight, planner LLM-вызовы, schema_validation-
+ошибки, synthesis), но фронт эти эндпоинты не вызывал нигде (grep 0 совпадений).
+Чат-ран, упавший до запуска агента (как planning-провал `00000000-…-de8daff7aa00`),
+не виден ни в `/admin/agent-runs` (только `agent_execution`-события), ни где-либо
+ещё — только API/БД/логи контейнера.
+
+**Исправление.** Минимальные frontend-правки, бэкенд не менялся:
+- `apps/web/src/shared/api/admin.ts` (+28) — типы `ChatRunListItem`, `ChatRunDetail`
+  и `chatRunsApi` (`list` с limit/offset, `get` с limit=2000) под существующие
+  `/admin/runtime-runs`.
+- `apps/web/src/domains/admin/pages/ChatRunsPage.tsx` (новый) — список чат-ранов:
+  run_id, chat_id, время запуска, уровень логирования; клиентская пагинация
+  (DataTable), refetch 15с; клик по строке → трейс. Колонки RUN ID / ЧАТ выводят
+  полный UUID (моноширинный `<code>`, ширина 340px) — без усечения.
+- `apps/web/src/domains/admin/pages/ChatRunPage.tsx` (новый) — трейс рана:
+  переиспользуются `ExecutionTrace` + `TraceInspector` + `downloadTraceLog`
+  («Скачать лог») + `replayRuntimeJournal` (паттерн `MemoryJobPage`/`RunChat`);
+  чат-журнал универсален для projection (run/orchestrator/route_policy/
+  planner_iteration/llm_call/plan/synthesis_run — те же entity_type, что у
+  песочницы). Для незавершённого рана (нет `run_end`) — поллинг 5с; при
+  `has_more` — пометка об усечении (показаны первые 2000 событий).
+- `apps/web/src/app/router.tsx` (+4) — lazy-импорты и роуты `chat-runs`,
+  `chat-runs/:id`.
+- `apps/web/src/domains/admin/components/AdminSidebar.tsx` (+1) — пункт
+  «Чат-раны» в группе «Мониторинг».
+
+**Проверка:**
+- `tsc --noEmit` (frontend-контейнер): **0 ошибок**.
+- Smoke-тест API (логин admin → `GET /admin/runtime-runs` → `GET /admin/runtime-runs/{run_id}`):
+  список содержит провалившийся ран (chat `0cc124af-…`), деталь отдаёт 51 событие
+  (`run_start` → `run_end`), `has_more: false`.
+- Vite HMR подхватил правки, новые модули компилируются (`200`), тесты не затронуты.
+
+---
+
 ## Приложение — полный список файлов (`git diff main --stat`)
 
 ```
