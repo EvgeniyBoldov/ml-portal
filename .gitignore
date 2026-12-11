@@ -147,6 +147,7 @@ venv/
 ENV/
 env.bak/
 venv.bak/
+scripts/chat_bot_experiment/config.py
 
 # Spyder project settings
 .spyderproject
