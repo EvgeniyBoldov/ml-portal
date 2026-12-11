@@ -3,9 +3,11 @@
 Все изменения, внесённые за сессию (интеграция dcplaner MCP + фиксы чата/коллекций/тулзов).
 Пара к `FINDINGS.md` (там — нерешённые находки / техдолг).
 
-**Состояние git:** ветка `askostyuchenko`, на 2 коммита впереди `main` (`dd07b5b1`):
-`12795143 "123"`, `9359048b "123"` + незакоммиченный working tree. Суммарное расхождение
-от main: **39 файлов, +2038 / −87** (полный список — в приложении). Ничего не запушено.
+**Состояние git:** ветка `askostyuchenko`, на 3 коммита впереди `main` (`dd07b5b1`):
+`cab5127c "fixes"`, `9359048b "123"`, `12795143 "123"` + незакоммиченный working tree
+(2 веб-файла — UI выбор режима MCP). Суммарное расхождение от main: **41 код-файл
+(+2071 / −88) + 2 док-файла** (`FINDINGS.md`, `FIXED.md`) — итого 43 файла (полный список — в приложении).
+Ничего не запушено.
 
 ---
 
@@ -141,6 +143,36 @@ hard-delete deprecated-коллекции.
 
 ---
 
+## I. UI — выбор режима подключения MCP (frontend)
+
+**Проблема.** При создании MCP-коннектора через UI поля для выбора режима подключения не было вовсе,
+поэтому `mcp_connection_mode` всегда получал дефолт `adapter`. Из-за этого dcplaner (внешний
+нативный MCP-сервер) уходил в **Unhealthy**: в `adapter`-режиме health-check не подставляет Bearer-токен
+→ dcplaner отвечает `401`.
+
+**Исправление.** В форму создания/редактирования коннектора добавлено поле-селект «Режим подключения
+MCP» (`adapter` / `direct`), отображается только при `connector_type === 'mcp'`. Пользователь может
+перевести коннектор в `direct` через UI.
+
+**Изменённые файлы (только frontend, БД не менялась):**
+- `apps/web/src/shared/api/toolInstances.ts` (+3) — поле `mcp_connection_mode?: string` в интерфейсы
+  `ToolInstance`, `ToolInstanceCreate`, `ToolInstanceUpdate`.
+- `apps/web/src/domains/admin/pages/InstancePage.tsx` (+30/−1):
+  - новый `FieldConfig`-селект в блоке «Классификация» (опции Adapter / Direct, с tooltip);
+  - виден только при `connector_type === 'mcp'` (фильтр через новую производную `isMcpInstance`);
+  - проброс в `getInitialFormData` (дефолт `adapter`), `viewData` (view-режим), `transformCreate`,
+    `transformUpdate` (шлётся только для MCP, иначе `undefined` — чтобы не словить валидацию бэкенда
+    «mcp_connection_mode только для mcp»).
+
+**Проверка:**
+- `tsc --noEmit` (внутри frontend-контейнера): **0 ошибок** по всему проекту.
+- Vite hot-reload подхватил правку, модуль компилируется без ошибок, dev-сервер отвечает `200`.
+- Бэкенд уже принимает `mcp_connection_mode` в create/update (паттерн `^(adapter|direct)$`, только для
+  mcp) — из коммита «123».
+- Формат креденшала совпал: UI bearer-форма пишет `{"token": …}`, а `transport_auth_headers` его читает.
+
+---
+
 ## Приложение — полный список файлов (`git diff main --stat`)
 
 ```
@@ -175,6 +207,8 @@ hard-delete deprecated-коллекции.
  .../tests/unit/test_mcp_discovery_runtime_flags.py |  82 ++++
  .../tests/unit/test_tool_discovery_service.py      |  16 +-
  .../unit/test_tool_instance_service_guards.py      |  74 ++++
+ apps/web/src/domains/admin/pages/InstancePage.tsx  |  31 +-
+ apps/web/src/shared/api/toolInstances.ts           |   3 +
  docker-compose.yml                                 |   2 +-
  scripts_tmp/e2e_dcplaner_direct.py                 | 156 +++++++
  scripts_tmp/raw_dcplaner_probe.py                  |  64 +++
@@ -183,11 +217,5 @@ hard-delete deprecated-коллекции.
  scripts_tmp/register_dcplaner_stage3.py            |  35 ++
  scripts_tmp/register_dcplaner_stage4.py            |  58 ++
  scripts_tmp/verify_dcplaner_graph.py               |  50 +++
- 39 files changed, 2038 insertions(+), 87 deletions(-)
+ 41 files changed, 2071 insertions(+), 88 deletions(-)
 ```
-
-Примечание: `docker-compose.yml` (+2/−1) — pre-existing правка (не из этой сессии).
-Незакоммиченный working tree (на момент записи): `mcp_discovery.py`, `collection/lifecycle_service.py`,
-`collection_service.py`, `lifecycle_admin_service.py`, `tool_instance_service.py` + тесты
-(`test_collection_service.py`, `test_lifecycle_admin_service.py`, `test_lifecycle_admin_service_extended.py`,
-`test_mcp_discovery_runtime_flags.py`, `test_tool_discovery_service.py`, `test_tool_instance_service_guards.py`).

@@ -99,6 +99,17 @@ const CLASSIFICATION_FIELDS: FieldConfig[] = [
     ],
   },
   {
+    key: 'mcp_connection_mode',
+    type: 'select',
+    label: 'Режим подключения MCP',
+    tooltip:
+      'Способ подключения к MCP-серверу. Adapter — платформа ходит через собственный шлюз (broker/shim). Direct — платформа обращается к внешнему MCP-серверу напрямую по HTTP, передавая статический токен провайдера в заголовке Authorization. Отображается только для типа MCP. Рекомендуется Direct для внешних нативных MCP-серверов.',
+    options: [
+      { value: 'adapter', label: 'Adapter — через платформенный шлюз' },
+      { value: 'direct', label: 'Direct — внешний сервер напрямую' },
+    ],
+  },
+  {
     key: 'access_via_instance_id',
     type: 'select',
     label: 'MCP-коннектор',
@@ -290,6 +301,7 @@ export function InstancePage() {
       description: inst?.description ?? '',
       connector_type: inst?.connector_type ?? 'data',
       connector_subtype: inst?.connector_subtype ?? 'api',
+      mcp_connection_mode: inst?.mcp_connection_mode ?? 'adapter',
       placement: inst?.placement ?? 'remote',
       url: inst?.url ?? '',
       access_via_instance_id: inst?.access_via_instance_id ?? '',
@@ -335,6 +347,10 @@ export function InstancePage() {
           data.connector_type === 'data'
             ? data.connector_subtype || 'api'
             : undefined,
+        mcp_connection_mode:
+          data.connector_type === 'mcp'
+            ? data.mcp_connection_mode || 'adapter'
+            : undefined,
         url: data.url || undefined,
         access_via_instance_id: data.access_via_instance_id || undefined,
         config,
@@ -361,6 +377,10 @@ export function InstancePage() {
           data.connector_type === 'data'
             ? data.connector_subtype || 'api'
             : null,
+        mcp_connection_mode:
+          data.connector_type === 'mcp'
+            ? data.mcp_connection_mode || undefined
+            : undefined,
         url: data.url || undefined,
         access_via_instance_id: data.access_via_instance_id || null,
         config,
@@ -408,6 +428,9 @@ export function InstancePage() {
   const isDataInstance =
     (isEditable ? formData.connector_type : instance?.connector_type) ===
     'data';
+  const isMcpInstance =
+    (isEditable ? formData.connector_type : instance?.connector_type) ===
+    'mcp';
   const isRemote =
     (isEditable ? formData.placement : instance?.placement) === 'remote';
   const isSystemInstance = instance ? isSystemRuntimeInstance(instance) : false;
@@ -422,6 +445,7 @@ export function InstancePage() {
     description: instance?.description ?? '',
     connector_type: instance?.connector_type ?? 'data',
     connector_subtype: instance?.connector_subtype ?? 'api',
+    mcp_connection_mode: instance?.mcp_connection_mode ?? 'adapter',
     placement: instance?.placement ?? 'remote',
     url: instance?.url ?? '',
     access_via_instance_id: instance?.access_via_instance_id ?? '',
@@ -459,6 +483,11 @@ export function InstancePage() {
       fields = fields.filter(field => field.key !== 'placement');
     }
 
+    // mcp_connection_mode is relevant only for MCP providers.
+    fields = fields.filter(
+      field => field.key !== 'mcp_connection_mode' || isMcpInstance
+    );
+
     if (!isDataInstance) {
       return fields.filter(
         field =>
@@ -468,7 +497,7 @@ export function InstancePage() {
     }
 
     return fields;
-  }, [isDataInstance, isEditable, serviceInstanceOptions]);
+  }, [isDataInstance, isMcpInstance, isEditable, serviceInstanceOptions]);
 
   const connectionFieldsForMode = useMemo(
     () => (isRemote ? CONNECTION_FIELDS : []),
