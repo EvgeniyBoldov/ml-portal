@@ -594,7 +594,14 @@ async def test_delete_collection_delegates():
     svc, _ = make_service()
     svc.lifecycle.delete_collection.return_value = True
     assert await svc.delete_collection("orders", drop_table=False) is True
-    svc.lifecycle.delete_collection.assert_awaited_once_with("orders", drop_table=False)
+    svc.lifecycle.delete_collection.assert_awaited_once_with(
+        "orders", drop_table=False, include_inactive=False
+    )
+    svc.lifecycle.delete_collection.reset_mock()
+    assert await svc.delete_collection("orders", include_inactive=True) is True
+    svc.lifecycle.delete_collection.assert_awaited_once_with(
+        "orders", drop_table=True, include_inactive=True
+    )
 
 
 # ---------------------------------------------------------------------------

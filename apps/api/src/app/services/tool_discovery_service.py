@@ -26,6 +26,7 @@ from app.models.discovered_tool import DiscoveredTool
 from app.models.tool_instance import ToolInstance
 from app.repositories.tool_instance_repository import ToolInstanceRepository
 from app.services.instance_capabilities import is_mcp_service_instance
+from app.services.mcp_direct_auth import is_direct_mcp_provider, transport_auth_headers
 from app.services.mcp_jsonrpc_client import mcp_list_tools
 
 
@@ -206,7 +207,8 @@ class ToolDiscoveryService:
         Used as a sandbox/verification step before publication.
         """
         provider = await self._get_mcp_provider(provider_instance_id)
-        tools = await self._fetch_mcp_tools(provider.url)
+        auth_headers = await self._direct_auth_headers(provider)
+        tools = await self._fetch_mcp_tools(provider.url, auth_headers)
         preview: List[Dict[str, Any]] = []
         for tool in tools:
             name = str(tool.get("name") or "").strip()
@@ -393,7 +395,8 @@ class ToolDiscoveryService:
             if not provider.url:
                 continue
             try:
-                tools = await self._fetch_mcp_tools(provider.url)
+                auth_headers = await self._direct_auth_headers(provider)
+                tools = await self._fetch_mcp_tools(provider.url, auth_headers)
                 scanned_provider_ids.append(provider.id)
                 for tool in tools:
                     tool_name = tool.get("name", "")
@@ -493,9 +496,42 @@ class ToolDiscoveryService:
 
     # ── MCP protocol ───────────────────────────────────────────────────────
 
+    async def _direct_auth_headers(self, provider: ToolInstance) -> Dict[str, str]:
+        """Transport auth headers for a direct-mode MCP provider.
+
+        Discovery and health checks are platform-level operations outside any
+        chat run, so only the static provider credential applies here; per-run
+        header credentials (e.g. dcplaner's X-Action-Token) are chat-scoped
+        and are attached by the runtime executor instead.
+        """
+        if not is_direct_mcp_provider(provider):
+            return {}
+        from app.services.credential_service import CredentialService
+
+        cred_service = CredentialService(self.session)
+        decrypted = await cred_service.resolve_credentials(
+            instance_id=provider.id,
+            strategy="PLATFORM_FIRST",
+        )
+        if decrypted is None:
+            logger.warning(
+                "mcp_direct_provider_credential_missing provider=%s provider_instance_id=%s",
+                provider.slug,
+                provider.id,
+            )
+            return {}
+        return transport_auth_headers(decrypted.auth_type, decrypted.payload)
+
     @staticmethod
-    async def _fetch_mcp_tools(provider_url: str) -> List[Dict[str, Any]]:
-        return await mcp_list_tools(provider_url=provider_url, timeout_s=30)
+    async def _fetch_mcp_tools(
+        provider_url: str,
+        auth_headers: Optional[Dict[str, str]] = None,
+    ) -> List[Dict[str, Any]]:
+        return await mcp_list_tools(
+            provider_url=provider_url,
+            timeout_s=30,
+            auth_headers=auth_headers or None,
+        )
 
     # ── Upsert / lifecycle ─────────────────────────────────────────────────
 

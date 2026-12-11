@@ -47,6 +47,11 @@ class ToolInstanceCreate(BaseModel):
     )
     config: Optional[Dict[str, Any]] = None
     access_via_instance_id: Optional[UUID] = Field(None, description="Service instance for accessing this data instance")
+    mcp_connection_mode: Optional[str] = Field(
+        default=None,
+        pattern="^(adapter|direct)$",
+        description="MCP providers only: adapter (broker-mediated shim) | direct (native external MCP server)",
+    )
 
     @model_validator(mode="after")
     def validate_subtype(self) -> "ToolInstanceCreate":
@@ -54,6 +59,8 @@ class ToolInstanceCreate(BaseModel):
             raise ValueError("connector_subtype is required for data connectors")
         if self.connector_type != "data" and self.connector_subtype is not None:
             raise ValueError("connector_subtype is allowed only for data connectors")
+        if self.mcp_connection_mode is not None and self.connector_type != "mcp":
+            raise ValueError("mcp_connection_mode is allowed only for mcp connectors")
         return self
 
 
@@ -68,11 +75,14 @@ class ToolInstanceUpdate(BaseModel):
     config: Optional[Dict[str, Any]] = None
     is_active: Optional[bool] = None
     access_via_instance_id: Optional[UUID] = None
+    mcp_connection_mode: Optional[str] = Field(default=None, pattern="^(adapter|direct)$")
 
     @model_validator(mode="after")
     def validate_subtype(self) -> "ToolInstanceUpdate":
         if self.connector_type is not None and self.connector_type != "data" and self.connector_subtype is not None:
             raise ValueError("connector_subtype is allowed only for data connectors")
+        if self.mcp_connection_mode is not None and self.connector_type is not None and self.connector_type != "mcp":
+            raise ValueError("mcp_connection_mode is allowed only for mcp connectors")
         return self
 
 
@@ -90,6 +100,7 @@ class ToolInstanceListItem(BaseModel):
     health_status: Optional[str] = None
     is_active: bool
     access_via_instance_id: Optional[UUID] = None
+    mcp_connection_mode: Optional[str] = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -110,6 +121,7 @@ class ToolInstanceResponse(BaseModel):
     health_status: Optional[str] = None
     is_active: bool
     access_via_instance_id: Optional[UUID] = None
+    mcp_connection_mode: Optional[str] = None
     created_at: datetime
     updated_at: datetime
 

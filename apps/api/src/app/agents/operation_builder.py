@@ -11,6 +11,7 @@ from app.agents.runtime_rbac_resolver import RuntimeRbacResolver
 from app.agents.tool_resolver import ResolvedTool, ToolResolver
 from app.core.logging import get_logger
 from app.models.tool_instance import ToolInstance
+from app.services.mcp_direct_auth import MCP_CONNECTION_MODE_ADAPTER, MCP_CONNECTION_MODE_DIRECT, is_direct_mcp_provider
 from app.services.permission_service import EffectivePermissions
 from app.services.sandbox_override_resolver import SandboxToolOverrides
 
@@ -122,19 +123,29 @@ class OperationBuilder:
 
         provider_type = "mcp" if discovered_tool.source == "mcp" else "local"
         provider_for_target = provider if provider_type == "mcp" else instance
+        # Direct providers are native external MCP servers: they authenticate
+        # over HTTP transport (provider credential + run-scoped headers), so
+        # the data-instance broker flow does not apply to them.
+        is_direct_mcp = provider_type == "mcp" and is_direct_mcp_provider(provider_for_target)
 
         credential_context = None
-        resolved_has_credentials = True if provider_type == "local" else provider_for_target.is_local
+        if is_direct_mcp:
+            # Direct providers authenticate over HTTP transport (provider
+            # credential + per-run headers); the data-instance credential
+            # flow does not apply, so operations are always credential-ready.
+            resolved_has_credentials = True
+        else:
+            resolved_has_credentials = True if provider_type == "local" else provider_for_target.is_local
         # Credential ownership is selected only from the effective platform
         # risk classification. Side-effect/confirmation descriptors do not
         # grant MCP servers authority over credential owner scope.
         operation_is_risky = resolution.risk_level != "safe"
         credential_policy = (
-            "not_required" if instance.is_local
+            "not_required" if instance.is_local or is_direct_mcp
             else "user_only" if operation_is_risky
             else "user_tenant_platform"
         )
-        if provider_type == "mcp" and not instance.is_local:
+        if provider_type == "mcp" and not instance.is_local and not is_direct_mcp:
             if user_id is not None and tenant_id is not None:
                 # The data source owns upstream credentials. MCP is an
                 # unauthenticated transport endpoint and is never a fallback.
@@ -214,6 +225,9 @@ class OperationBuilder:
             timeout_s=None,
             has_credentials=resolved_has_credentials,
             credential_policy=credential_policy if provider_type == "mcp" else "not_required",
+            mcp_connection_mode=(
+                MCP_CONNECTION_MODE_DIRECT if is_direct_mcp else MCP_CONNECTION_MODE_ADAPTER
+            ),
             health_status=provider_for_target.health_status or instance.health_status,
         )
         discovered_tool_id = str(getattr(discovered_tool, "id", "") or "") or None

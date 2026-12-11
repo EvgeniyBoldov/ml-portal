@@ -643,10 +643,13 @@ class CollectionService:
         return await self.query.list_collections(tenant_id, active_only=active_only)
 
     async def delete_collection(
-        self, slug: str, drop_table: bool = True
+        self,
+        slug: str,
+        drop_table: bool = True,
+        include_inactive: bool = False,
     ) -> bool:
         return await self.lifecycle.delete_collection(
-            slug, drop_table=drop_table
+            slug, drop_table=drop_table, include_inactive=include_inactive
         )
 
 

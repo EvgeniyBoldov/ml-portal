@@ -85,6 +85,10 @@ class ToolInstance(Base):
         String(20), nullable=True,
         comment="Data connector subtype: sql | api"
     )
+    mcp_connection_mode: Mapped[str] = mapped_column(
+        String(20), nullable=False, server_default='adapter',
+        comment="MCP connection mode: adapter (platform shim + broker) | direct (native external MCP server)"
+    )
     placement: Mapped[str] = mapped_column(
         String(20), nullable=False, server_default='remote',
         comment="Operational model: local | remote"
@@ -144,6 +148,10 @@ class ToolInstance(Base):
         CheckConstraint(
             "connector_subtype IS NULL OR connector_subtype IN ('sql', 'api')",
             name="ck_connector_subtype"
+        ),
+        CheckConstraint(
+            "mcp_connection_mode IN ('adapter', 'direct')",
+            name="ck_mcp_connection_mode"
         ),
         CheckConstraint(
             "placement IN ('local', 'remote')",

@@ -1,6 +1,8 @@
 """Unit tests for health check adapters."""
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -34,20 +36,18 @@ class TestMCPHealthAdapter:
     async def test_probe_success(self, adapter, mcp_instance):
         """Test successful MCP probe."""
         with patch('app.services.health.adapters.mcp_initialize') as mock_init:
-            mock_init.return_value = {
-                "protocol_version": "2024-11-05",
-                "capabilities": {"tools": {}},
-                "server_info": {"name": "test-server"}
-            }
-            
+            # mcp_initialize returns the MCP session id on success.
+            mock_init.return_value = "sess-abc123"
+
             result = await adapter.probe(mcp_instance)
-            
+
             assert result.status == HealthStatus.HEALTHY
             assert result.latency_ms is not None
-            assert result.details["protocol_version"] == "2024-11-05"
+            assert result.details["mcp_session_id_prefix"] == "sess-abc"
             mock_init.assert_called_once_with(
-                base_url=mcp_instance.url,
-                timeout=10.0
+                provider_url=mcp_instance.url,
+                timeout_s=10,
+                auth_headers=None,
             )
     
     @pytest.mark.asyncio
@@ -62,12 +62,13 @@ class TestMCPHealthAdapter:
     
     @pytest.mark.asyncio
     async def test_probe_invalid_response(self, adapter, mcp_instance):
-        """Test MCP probe with invalid response."""
+        """Test MCP probe with an empty/invalid session response."""
         with patch('app.services.health.adapters.mcp_initialize') as mock_init:
-            mock_init.return_value = {"invalid": "response"}
-            
+            # A falsy session id means the server did not establish a session.
+            mock_init.return_value = ""
+
             result = await adapter.probe(mcp_instance)
-            
+
             assert result.status == HealthStatus.UNHEALTHY
             assert "Invalid response" in result.error
     
@@ -81,6 +82,75 @@ class TestMCPHealthAdapter:
             
             assert result.status == HealthStatus.UNHEALTHY
             assert "Connection failed" in result.error
+
+    @pytest.fixture
+    def direct_mcp_instance(self):
+        instance = MagicMock(spec=ToolInstance)
+        instance.id = uuid4()
+        instance.slug = "dcplaner-mcp"
+        instance.url = "http://dcplaner:8005/api/v1/mcp"
+        instance.mcp_connection_mode = "direct"
+        return instance
+
+    @pytest.mark.asyncio
+    async def test_probe_direct_mode_attaches_transport_auth(self, direct_mcp_instance):
+        """Direct-mode providers send the static credential as Authorization."""
+        from app.services.credential_service import DecryptedCredentials
+
+        adapter = MCPHealthAdapter(session=MagicMock())
+        with patch('app.services.health.adapters.CredentialService') as mock_cs, \
+             patch('app.services.health.adapters.mcp_initialize') as mock_init:
+            mock_cs.return_value.resolve_credentials = AsyncMock(
+                return_value=DecryptedCredentials(
+                    auth_type="bearer",
+                    payload={"access_token": "static-bearer"},
+                    credential_id=uuid4(),
+                    owner_type="platform",
+                )
+            )
+            mock_init.return_value = "sess-1"
+
+            result = await adapter.probe(direct_mcp_instance)
+
+            assert result.status == HealthStatus.HEALTHY
+            mock_init.assert_called_once_with(
+                provider_url=direct_mcp_instance.url,
+                timeout_s=10,
+                auth_headers={"Authorization": "Bearer static-bearer"},
+            )
+
+    @pytest.mark.asyncio
+    async def test_probe_direct_mode_without_session_sends_no_auth(self, direct_mcp_instance):
+        """Without a session the adapter cannot resolve credentials → no auth header."""
+        adapter = MCPHealthAdapter()  # no session
+        with patch('app.services.health.adapters.mcp_initialize') as mock_init:
+            mock_init.return_value = "sess-1"
+
+            result = await adapter.probe(direct_mcp_instance)
+
+            assert result.status == HealthStatus.HEALTHY
+            mock_init.assert_called_once_with(
+                provider_url=direct_mcp_instance.url,
+                timeout_s=10,
+                auth_headers=None,
+            )
+
+    @pytest.mark.asyncio
+    async def test_probe_adapter_mode_sends_no_auth(self, mcp_instance):
+        """Adapter-mode providers never attach transport auth headers."""
+        mcp_instance.mcp_connection_mode = "adapter"
+        adapter = MCPHealthAdapter(session=MagicMock())
+        with patch('app.services.health.adapters.mcp_initialize') as mock_init:
+            mock_init.return_value = "sess-1"
+
+            result = await adapter.probe(mcp_instance)
+
+            assert result.status == HealthStatus.HEALTHY
+            mock_init.assert_called_once_with(
+                provider_url=mcp_instance.url,
+                timeout_s=10,
+                auth_headers=None,
+            )
 
 
 class TestEmbeddingHealthAdapter:

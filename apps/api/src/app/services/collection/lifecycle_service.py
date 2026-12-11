@@ -336,9 +336,15 @@ class CollectionLifecycleService:
         return instance
 
     async def delete_collection(
-        self, slug: str, *, drop_table: bool = True
+        self,
+        slug: str,
+        *,
+        drop_table: bool = True,
+        include_inactive: bool = False,
     ) -> bool:
-        collection = await self.host.get_by_slug(slug)
+        collection = await self.host.get_by_slug(
+            slug, include_inactive=include_inactive
+        )
         if not collection:
             return False
 

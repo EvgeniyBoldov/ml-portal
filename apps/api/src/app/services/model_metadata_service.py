@@ -4,6 +4,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from typing import Optional, Dict, Any, Tuple
+from urllib.parse import urlparse
 import httpx
 from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,14 +58,27 @@ async def _probe_manifest(
     provider_model_name: str | None = None,
 ) -> Tuple[Dict[str, Any], str]:
     normalized = base_url.rstrip("/")
+    parsed = urlparse(base_url)
+    origin = f"{parsed.scheme}://{parsed.netloc}" if parsed.netloc else ""
     health_status = "unavailable"
     health_payload: Dict[str, Any] = {}
     headers = build_model_auth_headers(connector, api_key, extra_config=extra_config)
+    # OpenAI-compatible services usually mount the API under a prefix such as
+    # /v1 while exposing /health at the origin root, so probe both locations.
+    health_candidates: list[str] = []
+    for path in get_healthcheck_paths(connector, extra_config=extra_config):
+        cleaned = path.lstrip("/")
+        candidates = [f"{normalized}/{cleaned}"]
+        if origin and origin != normalized:
+            candidates.append(f"{origin}/{cleaned}")
+        for candidate in candidates:
+            if candidate not in health_candidates:
+                health_candidates.append(candidate)
     async with httpx.AsyncClient(timeout=8.0, verify=outbound_http_verify()) as client:
-        for path in get_healthcheck_paths(connector, extra_config=extra_config):
+        for health_url in health_candidates:
             try:
                 started = time.perf_counter()
-                health = await client.get(f"{normalized}/{path.lstrip('/')}", headers=headers)
+                health = await client.get(health_url, headers=headers)
                 if health.status_code == 200:
                     health_status = "healthy"
                     if health.headers.get("content-type", "").startswith("application/json"):

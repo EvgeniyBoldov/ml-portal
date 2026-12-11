@@ -25,6 +25,7 @@ export interface ToolInstance {
   is_active: boolean;
   health_status?: string;
   access_via_instance_id?: string | null;
+  mcp_connection_mode?: string; // "adapter" | "direct" — only for mcp connectors
   created_at: string;
   updated_at: string;
 }
@@ -57,6 +58,7 @@ export interface ToolInstanceCreate {
   provider_kind?: string | null;
   config?: Record<string, unknown>;
   access_via_instance_id?: string;
+  mcp_connection_mode?: string;
 }
 
 export interface ToolInstanceUpdate {
@@ -70,6 +72,7 @@ export interface ToolInstanceUpdate {
   config?: Record<string, unknown>;
   is_active?: boolean;
   access_via_instance_id?: string | null;
+  mcp_connection_mode?: string;
 }
 
 export interface HealthCheckResult {

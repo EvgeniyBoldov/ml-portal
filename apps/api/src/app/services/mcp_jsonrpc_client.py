@@ -39,6 +39,21 @@ def _mcp_http_verify() -> bool | str:
     return outbound_http_verify()
 
 
+def _mcp_request_headers(
+    auth_headers: Optional[Dict[str, str]] = None,
+    **extra: str,
+) -> Dict[str, str]:
+    """Base JSON-RPC headers plus optional transport auth headers (direct mode)."""
+    headers: Dict[str, str] = {
+        "Content-Type": "application/json",
+        "Accept": MCP_ACCEPT_HEADER,
+        **extra,
+    }
+    if auth_headers:
+        headers.update(auth_headers)
+    return headers
+
+
 def parse_mcp_response(body: str) -> Dict[str, Any]:
     payload = (body or "").strip()
     if not payload:
@@ -76,14 +91,12 @@ async def mcp_initialize(
     *,
     provider_url: str,
     timeout_s: int = 20,
+    auth_headers: Optional[Dict[str, str]] = None,
 ) -> str:
     async with httpx.AsyncClient(timeout=timeout_s, verify=_mcp_http_verify()) as client:
         response = await client.post(
             provider_url,
-            headers={
-                "Content-Type": "application/json",
-                "Accept": MCP_ACCEPT_HEADER,
-            },
+            headers=_mcp_request_headers(auth_headers),
             json={
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -106,15 +119,13 @@ async def mcp_list_tools(
     *,
     provider_url: str,
     timeout_s: int = 30,
+    auth_headers: Optional[Dict[str, str]] = None,
 ) -> list[Dict[str, Any]]:
     """Initialize an MCP session and return the full tools list."""
     async with httpx.AsyncClient(timeout=timeout_s, verify=_mcp_http_verify()) as client:
         init_response = await client.post(
             provider_url,
-            headers={
-                "Content-Type": "application/json",
-                "Accept": MCP_ACCEPT_HEADER,
-            },
+            headers=_mcp_request_headers(auth_headers),
             json={
                 "jsonrpc": "2.0",
                 "id": 1,
@@ -133,11 +144,7 @@ async def mcp_list_tools(
 
         tools_response = await client.post(
             provider_url,
-            headers={
-                "Content-Type": "application/json",
-                "Accept": MCP_ACCEPT_HEADER,
-                "mcp-session-id": session_id,
-            },
+            headers=_mcp_request_headers(auth_headers, **{"mcp-session-id": session_id}),
             json={
                 "jsonrpc": "2.0",
                 "id": 2,
@@ -167,16 +174,18 @@ async def mcp_call_tool(
     tool_name: str,
     arguments: Optional[Dict[str, Any]] = None,
     timeout_s: int = 30,
+    auth_headers: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
+    # Auth header values (direct-mode transport credentials) must never leak
+    # into diagnostics either.
+    _secrets = _mcp_argument_secrets(arguments or {}) + tuple(
+        str(value) for value in (auth_headers or {}).values() if value
+    )
     async with httpx.AsyncClient(timeout=timeout_s, verify=_mcp_http_verify()) as client:
         try:
             response = await client.post(
                 provider_url,
-                headers={
-                    "Content-Type": "application/json",
-                    "Accept": MCP_ACCEPT_HEADER,
-                    "mcp-session-id": session_id,
-                },
+                headers=_mcp_request_headers(auth_headers, **{"mcp-session-id": session_id}),
                 json={
                     "jsonrpc": "2.0",
                     "id": 2,
@@ -211,7 +220,7 @@ async def mcp_call_tool(
                 503: MCPFailureCategory.AVAILABILITY,
                 504: MCPFailureCategory.AVAILABILITY,
             }.get(response.status_code, MCPFailureCategory.UNKNOWN)
-            secrets = _mcp_argument_secrets(arguments or {})
+            secrets = _secrets
             try:
                 source_details: Any = json.loads(response.content[:24000])
             except (ValueError, UnicodeDecodeError):
@@ -242,7 +251,7 @@ async def mcp_call_tool(
             raise MCPCallFailure(failure) from exc
         if payload.get("error"):
             error = payload["error"] if isinstance(payload["error"], dict) else {}
-            secrets = _mcp_argument_secrets(arguments or {})
+            secrets = _secrets
             failure = normalize_failure(error.get("data"), secrets=secrets)
             if failure is None:
                 category = MCPFailureCategory.INPUT if error.get("code") == -32602 else MCPFailureCategory.UNKNOWN
@@ -262,15 +271,15 @@ async def mcp_call_tool(
                 category=MCPFailureCategory.UNKNOWN,
                 code="missing_result",
                 message="MCP tools/call response has no result object",
-                details=safe_diagnostic(payload, secrets=_mcp_argument_secrets(arguments or {})),
+                details=safe_diagnostic(payload, secrets=_secrets),
                 stage="tools_call",
                 user_message=public_user_message(MCPFailureCategory.UNKNOWN),
             ).bounded_dump())
         if result.get("isError"):
             meta = result.get("_meta") if isinstance(result.get("_meta"), dict) else {}
-            failure = normalize_failure(meta.get("portal.failure"), secrets=_mcp_argument_secrets(arguments or {}))
+            failure = normalize_failure(meta.get("portal.failure"), secrets=_secrets)
             if failure is None:
-                content = safe_diagnostic(result.get("content"), secrets=_mcp_argument_secrets(arguments or {}))
+                content = safe_diagnostic(result.get("content"), secrets=_secrets)
                 message = "\n".join(
                     str(item.get("text")) for item in content
                     if isinstance(item, dict) and isinstance(item.get("text"), str)
@@ -280,12 +289,12 @@ async def mcp_call_tool(
                     category=MCPFailureCategory.UNKNOWN,
                     code="tool_error",
                     message=message,
-                    details=safe_diagnostic(result, secrets=_mcp_argument_secrets(arguments or {})),
+                    details=safe_diagnostic(result, secrets=_secrets),
                     user_message=public_user_message(MCPFailureCategory.UNKNOWN),
                 ).bounded_dump()
-            result["content"] = safe_diagnostic(result.get("content"), secrets=_mcp_argument_secrets(arguments or {}))
+            result["content"] = safe_diagnostic(result.get("content"), secrets=_secrets)
             if "structuredContent" in result:
-                result["structuredContent"] = safe_diagnostic(result["structuredContent"], secrets=_mcp_argument_secrets(arguments or {}))
+                result["structuredContent"] = safe_diagnostic(result["structuredContent"], secrets=_secrets)
             result["_meta"] = {**meta, "portal.failure": failure}
         return result
 

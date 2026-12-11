@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.exceptions import (
     ToolInstanceNotFoundError,
     LocalInstanceProtectedError,
+    ProtectedError,
     AppError as ToolInstanceError,
 )
 from app.core.logging import get_logger
@@ -190,6 +191,7 @@ class ToolInstanceService:
         provider_kind: Optional[str] = None,
         access_via_instance_id: Optional[UUID] = None,
         allow_local: bool = False,
+        mcp_connection_mode: Optional[str] = None,
     ) -> ToolInstance:
         """Create a new tool instance."""
         self._validate_slug(slug)
@@ -201,6 +203,8 @@ class ToolInstanceService:
             connector_subtype=connector_subtype,
             legacy_domain=domain,
         )
+        if mcp_connection_mode is not None and connector_type != "mcp":
+            raise ToolInstanceError("mcp_connection_mode is allowed only for mcp connectors")
         instance_kind = ToolInstanceValidationService.derive_instance_kind(connector_type)
         self._validate_classification(instance_kind, placement)
 
@@ -270,6 +274,7 @@ class ToolInstanceService:
             config=normalized_config,
             access_via_instance_id=access_via_instance_id,
             is_active=True,
+            mcp_connection_mode=(mcp_connection_mode or "adapter") if connector_type == "mcp" else "adapter",
         )
 
         return await self.repo.create(instance)
@@ -295,6 +300,7 @@ class ToolInstanceService:
         provider_kind: Optional[str] = None,
         is_active: Optional[bool] = None,
         access_via_instance_id: Any = _UNSET,
+        mcp_connection_mode: Any = _UNSET,
     ) -> ToolInstance:
         """Update tool instance."""
         instance = await self.get_instance(instance_id)
@@ -350,6 +356,8 @@ class ToolInstanceService:
             access_via_instance_id=next_access_via,
             current_instance_id=instance.id,
         )
+        if mcp_connection_mode is not _UNSET and next_connector_type != "mcp":
+            raise ToolInstanceError("mcp_connection_mode is allowed only for mcp connectors")
 
         next_config: Dict[str, Any] = dict(config if config is not None else (instance.config or {}))
         if provider_kind is not None:
@@ -402,6 +410,8 @@ class ToolInstanceService:
             instance.domain = next_domain
         if access_via_instance_id is not _UNSET:
             instance.access_via_instance_id = access_via_instance_id
+        if mcp_connection_mode is not _UNSET:
+            instance.mcp_connection_mode = mcp_connection_mode
 
         instance.updated_at = datetime.now(timezone.utc)
         await self.session.flush()
@@ -419,6 +429,34 @@ class ToolInstanceService:
             raise LocalInstanceProtectedError(
                 "System-managed instances are managed by platform internals and cannot be deleted manually"
             )
+        # collections.data_instance_id is a RESTRICT foreign key: deleting an
+        # instance still bound to collections would surface as a raw
+        # IntegrityError (HTTP 500). Fail fast with a 409 naming the blockers.
+        from sqlalchemy import select
+
+        blocking_slugs = (
+            await self.session.execute(
+                select(Collection.slug).where(Collection.data_instance_id == instance.id)
+            )
+        ).scalars().all()
+        if blocking_slugs:
+            raise ProtectedError(
+                f"Tool instance '{instance.slug}' is still bound to collection(s): "
+                f"{', '.join(sorted(blocking_slugs))}. Delete or rebind those collections first."
+            )
+        # A deleted MCP provider can never rescan its tools, so drop the
+        # provider's discovered tools here. The model declares an
+        # ON DELETE CASCADE FK, but the constraint is absent from the live
+        # schema (migration drift), so orphans would otherwise linger; the
+        # rescan cleanup also skips tools that carry a risk_level.
+        from sqlalchemy import delete
+        from app.models.discovered_tool import DiscoveredTool
+
+        await self.session.execute(
+            delete(DiscoveredTool).where(
+                DiscoveredTool.provider_instance_id == instance.id
+            )
+        )
         await self.repo.delete(instance)
     
     async def _invalidate_discovered_tools(self, instance_id: UUID) -> None:

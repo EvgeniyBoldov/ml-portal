@@ -945,7 +945,9 @@ async def test_hard_delete_collection_unbinds_agents_and_drops_table(monkeypatch
     assert not any(a is agent_without_binding for a in session.added)
     assert not any(a is agent_empty for a in session.added)
     remove_resource.assert_awaited_once_with(resource_type="instance", resource_id=coll_id)
-    delete_collection.assert_awaited_once_with("marketing", drop_table=True)
+    delete_collection.assert_awaited_once_with(
+        "marketing", drop_table=True, include_inactive=True
+    )
     assert report.details == {"table_dropped": True}
     assert report.rbac_rules_removed == 4
     assert report.lifecycle_status == "deleted"

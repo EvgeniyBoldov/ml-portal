@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
@@ -24,6 +25,12 @@ from app.core.config import (
 )
 from app.core.http.tls import outbound_http_verify
 from app.services.mcp_credential_broker_service import MCPCredentialBrokerService
+from app.services.mcp_direct_auth import (
+    MCP_CONNECTION_MODE_DIRECT,
+    auth_header_secret_values,
+    run_credential_headers,
+    transport_auth_headers,
+)
 from app.services.mcp_jsonrpc_client import parse_mcp_response as _parse_mcp_response_body
 from portal_mcp_contract import MCPFailure, MCPFailureCategory, MCPFailureKind, is_sensitive_key, normalize_failure, public_user_message, safe_diagnostic
 from app.runtime.events import OrchestrationPhase, RuntimeEvent, RuntimeEventType
@@ -83,6 +90,14 @@ class _UnifiedToolCall:
     name: str
     arguments: Dict[str, Any]
     target: ProviderExecutionTarget
+    # Transport authentication headers for direct-mode MCP providers
+    # (Authorization + per-run named headers). Empty for local/adapter calls.
+    auth_headers: Dict[str, str] = field(default_factory=dict)
+
+
+def _unified_call_secrets(call: "_UnifiedToolCall") -> tuple[str, ...]:
+    """Argument secrets plus direct-mode auth header values (never log them)."""
+    return _mcp_call_secrets(call.arguments) + auth_header_secret_values(call.auth_headers)
 
 
 class MissingOperationCredentialsError(ValueError):
@@ -211,8 +226,12 @@ class DirectOperationExecutor:
                 )
 
         if target.provider_type == "mcp":
+            is_direct_mcp = target.mcp_connection_mode == MCP_CONNECTION_MODE_DIRECT
             try:
-                merged_args = self._merge_mcp_args(target, operation_call.arguments, ctx, binding=binding)
+                if is_direct_mcp:
+                    merged_args = self._merge_direct_mcp_args(target, operation_call.arguments, ctx)
+                else:
+                    merged_args = self._merge_mcp_args(target, operation_call.arguments, ctx, binding=binding)
             except MissingOperationCredentialsError as exc:
                 logger.warning(
                     "runtime_mcp_tool_call_blocked_missing_credentials run_id=%s call_id=%s "
@@ -259,10 +278,28 @@ class DirectOperationExecutor:
                     self._mcp_allow_raw_credential_fallback,
                 )
                 return ToolResult.fail(str(exc))
+            auth_headers: Dict[str, str] = {}
+            if is_direct_mcp:
+                try:
+                    auth_headers = await self._build_direct_auth_headers(target, ctx)
+                except ValueError as exc:
+                    # Secret-free message from the auth-header mapping; fail
+                    # before any upstream request is sent.
+                    logger.warning(
+                        "runtime_mcp_direct_auth_failed run_id=%s call_id=%s operation=%s "
+                        "provider=%s error_type=%s",
+                        run_id,
+                        call_id,
+                        target.operation_slug,
+                        target.provider_instance_slug or "-",
+                        type(exc).__name__,
+                    )
+                    return ToolResult.fail(str(exc))
             call = _UnifiedToolCall(
                 name=target.mcp_tool_name or "",
                 arguments=merged_args,
                 target=target,
+                auth_headers=auth_headers,
             )
             return await self._execute_unified_call(call, ctx)
 
@@ -311,7 +348,7 @@ class DirectOperationExecutor:
             if isinstance(exc, RuntimeExecutionGuardError):
                 raise
             cause_type, cause_errno, cause_reason = _safe_transport_cause(exc)
-            cause_reason = str(safe_diagnostic(cause_reason, secrets=_mcp_call_secrets(call.arguments)))
+            cause_reason = str(safe_diagnostic(cause_reason, secrets=_unified_call_secrets(call)))
             logger.warning(
                 "runtime_mcp_tool_call_failed run_id=%s call_id=%s operation=%s mcp_tool=%s "
                 "provider=%s data_instance_id=%s error_type=%s http_status=%s "
@@ -344,7 +381,7 @@ class DirectOperationExecutor:
                         504: MCPFailureCategory.AVAILABILITY,
                     }.get(status_code, MCPFailureCategory.UNKNOWN)
                 cause_type, cause_errno, cause_reason = _safe_transport_cause(exc)
-                secrets = _mcp_call_secrets(call.arguments)
+                secrets = _unified_call_secrets(call)
                 failure = MCPFailure(
                     kind=(MCPFailureKind.HTTP if status_code else
                           MCPFailureKind.PROTOCOL if isinstance(exc, ValueError) else MCPFailureKind.TRANSPORT),
@@ -365,7 +402,7 @@ class DirectOperationExecutor:
             failure = MCPFailure.model_validate(failure).bounded_dump()
             return ToolResult.fail(failure["user_message"], mcp_failure=failure, user_message=failure["user_message"])
         result = self._tool_result_from_payload(
-            payload, secrets=_mcp_call_secrets(call.arguments),
+            payload, secrets=_unified_call_secrets(call),
             source_tool=call.name if target.provider_type == "mcp" else "",
         )
         logger.info(
@@ -426,7 +463,8 @@ class DirectOperationExecutor:
         )
         session_id = await self._mcp_initialize(
             provider_url, timeout_s=timeout, request_id=request_id,
-            secrets=_mcp_call_secrets(call.arguments),
+            secrets=_unified_call_secrets(call),
+            auth_headers=call.auth_headers or None,
         )
         payload = {
             "jsonrpc": "2.0",
@@ -443,6 +481,10 @@ class DirectOperationExecutor:
             "Accept": "application/json, text/event-stream",
             "mcp-session-id": session_id,
         }
+        if call.auth_headers:
+            # Direct-mode transport auth (Authorization + per-run headers)
+            # must be present on every request, not just initialize.
+            headers.update(call.auth_headers)
         headers["x-portal-request-id"] = request_id
         instance_context = call.arguments.get("instance_context")
         instance_context = instance_context if isinstance(instance_context, dict) else {}
@@ -481,7 +523,10 @@ class DirectOperationExecutor:
         if response.status_code in {400, 401, 403, 410}:
             # The result of a tools/call request must never be replayed
             # implicitly. Reinitialize only before a future operation.
-            self._mcp_sessions.pop(provider_url, None)
+            self._mcp_sessions.pop(
+                self._mcp_session_cache_key(provider_url, call.auth_headers or None),
+                None,
+            )
         if response.status_code >= 400:
             logger.warning(
                 "runtime_mcp_http_response_error request_id=%s stage=tools_call provider=%s target=%s "
@@ -507,7 +552,7 @@ class DirectOperationExecutor:
                 source_diagnostic = response_body.decode("utf-8", errors="replace")
             if len(response.content) > len(response_body):
                 source_diagnostic = {"body": source_diagnostic, "_truncated": True}
-            secrets = _mcp_call_secrets(call.arguments)
+            secrets = _unified_call_secrets(call)
             error = ValueError(_mcp_user_message(category))
             error.mcp_failure = MCPFailure(
                 kind=MCPFailureKind.HTTP,
@@ -546,7 +591,7 @@ class DirectOperationExecutor:
             attempts,
             rpc_error.get("code", "-") if rpc_error and isinstance(rpc_error.get("code"), int) and not isinstance(rpc_error.get("code"), bool) else "invalid_code" if rpc_error else "-",
         )
-        return self._mcp_tool_result_or_raise(data, secrets=_mcp_call_secrets(call.arguments))
+        return self._mcp_tool_result_or_raise(data, secrets=_unified_call_secrets(call))
 
     @staticmethod
     def _mcp_tool_result_or_raise(
@@ -788,6 +833,109 @@ class DirectOperationExecutor:
         return merged_args
 
     @staticmethod
+    def _merge_direct_mcp_args(
+        target: ProviderExecutionTarget,
+        args: Dict[str, Any],
+        ctx: ToolContext,
+    ) -> Dict[str, Any]:
+        """Prepare arguments for a direct-mode (native external) MCP provider.
+
+        There is no instance_context / credential broker injection: the
+        provider authenticates over HTTP transport (see
+        ``_build_direct_auth_headers``). Native servers commonly enforce
+        ``additionalProperties: false``, so platform routing fields injected
+        into the prompt contract (collection_slug) and internal runtime
+        fields must never reach the provider.
+        """
+        merged_args = dict(args)
+        run_id = str(ctx.extra.get("run_id") or ctx.extra.get("runtime_run_id") or "-")
+        call_id = str(ctx.extra.get("runtime_active_tool_call_id") or "-")
+        stripped_internal = [
+            key for key in ("instance_context", "credential_access", "credentials", "auth_type")
+            if key in merged_args
+        ]
+        for key in ("collection_slug", "collection_id", *stripped_internal):
+            merged_args.pop(key, None)
+        if stripped_internal:
+            logger.warning(
+                "runtime_mcp_direct_untrusted_arguments_sanitized run_id=%s call_id=%s "
+                "operation=%s provider=%s stripped=%s",
+                run_id,
+                call_id,
+                target.operation_slug,
+                target.provider_instance_slug or "-",
+                ",".join(stripped_internal),
+            )
+        return merged_args
+
+    async def _build_direct_auth_headers(
+        self,
+        target: ProviderExecutionTarget,
+        ctx: ToolContext,
+    ) -> Dict[str, str]:
+        """Assemble transport authentication headers for a direct MCP provider.
+
+        Two independent layers:
+        1. Static provider credential resolved from the provider instance
+           (platform-owned by default) and delivered as ``Authorization`` on
+           every request;
+        2. Per-run header credentials from A2A run-scoped overrides, matched
+           by provider slug (e.g. dcplaner's per-chat ``X-Action-Token``).
+           The header name comes from the credential payload, so every direct
+           provider can define its own per-chat header without code changes.
+
+        Raises ``ValueError`` with a secret-free message on malformed run
+        overrides; missing provider credentials only log a warning and let
+        the provider's own 401 surface through the normal failure path.
+        """
+        headers: Dict[str, str] = {}
+        provider_instance_id = str(target.provider_instance_id or "").strip()
+        if provider_instance_id:
+            from app.services.credential_service import CredentialService
+
+            session_factory = ctx.get_runtime_deps().session_factory
+            if session_factory is None:
+                from app.core.db import get_session_factory
+
+                session_factory = get_session_factory()
+            try:
+                async with session_factory() as session:
+                    cred_service = CredentialService(session)
+                    decrypted = await cred_service.resolve_credentials(
+                        instance_id=uuid.UUID(provider_instance_id),
+                        strategy="PLATFORM_FIRST",
+                        user_id=ctx.user_id,
+                        tenant_id=ctx.tenant_id,
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "runtime_mcp_direct_transport_credential_lookup_failed "
+                    "operation=%s provider_instance_id=%s error_type=%s",
+                    target.operation_slug,
+                    provider_instance_id,
+                    type(exc).__name__,
+                )
+            else:
+                if decrypted is not None:
+                    headers.update(transport_auth_headers(decrypted.auth_type, decrypted.payload))
+                else:
+                    logger.warning(
+                        "runtime_mcp_direct_transport_credential_missing "
+                        "operation=%s provider=%s provider_instance_id=%s",
+                        target.operation_slug,
+                        target.provider_instance_slug or "-",
+                        provider_instance_id,
+                    )
+
+        provider_slug = str(target.provider_instance_slug or "").strip()
+        if provider_slug:
+            overrides = ctx.extra.get("run_credential_overrides") or {}
+            override = overrides.get(provider_slug)
+            if override is not None:
+                headers.update(run_credential_headers(override.auth_type, override.payload))
+        return headers
+
+    @staticmethod
     def _resolve_target_binding(
         operation_slug: str,
         ctx: ToolContext,
@@ -858,29 +1006,72 @@ class DirectOperationExecutor:
             "expires_at": access_ctx.expires_at,
         }
 
+    @staticmethod
+    def _mcp_session_cache_key(provider_url: str, auth_headers: Optional[Dict[str, str]]) -> str:
+        """Session cache key isolated per transport auth identity.
+
+        The MCP session is provider-side state: direct-mode providers bind
+        the transport auth (e.g. dcplaner's per-chat X-Action-Token) to the
+        session at initialize time. Auth identity is therefore the correct
+        isolation axis:
+
+        - Different auth headers must never share a session, or one chat's
+          token binding would leak into another chat's operations — hence
+          the sha256 digest of the sorted headers.
+        - Equal auth headers may share a session, and that is the correct
+          mapping: the token IS the chat identity upstream, so same-token
+          chats are indistinguishable to the provider even with separate
+          sessions. The cache holds only (session_id, expiry) — no per-chat
+          state — and 400/401/403/410 evicts the key so each chat
+          re-initializes on its own.
+
+        Deliberately not key inputs:
+
+        - MCP ``session_id``: assigned by the server in the initialize
+          response; it is the cached value, not an input to the lookup.
+        - ``chat_id``/``run_id``: redundant when tokens are equal (the
+          provider still sees one identity) and risky — a provider allowing
+          one active session per identity would make per-chat sessions
+          invalidate each other (re-init ping-pong); ``chat_id`` may also
+          be absent in non-chat runs.
+
+        Adapter mode has no per-chat transport auth (broker credentials
+        travel in arguments), so it keeps the plain URL key.
+        """
+        if not auth_headers:
+            return provider_url
+        digest = hashlib.sha256(
+            json.dumps(auth_headers, sort_keys=True).encode("utf-8")
+        ).hexdigest()[:16]
+        return f"{provider_url}#auth={digest}"
+
     async def _mcp_initialize(
         self, provider_url: str, timeout_s: Optional[int], request_id: str = "",
         secrets: tuple[str, ...] = (),
+        auth_headers: Optional[Dict[str, str]] = None,
     ) -> str:
+        cache_key = self._mcp_session_cache_key(provider_url, auth_headers)
         now = time.monotonic()
-        cached = self._mcp_sessions.get(provider_url)
+        cached = self._mcp_sessions.get(cache_key)
         if cached and cached[1] > now:
             return cached[0]
 
         async with self._mcp_session_lock:
-            cached = self._mcp_sessions.get(provider_url)
+            cached = self._mcp_sessions.get(cache_key)
             if cached and cached[1] > time.monotonic():
                 return cached[0]
 
             session_id = await self._mcp_initialize_fresh(
                 provider_url, timeout_s, request_id=request_id, secrets=secrets,
+                auth_headers=auth_headers,
             )
-            self._mcp_sessions[provider_url] = (session_id, time.monotonic() + self._mcp_session_ttl_s)
+            self._mcp_sessions[cache_key] = (session_id, time.monotonic() + self._mcp_session_ttl_s)
             return session_id
 
     async def _mcp_initialize_fresh(
         self, provider_url: str, timeout_s: Optional[int], request_id: str = "",
         secrets: tuple[str, ...] = (),
+        auth_headers: Optional[Dict[str, str]] = None,
     ) -> str:
         payload = {
             "jsonrpc": "2.0",
@@ -897,6 +1088,9 @@ class DirectOperationExecutor:
             "Accept": "application/json, text/event-stream",
             "x-portal-request-id": request_id or uuid.uuid4().hex,
         }
+        if auth_headers:
+            # Direct-mode providers require transport auth on initialize too.
+            headers.update(auth_headers)
         timeout = timeout_s or 30
         client = await self._get_client(provider_url, timeout)
         try:

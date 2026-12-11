@@ -1,0 +1,11 @@
+# Зависимости CLI-эксперимента chat_bot_experiment.
+#
+# Установка (однократно):
+#   python3 -m venv .venv
+#   .venv/bin/pip install -r requirements.txt
+#
+# Запуск:
+#   .venv/bin/python chat_bot.py
+
+requests==2.31.0
+cryptography==41.0.7

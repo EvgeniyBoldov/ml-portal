@@ -36,6 +36,7 @@ from app.services.agent_service import AgentService
 from app.services.a2a_results import result_payload
 from app.services.a2a_run_token_crypto import decrypt_run_credential
 from app.services.credential_service import CredentialError, CredentialService
+from app.services.mcp_direct_auth import is_direct_mcp_provider, run_credential_headers
 from app.services.run_credential_service import RunCredentialInput, RunCredentialService
 from app.services.durable_runtime_integration_service import (
     DurableRuntimeIntegrationConflict,
@@ -320,6 +321,17 @@ async def _resolve_task_credentials(
             validator.validate_credential_payload(credential.auth_type, payload)
         except CredentialError as exc:
             raise HTTPException(422, f"Invalid task credential for {credential.source_slug!r}: {exc}") from exc
+        if is_direct_mcp_provider(instance):
+            # Direct MCP providers deliver this credential as an arbitrary named
+            # header, so the payload must name a safe header up front. Validating
+            # here (where the error can still be returned to the caller) instead
+            # of only at call time avoids failing a task mid-run.
+            try:
+                run_credential_headers(credential.auth_type, payload)
+            except ValueError as exc:
+                raise HTTPException(
+                    422, f"Invalid task credential for {credential.source_slug!r}: {exc}",
+                ) from exc
         items.append(RunCredentialInput(
             source_slug=credential.source_slug,
             auth_type=credential.auth_type,

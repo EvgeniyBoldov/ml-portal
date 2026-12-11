@@ -6,7 +6,9 @@ import inspect
 
 from app.models.model_registry import Model
 from app.models.tool_instance import ToolInstance
+from app.services.credential_service import CredentialService
 from app.services.health.base import HealthCheckAdapter, HealthProbeResult, HealthStatus
+from app.services.mcp_direct_auth import is_direct_mcp_provider, transport_auth_headers
 from app.services.mcp_jsonrpc_client import mcp_initialize
 from app.adapters.interfaces.embeddings import EmbeddingInterface
 from app.adapters.embeddings import EmbeddingServiceFactory
@@ -19,7 +21,32 @@ logger = get_logger(__name__)
 
 class MCPHealthAdapter(HealthCheckAdapter):
     """Health check adapter for MCP connectors."""
-    
+
+    def __init__(self, session=None):
+        self._session = session
+
+    async def _direct_auth_headers(self, target: ToolInstance) -> dict:
+        """Transport auth headers for a direct-mode MCP provider.
+
+        Health probes are platform-level operations outside any chat run, so
+        only the static provider credential applies here; per-run header
+        credentials are chat-scoped and attached by the runtime executor.
+        """
+        if not is_direct_mcp_provider(target) or self._session is None:
+            return {}
+
+        cred_service = CredentialService(self._session)
+        creds = await cred_service.resolve_credentials(
+            instance_id=target.id, strategy="PLATFORM_FIRST",
+        )
+        if creds is None:
+            logger.warning(
+                "mcp_direct_provider_credential_missing provider=%s provider_instance_id=%s",
+                target.slug, target.id,
+            )
+            return {}
+        return transport_auth_headers(creds.auth_type, creds.payload)
+
     async def probe(self, target: ToolInstance) -> HealthProbeResult:
         """Probe MCP connector using initialize call."""
         if not target.url:
@@ -31,22 +58,23 @@ class MCPHealthAdapter(HealthCheckAdapter):
         start_time = time.time()
         
         try:
-            # Use MCP initialize to check connectivity
-            result = await mcp_initialize(
-                base_url=target.url,
-                timeout=10.0  # 10 second timeout for health check
+            # Use MCP initialize to check connectivity. Direct-mode providers
+            # require transport auth (Authorization) on initialize as well.
+            auth_headers = await self._direct_auth_headers(target)
+            session_id = await mcp_initialize(
+                provider_url=target.url,
+                timeout_s=10,
+                auth_headers=auth_headers or None,
             )
             
             latency_ms = int((time.time() - start_time) * 1000)
             
-            if result.get("protocol_version"):
+            if session_id:
                 return HealthProbeResult(
                     status=HealthStatus.HEALTHY,
                     latency_ms=latency_ms,
                     details={
-                        "protocol_version": result.get("protocol_version"),
-                        "capabilities": result.get("capabilities", {}),
-                        "server_info": result.get("server_info", {})
+                        "mcp_session_id_prefix": str(session_id)[:8],
                     }
                 )
             else:

@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 import pytest
 
+from app.core.exceptions import ProtectedError
 from app.models.tool_instance import ToolInstance, InstanceKind, InstancePlacement
 from app.services.tool_instance_service import (
     ToolInstanceService,
@@ -154,6 +156,78 @@ async def test_delete_local_instance_is_blocked():
 
     with pytest.raises(LocalInstanceProtectedError):
         await service.delete_instance(local_instance.id)
+
+
+@pytest.mark.asyncio
+async def test_delete_instance_bound_to_collection_is_blocked():
+    # collections.data_instance_id is a RESTRICT FK — deleting the instance
+    # while collections still reference it must fail with a 409 naming the
+    # blocking collections, not a raw IntegrityError (HTTP 500).
+    session = MagicMock()
+    session.execute = AsyncMock(return_value=SimpleNamespace(
+        scalars=lambda: SimpleNamespace(all=lambda: ["dcplaner", "tickets"])
+    ))
+    service = ToolInstanceService(session=session)
+    instance = _build_instance(
+        placement=InstancePlacement.REMOTE.value,
+        instance_kind=InstanceKind.DATA.value,
+    )
+    service.get_instance = AsyncMock(return_value=instance)
+    service.repo.delete = AsyncMock()
+
+    with pytest.raises(ProtectedError, match="dcplaner, tickets"):
+        await service.delete_instance(instance.id)
+
+    service.repo.delete.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_delete_unbound_instance_succeeds():
+    session = MagicMock()
+    session.execute = AsyncMock(return_value=SimpleNamespace(
+        scalars=lambda: SimpleNamespace(all=lambda: [])
+    ))
+    service = ToolInstanceService(session=session)
+    instance = _build_instance(
+        placement=InstancePlacement.REMOTE.value,
+        instance_kind=InstanceKind.DATA.value,
+    )
+    service.get_instance = AsyncMock(return_value=instance)
+    service.repo.delete = AsyncMock()
+
+    await service.delete_instance(instance.id)
+
+    service.repo.delete.assert_awaited_once_with(instance)
+
+
+@pytest.mark.asyncio
+async def test_delete_instance_removes_its_discovered_tools():
+    # discovered_tools.provider_instance_id declares an ON DELETE CASCADE FK,
+    # but the constraint is missing from the live schema, so deleting an MCP
+    # provider would orphan its discovered tools (rescan cleanup won't remove
+    # them either, since they carry a risk_level). delete_instance must drop
+    # them explicitly.
+    session = MagicMock()
+    session.execute = AsyncMock(side_effect=[
+        SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [])),
+        SimpleNamespace(rowcount=3),
+    ])
+    service = ToolInstanceService(session=session)
+    instance = _build_instance(
+        placement=InstancePlacement.REMOTE.value,
+        instance_kind=InstanceKind.DATA.value,
+    )
+    service.get_instance = AsyncMock(return_value=instance)
+    service.repo.delete = AsyncMock()
+
+    await service.delete_instance(instance.id)
+
+    # First execute: collection-binding check. Second: discovered-tools delete.
+    assert session.execute.await_count == 2
+    delete_sql = str(session.execute.await_args_list[1].args[0])
+    assert "discovered_tools" in delete_sql
+    assert "provider_instance_id" in delete_sql
+    service.repo.delete.assert_awaited_once_with(instance)
 
 
 @pytest.mark.asyncio

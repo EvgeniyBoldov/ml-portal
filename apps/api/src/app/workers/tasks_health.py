@@ -92,7 +92,7 @@ def probe_mcp_connectors(self: Task) -> Dict[str, Any]:
                 engine = HealthCheckEngine(session)
                 engine.register_adapter(
                     "mcp_connector", 
-                    MCPHealthAdapter(), 
+                    MCPHealthAdapter(session), 
                     BACKOFF_POLICY_1M
                 )
                 
