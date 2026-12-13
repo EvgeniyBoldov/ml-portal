@@ -12,12 +12,20 @@ from app.agents.runtime.rerank_client import RerankScoredIndex
 @pytest.mark.asyncio
 async def test_doc_search_returns_direct_data_only_after_file_references_commit(monkeypatch):
     import app.agents.builtins.collection_doc_search as module
+
+    async def run_mock_embedding(function, *args):
+        return function(*args)
+
+    monkeypatch.setattr(module, "asyncio", SimpleNamespace(to_thread=run_mock_embedding))
     tenant, source, reference = uuid4(), uuid4(), uuid4()
+    other_tenant, stale_source, current_row, stale_row = uuid4(), uuid4(), uuid4(), uuid4()
     session = AsyncMock()
     session.__aenter__.return_value = session
     result = Mock()
-    result.scalars.return_value.all.return_value = [SimpleNamespace(source_id=source, id=uuid4())]
-    session.execute.return_value = result
+    result.all.return_value = [SimpleNamespace(
+        source_id=source, id=uuid4(), tenant_id=other_tenant, collection_row_id=current_row,
+    )]
+    session.scalars.return_value = result
     monkeypatch.setattr('app.core.db.get_session_factory', lambda: lambda: session)
     collection = SimpleNamespace(id=uuid4(), tenant_id=tenant, slug='reglament', collection_type='document',
                                  qdrant_collection_name='reglament', fields=[])
@@ -46,16 +54,23 @@ async def test_doc_search_returns_direct_data_only_after_file_references_commit(
     monkeypatch.setattr('app.services.vector_index_service.VectorIndexService', _VectorIndexes)
     monkeypatch.setattr('app.services.collection.vector_lifecycle.CollectionVectorLifecycleService', lambda _: SimpleNamespace(resolve_target_vector_models=AsyncMock(return_value=['emb'])))
     store = SimpleNamespace(collection_exists=AsyncMock(return_value=True), search=AsyncMock(return_value=[
-        {'id': 'hit', 'score': 0.9, 'payload': {'source_id': str(source), 'chunk_id': 'chunk', 'text': 'Backup before changes'}}]))
+        {'id': 'stale', 'score': 0.99, 'payload': {'source_id': str(stale_source), 'text': 'Removed document'}},
+        {'id': 'malformed', 'score': 0.95, 'payload': {'source_id': 'invalid', 'text': 'Invalid document'}},
+        {'id': 'hit', 'score': 0.9, 'payload': {
+            'source_id': str(source), 'chunk_id': 'chunk', 'text': 'Backup before changes', 'row_id': str(stale_row),
+        }},
+    ]))
     monkeypatch.setattr('app.adapters.impl.qdrant.QdrantVectorStore', lambda: store)
     monkeypatch.setattr('app.services.embedding_model_config_service.EmbeddingModelConfigService.ensure_registered', AsyncMock())
-    monkeypatch.setattr('app.agents.runtime.rerank_client.rerank_scores', AsyncMock(return_value=[RerankScoredIndex(index=0, score=0.8)]))
+    rerank = AsyncMock(return_value=[RerankScoredIndex(index=0, score=0.8)])
+    monkeypatch.setattr('app.agents.runtime.rerank_client.rerank_scores', rerank)
     register = AsyncMock(return_value=SimpleNamespace(id=reference))
     monkeypatch.setattr(module, 'ChatArtifactReferenceService', lambda _: SimpleNamespace(
         register=register, manifest=lambda reference: {'artifact_id': str(reference.id)}))
     tool = CollectionDocSearchTool()
     monkeypatch.setattr(tool, '_get_source_names', AsyncMock(return_value={str(source): 'Regulation'}))
-    monkeypatch.setattr(tool, '_get_row_metadata', AsyncMock(return_value={}))
+    row_metadata = AsyncMock(return_value={})
+    monkeypatch.setattr(tool, '_get_row_metadata', row_metadata)
     out = await tool.v1_0_0(ToolContext(user_id=uuid4(), tenant_id=tenant, chat_id=uuid4()),
                             {'collection_slug': 'reglament', 'query': 'backup', 'k': 5})
     assert out.success, out.error
@@ -63,3 +78,15 @@ async def test_doc_search_returns_direct_data_only_after_file_references_commit(
     assert out.data['hits'][0]['artifact_id'] == str(reference)
     register.assert_awaited_once()
     session.commit.assert_awaited_once()
+    assert out.data["total"] == 1
+    assert out.data["hits"][0]["text"] == "Backup before changes"
+    assert rerank.await_args.kwargs["documents"] == ["Backup before changes"]
+    row_metadata.assert_awaited_once_with(session, collection, [str(current_row)])
+
+    statement = session.scalars.await_args.args[0]
+    sql = str(statement)
+    assert "JOIN ragdocuments ON ragdocuments.id = document_collection_memberships.source_id" in sql
+    assert "document_collection_memberships.collection_id =" in sql
+    assert "ragdocuments.status !=" in sql
+    assert "archived" in statement.compile().params.values()
+    assert "tenant_id" not in sql.split("WHERE", 1)[1]

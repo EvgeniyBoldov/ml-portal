@@ -16,6 +16,7 @@ from app.agents.context import ToolContext, ToolResult
 from app.agents.handlers.versioned_tool import VersionedTool, register_tool, tool_version
 from app.core.logging import get_logger
 from app.services.chat_artifact_reference_service import ArtifactTarget, ChatArtifactReferenceService
+from app.models.rag import DocumentStatus, RAGDocument
 from app.models.rag_ingest import DocumentCollectionMembership
 
 logger = get_logger(__name__)
@@ -256,6 +257,34 @@ class CollectionDocSearchTool(VersionedTool):
                     filters_applied=bool(filters),
                 )
 
+                candidate_ids = set()
+                candidates = []
+                for hit in results:
+                    payload = hit["payload"]
+                    try:
+                        source_id = uuid.UUID(str(payload.get("source_id")))
+                    except ValueError:
+                        continue
+                    candidate_ids.add(source_id)
+                    payload["source_id"] = str(source_id)
+                    candidates.append(hit)
+
+                membership_map = {}
+                if candidate_ids:
+                    memberships = await session.scalars(
+                        select(DocumentCollectionMembership)
+                        .join(RAGDocument, RAGDocument.id == DocumentCollectionMembership.source_id)
+                        .where(
+                            DocumentCollectionMembership.collection_id == collection.id,
+                            DocumentCollectionMembership.source_id.in_(candidate_ids),
+                            RAGDocument.status != DocumentStatus.ARCHIVED.value,
+                        )
+                    )
+                    membership_map = {str(item.source_id): item for item in memberships.all()}
+
+                # The collection's current membership governs visibility even
+                # when Qdrant still holds points for old memberships.
+                results = [hit for hit in candidates if hit["payload"]["source_id"] in membership_map]
                 if not results:
                     log.info("No results found")
                     return ToolResult.ok(
@@ -296,22 +325,12 @@ class CollectionDocSearchTool(VersionedTool):
                     {h["payload"].get("source_id") for h in sorted_hits if h.get("payload", {}).get("source_id")}
                 )
                 source_names = await self._get_source_names(session, source_ids)
-                membership_map: dict[str, Any] = {}
-                if source_ids and ctx.chat_id:
-                    membership_rows = (
-                        await session.execute(
-                            select(DocumentCollectionMembership).where(
-                                DocumentCollectionMembership.collection_id == collection.id,
-                                DocumentCollectionMembership.source_id.in_([uuid.UUID(sid) for sid in source_ids]),
-                            )
-                        )
-                    ).scalars().all()
-                    membership_map = {str(item.source_id): item for item in membership_rows}
-
-                # 8. Enrich with collection metadata from dynamic table
-                row_ids = list(
-                    {h["payload"].get("row_id") for h in sorted_hits if h.get("payload", {}).get("row_id")}
-                )
+                # Read collection metadata through the current membership.
+                row_ids = list({
+                    str(membership.collection_row_id)
+                    for source_id in source_ids
+                    if (membership := membership_map[source_id]).collection_row_id is not None
+                })
                 row_meta = await self._get_row_metadata(session, collection, row_ids)
 
                 # 9. Format response
@@ -320,7 +339,8 @@ class CollectionDocSearchTool(VersionedTool):
                 for hit in sorted_hits:
                     payload = hit.get("payload", {})
                     source_id = payload.get("source_id", "")
-                    row_id = payload.get("row_id")
+                    membership = membership_map[source_id]
+                    row_id = str(membership.collection_row_id) if membership.collection_row_id else None
 
                     text = payload.get("text", "").strip()
                     if len(text) > 500:
@@ -328,26 +348,22 @@ class CollectionDocSearchTool(VersionedTool):
 
                     source_name = source_names.get(source_id, "Без названия")
                     meta = row_meta.get(row_id, {}) if row_id else {}
-                    membership = membership_map.get(str(source_id))
-                    artifact_id = None
-                    artifact = None
-                    if membership and ctx.chat_id:
-                        artifact_service = ChatArtifactReferenceService(session)
-                        reference = await artifact_service.register(
-                            chat_id=ctx.chat_id,
-                            owner_id=ctx.user_id,
-                            target=ArtifactTarget(
-                                kind="collection_document",
-                                target_id=str(membership.id),
-                                collection_id=collection.id,
-                                display_name=source_name,
-                                metadata={"status": "ready", "description": source_name},
-                                source_id=str(source_id),
-                                source_type="rag_document",
-                            ),
-                        )
-                        artifact_id = str(reference.id)
-                        artifact = artifact_service.manifest(reference)
+                    artifact_service = ChatArtifactReferenceService(session)
+                    reference = await artifact_service.register(
+                        chat_id=ctx.chat_id,
+                        owner_id=ctx.user_id,
+                        target=ArtifactTarget(
+                            kind="collection_document",
+                            target_id=str(membership.id),
+                            collection_id=collection.id,
+                            display_name=source_name,
+                            metadata={"status": "ready", "description": source_name},
+                            source_id=source_id,
+                            source_type="rag_document",
+                        ),
+                    )
+                    artifact_id = str(reference.id)
+                    artifact = artifact_service.manifest(reference)
 
                     hit_entry = {
                         "text": text,
@@ -407,7 +423,6 @@ class CollectionDocSearchTool(VersionedTool):
         if not source_ids:
             return {}
         from sqlalchemy import select
-        from app.models.rag import RAGDocument
 
         result = await session.execute(
             select(RAGDocument.id, RAGDocument.name, RAGDocument.title, RAGDocument.filename).where(
