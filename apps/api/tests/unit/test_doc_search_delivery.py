@@ -10,7 +10,8 @@ from app.agents.runtime.rerank_client import RerankScoredIndex
 
 
 @pytest.mark.asyncio
-async def test_doc_search_returns_direct_data_only_after_file_references_commit(monkeypatch):
+@pytest.mark.parametrize("k", [1, 5])
+async def test_doc_search_returns_direct_data_only_after_file_references_commit(monkeypatch, k):
     import app.agents.builtins.collection_doc_search as module
 
     async def run_mock_embedding(function, *args):
@@ -26,6 +27,7 @@ async def test_doc_search_returns_direct_data_only_after_file_references_commit(
         source_id=source, id=uuid4(), tenant_id=other_tenant, collection_row_id=current_row,
     )]
     session.scalars.return_value = result
+    session.execute.return_value = []
     monkeypatch.setattr('app.core.db.get_session_factory', lambda: lambda: session)
     collection = SimpleNamespace(id=uuid4(), tenant_id=tenant, slug='reglament', collection_type='document',
                                  qdrant_collection_name='reglament', fields=[])
@@ -34,7 +36,8 @@ async def test_doc_search_returns_direct_data_only_after_file_references_commit(
         get_model_info=lambda: SimpleNamespace(dimensions=3, max_tokens=8192, provider='test'),
         embed_texts=lambda texts: [[0.1, 0.2, 0.3] for _ in texts],
     )
-    target = SimpleNamespace(model_alias='emb', fingerprint='test-fingerprint', embedding_service=embedding_service)
+    target = SimpleNamespace(model_alias='emb', fingerprint='test-fingerprint', embedding_service=embedding_service,
+                             collection_name='reglament_emb')
 
     class _VectorIndexes:
         def __init__(self, _session):
@@ -53,13 +56,20 @@ async def test_doc_search_returns_direct_data_only_after_file_references_commit(
 
     monkeypatch.setattr('app.services.vector_index_service.VectorIndexService', _VectorIndexes)
     monkeypatch.setattr('app.services.collection.vector_lifecycle.CollectionVectorLifecycleService', lambda _: SimpleNamespace(resolve_target_vector_models=AsyncMock(return_value=['emb'])))
-    store = SimpleNamespace(collection_exists=AsyncMock(return_value=True), search=AsyncMock(return_value=[
+    points = [
         {'id': 'stale', 'score': 0.99, 'payload': {'source_id': str(stale_source), 'text': 'Removed document'}},
+        {'id': 'unpublished', 'score': 0.98, 'payload': {'source_id': str(source), 'rag_publication_id': str(uuid4()),
+                                                        'text': 'Incomplete revision'}},
         {'id': 'malformed', 'score': 0.95, 'payload': {'source_id': 'invalid', 'text': 'Invalid document'}},
         {'id': 'hit', 'score': 0.9, 'payload': {
             'source_id': str(source), 'chunk_id': 'chunk', 'text': 'Backup before changes', 'row_id': str(stale_row),
         }},
-    ]))
+    ]
+
+    async def search(**kwargs):
+        return [point for point in points if point["id"] not in kwargs["excluded_point_ids"]]
+
+    store = SimpleNamespace(collection_exists=AsyncMock(return_value=True), search=AsyncMock(side_effect=search))
     monkeypatch.setattr('app.adapters.impl.qdrant.QdrantVectorStore', lambda: store)
     monkeypatch.setattr('app.services.embedding_model_config_service.EmbeddingModelConfigService.ensure_registered', AsyncMock())
     rerank = AsyncMock(return_value=[RerankScoredIndex(index=0, score=0.8)])
@@ -72,13 +82,16 @@ async def test_doc_search_returns_direct_data_only_after_file_references_commit(
     row_metadata = AsyncMock(return_value={})
     monkeypatch.setattr(tool, '_get_row_metadata', row_metadata)
     out = await tool.v1_0_0(ToolContext(user_id=uuid4(), tenant_id=tenant, chat_id=uuid4()),
-                            {'collection_slug': 'reglament', 'query': 'backup', 'k': 5})
+                            {'collection_slug': 'reglament', 'query': 'backup', 'k': k})
     assert out.success, out.error
     assert out.delivery == 'direct'
     assert out.data['hits'][0]['artifact_id'] == str(reference)
     register.assert_awaited_once()
     session.commit.assert_awaited_once()
     assert out.data["total"] == 1
+    assert store.search.await_count == (2 if k == 1 else 1)
+    if k == 1:
+        assert set(store.search.await_args.kwargs["excluded_point_ids"]) == {"unpublished", "malformed"}
     assert out.data["hits"][0]["text"] == "Backup before changes"
     assert rerank.await_args.kwargs["documents"] == ["Backup before changes"]
     row_metadata.assert_awaited_once_with(session, collection, [str(current_row)])

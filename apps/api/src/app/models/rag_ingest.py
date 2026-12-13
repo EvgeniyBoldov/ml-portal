@@ -250,3 +250,13 @@ class RAGArtifactCleanup(Base):
     attempts = Column(Integer, nullable=False, server_default="0")
     available_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     last_error = Column(Text, nullable=True)
+
+
+class RAGIndexPublication(Base):
+    """The searchable revision per document and physical Qdrant collection."""
+
+    __tablename__ = "rag_index_publications"
+
+    document_id = Column(UUID(as_uuid=True), ForeignKey("ragdocuments.id", ondelete="CASCADE"), primary_key=True)
+    collection_name = Column(Text, primary_key=True)
+    publication_id = Column(UUID(as_uuid=True), nullable=False)

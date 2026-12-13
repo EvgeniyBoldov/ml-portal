@@ -69,6 +69,9 @@ class FakeSession:
         self.queries.append(key)
         return FakeResult(lambda: self._pop(key))
 
+    async def get(self, model, key):
+        return None
+
     async def commit(self):
         self.commit_calls += 1
 
@@ -168,12 +171,12 @@ def install_qdrant(monkeypatch, collection_exists=True):
         upsert=AsyncMock(),
         ensure_collection=AsyncMock(),
         delete_points=AsyncMock(),
-        delete_document_points_before_generation=AsyncMock(),
+        count_by_filter=AsyncMock(),
         collection_exists=AsyncMock(return_value=collection_exists),
     )
+    inst.count_by_filter.side_effect = lambda *_: sum(len(call.args[1]) for call in inst.upsert.await_args_list)
     made["instance"] = inst
-    _attrs = ("upsert", "ensure_collection", "delete_points",
-              "delete_document_points_before_generation", "collection_exists")
+    _attrs = ("upsert", "ensure_collection", "delete_points", "collection_exists", "count_by_filter")
 
     class FakeQdrant:
         def __init__(self):
@@ -240,6 +243,7 @@ def capture_run_stage(monkeypatch, ctx=None):
         return "stage-result"
 
     monkeypatch.setattr(index_mod, "run_stage", fake_run_stage)
+    monkeypatch.setattr(index_mod, "publish_index", AsyncMock())
     return captured
 
 
@@ -541,9 +545,10 @@ class TestHappyPath:
         assert collection_name == "coll-resolved"
         assert vectors == [[0.1, 0.2, 0.3]] * 2
 
+        publication_id = str(index_mod.publish_index.await_args.args[3])
         expected_ids = [
             _build_stable_point_id(str(TENANT), str(SOURCE), "m1", cid,
-                                   generation=3, attempt_id="celery-1")
+                                   generation=3, attempt_id=publication_id)
             for cid in ("c1", "c2")
         ]
         assert ids == expected_ids
@@ -572,8 +577,8 @@ class TestHappyPath:
         assert p2["lang"] == "en"
         assert p2["text"] == ""
 
-        inst.delete_document_points_before_generation.assert_awaited_once_with(
-            "coll-resolved", str(SOURCE), str(TENANT), 3, "celery-1")
+        assert p1[index_mod.PUBLICATION_FIELD] == p2[index_mod.PUBLICATION_FIELD] == publication_id
+        assert index_mod.publish_index.await_args.args[:3] == (session, SOURCE, "coll-resolved")
         inst.delete_points.assert_not_awaited()
 
         ctx.set_completed.assert_awaited_once()
@@ -589,11 +594,12 @@ class TestHappyPath:
                 "status": "completed", "indexed_count": 2,
                 "embedding_fingerprint": "fp-1", "collection": "coll-resolved",
                 "embeddings_key": EMB_KEY,
+                index_mod.PUBLICATION_FIELD: publication_id,
             },
             model_alias="m1",
         )
-        # commit after resolve + one per batch + final commit
-        assert session.commit_calls == 3
+        # Resolve and batch writes release the session. Publication stays uncommitted for run_stage.
+        assert session.commit_calls == 2
 
     def test_default_collection_without_membership(self, monkeypatch):
         ctx = make_ctx()
@@ -644,7 +650,7 @@ class TestHappyPath:
         index_mod.index_model.run(embed_payload(), str(TENANT))
 
         inst = qdrant["instance"]
-        attempt_id = inst.delete_document_points_before_generation.await_args.args[4]
+        attempt_id = str(index_mod.publish_index.await_args.args[3])
         assert isinstance(attempt_id, str)
         assert len(attempt_id) == 36
         payload = inst.upsert.await_args.args[2][0]
@@ -671,7 +677,7 @@ class TestHappyPath:
         assert len(first[1]) == 100
         assert len(second[1]) == 50
         assert ctx.is_current_generation.await_count == 3  # 2 batches + final
-        assert ctx.session.commit_calls == 4  # resolve + 2 batches + final
+        assert ctx.session.commit_calls == 3  # resolve + 2 batches
 
     def test_blank_lines_skipped_in_artifact(self, monkeypatch):
         ctx = make_ctx()
@@ -852,6 +858,9 @@ class TestFailureHandling:
 
         monkeypatch.setattr(index_mod.asyncio, "sleep", fake_sleep)
 
+        inst.count_by_filter.side_effect = None
+        inst.count_by_filter.return_value = 1
+
         result = index_mod.index_model.run(embed_payload(), str(TENANT))
 
         assert result.indexed_count == 1
@@ -874,8 +883,7 @@ class TestFailureHandling:
         assert args[0] == "coll-resolved"
         assert args[1] == [
             _build_stable_point_id(str(TENANT), str(SOURCE), "m1", "c1",
-                                   generation=3, attempt_id="celery-1")]
-        inst.delete_document_points_before_generation.assert_not_awaited()
+                                   generation=3, attempt_id=inst.upsert.await_args.args[2][0][index_mod.PUBLICATION_FIELD])]
         ctx.set_completed.assert_not_awaited()
         ctx.save_idempotency.assert_not_awaited()
 
@@ -926,10 +934,22 @@ class TestFailureHandling:
             index_mod.index_model.run(embed_payload(), str(TENANT))
 
         inst.upsert.assert_awaited_once()
-        # written points removed by the generation guard, then again by the
-        # generic cleanup handler (the guard raises inside the try block)
-        assert inst.delete_points.await_count == 2
+        index_mod.publish_index.assert_not_awaited()
+        inst.delete_points.assert_awaited_once()
         for call in inst.delete_points.await_args_list:
             assert call.args[0] == "coll-resolved"
             assert len(call.args[1]) == 1
-        inst.delete_document_points_before_generation.assert_not_awaited()
+
+
+    def test_incomplete_backend_write_cannot_publish(self, monkeypatch):
+        ctx, qdrant = self._env(monkeypatch)
+        inst = qdrant["instance"]
+        inst.count_by_filter.side_effect = None
+        inst.count_by_filter.return_value = 0
+
+        with pytest.raises(RuntimeError, match="did not confirm all points"):
+            index_mod.index_model.run(embed_payload(), str(TENANT))
+
+        index_mod.publish_index.assert_not_awaited()
+        inst.delete_points.assert_awaited_once()
+        ctx.set_completed.assert_not_awaited()

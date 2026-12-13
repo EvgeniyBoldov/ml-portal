@@ -15,6 +15,7 @@ from app.core.logging import get_logger
 from app.adapters.s3_client import s3_manager
 from app.repositories.rag_ingest_repos import AsyncChunkRepository, AsyncSourceRepository
 from app.services.document_artifacts import normalize_document_source_meta, get_document_artifact_key
+from app.services.rag_index_publication import PUBLICATION_FIELD, publish_index
 from app.storage.paths import get_idempotency_key
 from app.workers.tasks_rag_ingest.stage_context import IngestStageContext, run_stage
 from app.workers.tasks_rag_ingest.stage_results import EmbedResult, IndexResult
@@ -22,7 +23,7 @@ from app.workers.tasks_rag_ingest.stage_results import EmbedResult, IndexResult
 logger = get_logger(__name__)
 
 _INDEX_POINT_NAMESPACE = uuid.UUID("4b32c67e-86c7-4efb-8980-1e0570f31d16")
-_DOC_INDEX_VERSION = "doc-v5-generation-fenced"
+_DOC_INDEX_VERSION = "doc-v6-published"
 
 
 def _build_stable_point_id(tenant_id: str, source_id: str, model_alias: str, chunk_id: str,
@@ -169,6 +170,10 @@ def index_model(
             from app.services.vector_index_service import VectorIndexService
             target = await VectorIndexService(ctx.session).resolve(base_collection_name, model_alias)
             collection_name = target.collection_name
+            from app.models.rag_ingest import RAGIndexPublication
+            active = await ctx.session.get(RAGIndexPublication, (ctx.source_id, collection_name)) if cached else None
+            if cached and cached.get(PUBLICATION_FIELD) != (str(active.publication_id) if active else None):
+                cached = None
             await ctx.session.commit()
             if await VectorIndexService.cache_is_current(
                 target, cached, current_embeddings_key, vector_store, source_id,
@@ -192,7 +197,8 @@ def index_model(
 
             indexed_count = 0
             upsert_started = False
-            attempt_id = ctx.celery_task_id or str(uuid.uuid4())
+            publication_id = uuid.uuid4()
+            attempt_id = ctx.celery_task_id or str(publication_id)
             try:
                 downloaded = await s3_manager.download_file(
                     bucket=ctx.settings.S3_BUCKET_RAG,
@@ -262,7 +268,7 @@ def index_model(
                                 model_alias=model_alias,
                                 chunk_id=chunk_id,
                                 generation=ctx.generation,
-                                attempt_id=attempt_id,
+                                attempt_id=str(publication_id),
                             )
                         )
 
@@ -280,6 +286,7 @@ def index_model(
                             "index_revision": _DOC_INDEX_VERSION,
                             "ingest_generation": int(ctx.generation or 0),
                             "ingest_attempt_id": attempt_id,
+                            PUBLICATION_FIELD: str(publication_id),
                             "updated_at": datetime.now(timezone.utc).isoformat(),
                             "tags": [],
                             "text": chunk.meta.get("text", "") if chunk.meta else "",
@@ -323,23 +330,31 @@ def index_model(
                     upsert_started = True
                     await _upsert_with_retry(vectors[start:end], payloads[start:end], ids[start:end])
                     indexed_count += len(vectors[start:end])
+                confirmed_count = await vector_store.count_by_filter(collection_name, {
+                    "source_id": source_id, PUBLICATION_FIELD: str(publication_id),
+                })
+                if confirmed_count != indexed_count:
+                    raise RuntimeError("Qdrant did not confirm all points for the new publication")
+
+                # set_completed locks the document in PostgreSQL. The generation
+                # check and publication remain in the stage-result transaction.
+                await ctx.set_completed(metrics={
+                    "indexed_count": indexed_count,
+                    "collection": collection_name,
+                    "model_version": target.version,
+                    "embedding_fingerprint": target.fingerprint,
+                    "duration_sec": ctx.elapsed_sec,
+                })
                 if not await ctx.is_current_generation():
-                    await ctx.session.commit()
-                    await vector_store.delete_points(collection_name, ids)
                     raise RuntimeError("Ingest generation changed while vectors were being indexed")
-                await ctx.session.commit()
-                # New generation points are complete before old points are
-                # removed, so a failed reindex keeps the prior index available.
-                await vector_store.delete_document_points_before_generation(
-                    collection_name, source_id, ctx.tenant_id_str,
-                    int(ctx.generation or 0), attempt_id,
-                )
+                await publish_index(ctx.session, ctx.source_id, collection_name, publication_id)
             except Exception:
                 # Remove only points written by this task attempt. Other runs
                 # may already have published their own points for the source.
-                if upsert_started and await vector_store.collection_exists(collection_name):
+                if upsert_started:
                     try:
-                        await vector_store.delete_points(collection_name, ids)
+                        if await vector_store.collection_exists(collection_name):
+                            await vector_store.delete_points(collection_name, ids)
                     except Exception:
                         logger.exception("Failed to clean partial vector index source=%s model=%s", source_id, model_alias)
                 raise
@@ -347,16 +362,10 @@ def index_model(
                 if os.path.exists(tmp_path):
                     os.unlink(tmp_path)
 
-            # 7. Complete
-            await ctx.set_completed(metrics={
-                "indexed_count": indexed_count,
-                "collection": collection_name,
-                "model_version": target.version,
-                "embedding_fingerprint": target.fingerprint,
-                "duration_sec": ctx.elapsed_sec,
-            })
             await ctx.save_idempotency(
-                {"status": "completed", "indexed_count": indexed_count, "embedding_fingerprint": target.fingerprint, "collection": collection_name, "embeddings_key": current_embeddings_key},
+                {"status": "completed", "indexed_count": indexed_count, "embedding_fingerprint": target.fingerprint,
+                 "collection": collection_name, "embeddings_key": current_embeddings_key,
+                 PUBLICATION_FIELD: str(publication_id)},
                 model_alias=model_alias,
             )
 

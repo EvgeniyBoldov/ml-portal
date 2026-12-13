@@ -16,6 +16,7 @@ from app.agents.context import ToolContext, ToolResult
 from app.agents.handlers.versioned_tool import VersionedTool, register_tool, tool_version
 from app.core.logging import get_logger
 from app.services.chat_artifact_reference_service import ArtifactTarget, ChatArtifactReferenceService
+from app.services.rag_index_publication import visible_index_hits
 from app.models.rag import DocumentStatus, RAGDocument
 from app.models.rag_ingest import DocumentCollectionMembership
 
@@ -67,6 +68,7 @@ _OUTPUT_SCHEMA_V1 = {
             },
         },
         "total": {"type": "integer"},
+        "partial": {"type": "boolean", "description": "Candidate filtering exhausted the search budget"},
         "collection": {"type": "string"},
         "applied_filters": {"type": "object"},
     },
@@ -219,7 +221,8 @@ class CollectionDocSearchTool(VersionedTool):
 
                 # 3. Search in all target Qdrant collections with payload-level prefilter
                 qdrant_prefilter = self._build_qdrant_prefilter(filters) if filters else None
-                results: list[dict[str, Any]] = []
+                candidate_groups: list[tuple[str, str, dict]] = []
+                partial = False
                 query_vectors: dict[str, list[float]] = {}
                 for target, candidate_name, compatibility_filter in search_targets:
                     model_alias = target.model_alias
@@ -238,17 +241,37 @@ class CollectionDocSearchTool(VersionedTool):
                         query_vectors[target.fingerprint] = vectors[0]
                     query_embedding = [query_vectors[target.fingerprint]]
                     log.info("Query embedded", embedding_dim=len(query_embedding[0]), model_alias=model_alias)
-                    model_results = await vector_store.search(
-                        collection=candidate_name,
-                        query=query_embedding[0],
-                        top_k=k * 4,
-                        filter=indexes.merge_filters(qdrant_prefilter, compatibility_filter),
-                    )
+                    excluded_ids = set()
+                    candidate_filter = indexes.merge_filters(qdrant_prefilter, compatibility_filter)
+                    for _ in range(4):
+                        candidates = await vector_store.search(
+                            collection=candidate_name,
+                            query=query_embedding[0],
+                            top_k=k * 4,
+                            filter=candidate_filter,
+                            excluded_point_ids=list(excluded_ids),
+                        )
+                        model_results = await visible_index_hits(
+                            session, [(candidate_name, target.collection_name, hit) for hit in candidates],
+                        )
+                        visible_ids = {hit["id"] for hit in model_results}
+                        rejected = {hit["id"] for hit in candidates} - visible_ids
+                        if len(candidates) < k * 4 or not rejected:
+                            break
+                        if rejected <= excluded_ids:
+                            partial = True
+                            break
+                        excluded_ids.update(rejected)
+                    else:
+                        partial = True
+
                     for hit in model_results:
                         payload = hit.setdefault("payload", {})
                         payload.setdefault("embed_model_alias", model_alias)
                         payload.setdefault("qdrant_collection_name", candidate_name)
-                    results.extend(model_results)
+                    candidate_groups.extend((candidate_name, target.collection_name, hit) for hit in model_results)
+                results = await visible_index_hits(session, candidate_groups)
+                partial = partial or len(results) != len(candidate_groups)
                 log.info(
                     "Qdrant search completed",
                     qdrant_collection_name=collection.qdrant_collection_name,
@@ -288,7 +311,8 @@ class CollectionDocSearchTool(VersionedTool):
                 if not results:
                     log.info("No results found")
                     return ToolResult.ok(
-                        data={"hits": [], "total": 0, "collection": collection.slug, "applied_filters": filters or {}},
+                        data={"hits": [], "total": 0, "collection": collection.slug, "applied_filters": filters or {},
+                              **({"partial": True} if partial else {})},
                         delivery="direct",
                         logs=log.entries_dict(),
                     )
@@ -403,6 +427,7 @@ class CollectionDocSearchTool(VersionedTool):
                     data={
                         "hits": hits,
                         "total": len(hits),
+                        **({"partial": True} if partial else {}),
                         "collection": collection.slug,
                         "applied_filters": filters or {},
                     },

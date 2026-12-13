@@ -86,6 +86,10 @@ async def test_legacy_search_requires_matching_dimension_alias_and_version():
 
 @pytest.mark.asyncio
 async def test_writer_target_does_not_depend_on_primary_encoder(monkeypatch):
+    async def run_mock_model_info(function):
+        return function()
+
+    monkeypatch.setattr("app.services.vector_index_service.asyncio", SimpleNamespace(to_thread=run_mock_model_info))
     m = model()
     session = SimpleNamespace(scalar=AsyncMock(return_value=m))
     from app.services.embedding_model_config_service import EmbeddingModelConfigService
