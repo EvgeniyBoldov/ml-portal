@@ -113,12 +113,18 @@ async def _cleanup_document_vectors(collection, session: AsyncSession, doc_id: u
             build_model_scoped_qdrant_collections,
         )
 
+        from app.services.vector_index_service import physical_index_prefix
+
         vector_store = QdrantVectorStore()
         target_models = await CollectionVectorLifecycleService(session).resolve_target_vector_models(collection.tenant_id)
         targets = build_model_scoped_qdrant_collections(collection.qdrant_collection_name, target_models)
-        for _, target_name in targets:
+        physical_targets = await vector_store.collection_names(physical_index_prefix(collection.qdrant_collection_name))
+        legacy_targets = {collection.qdrant_collection_name, *(name for _, name in targets)}
+        for target_name in sorted(legacy_targets):
             if await vector_store.collection_exists(target_name):
                 await vector_store.delete_by_filter(target_name, {"source_id": str(doc_id)})
+        for target_name in physical_targets:
+            await vector_store.delete_by_filter(target_name, {"source_id": str(doc_id)})
     except Exception as exc:
         logger.warning(f"Vector cleanup failed for {doc_id} in {collection.qdrant_collection_name}: {exc}")
 
@@ -456,6 +462,7 @@ async def delete_collection_documents(
         not_found_ids: list[str] = []
         skipped_foreign_ids: list[str] = []
         failed_ids: list[str] = []
+        storage_cleanup: list[tuple[uuid.UUID, str | None]] = []
 
         # Lock-taking document mutations must use the same stable order as
         # tenant reassignment, regardless of caller order. Canonical UUID text
@@ -536,20 +543,6 @@ async def delete_collection_documents(
             try:
                 meta = normalize_document_source_meta((source.meta or {}) if source else {})
                 original_key = meta.get("artifacts", {}).get("original", {}).get("key")
-                if original_key:
-                    try:
-                        await s3_manager.delete_object(settings.S3_BUCKET_RAG, original_key)
-                    except Exception as exc:
-                        logger.warning(f"S3 object delete failed for {original_key}: {exc}")
-
-                doc_prefix = f"{collection.tenant_id}/{did}"
-                try:
-                    await s3_manager.delete_folder(settings.S3_BUCKET_RAG, doc_prefix)
-                except Exception as exc:
-                    logger.warning(f"S3 folder delete failed for {doc_prefix}: {exc}")
-
-                await _cleanup_document_vectors(collection, session, did)
-
                 row_id = meta.get("collection", {}).get("row_id")
                 if row_id and collection.table_name:
                     try:
@@ -581,6 +574,7 @@ async def delete_collection_documents(
                 if doc:
                     await session.delete(doc)
                     deleted_count += 1
+                    storage_cleanup.append((did, original_key))
                 else:
                     not_found_ids.append(str(did))
             except Exception as exc:
@@ -601,7 +595,18 @@ async def delete_collection_documents(
             )
             status_manager.schedule_collection_projection(collection_id)
 
+        tenant_id = collection.tenant_id
         await session.commit()
+        for did, original_key in storage_cleanup:
+            try:
+                if original_key and not await s3_manager.delete_object(settings.S3_BUCKET_RAG, original_key):
+                    logger.warning("S3 object cleanup failed document=%s", did)
+                prefix = f"{tenant_id}/{did}/"
+                if not await s3_manager.delete_folder(settings.S3_BUCKET_RAG, prefix):
+                    logger.warning("S3 prefix cleanup failed document=%s", did)
+            except Exception:
+                logger.warning("S3 cleanup failed document=%s", did, exc_info=True)
+            await _cleanup_document_vectors(collection, session, did)
         return {
             "deleted": deleted_count,
             "collection_id": str(collection_id),

@@ -102,3 +102,26 @@ class TestReconcileStaleRagReindex:
 
         with pytest.raises(RuntimeError, match="db down"):
             tasks_rag_reindex.reconcile_stale_rag_reindex.run()
+
+
+@pytest.mark.asyncio
+async def test_batch_creates_one_run_per_document_for_all_stale_models(monkeypatch):
+    from app.services.rag_batch_reindex_orchestrator import RAGBatchReindexOrchestrator
+
+    tenant_id = uuid.uuid4()
+    first_doc, second_doc = uuid.uuid4(), uuid.uuid4()
+    orchestrator = RAGBatchReindexOrchestrator(AsyncMock())
+    orchestrator._load_stale_rows = AsyncMock(return_value=[
+        SimpleNamespace(tenant_id=tenant_id, doc_id=doc_id, node_key=alias)
+        for doc_id, alias in [(first_doc, "m1"), (second_doc, "m1"), (first_doc, "m2"), (first_doc, "m1")]
+    ])
+    enqueue = AsyncMock()
+    monkeypatch.setattr("app.services.rag_ingest_service.RAGIngestService",
+                        lambda *_: SimpleNamespace(reindex_document_models=enqueue))
+
+    result = await orchestrator.enqueue_stale_documents()
+
+    assert [(call.args) for call in enqueue.await_args_list] == [
+        (first_doc, ["m1", "m2"]), (second_doc, ["m1"]),
+    ]
+    assert (result.scanned, result.queued, result.skipped, result.failed) == (4, 3, 1, 0)

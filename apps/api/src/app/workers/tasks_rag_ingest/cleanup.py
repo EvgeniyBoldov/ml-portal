@@ -110,10 +110,10 @@ def cleanup_document_artifacts(self: Task, tenant_id: str, source_id: str) -> Di
                 vector_store = QdrantVectorStore()
                 client = await vector_store.get_client()
                 target_collections = {f"{tenant_id}__{model_alias}" for model_alias in used_models}
-                import hashlib
+                from app.services.vector_index_service import physical_index_prefix
+
                 base = collection_qdrant_name or f"{tenant_id}__documents"
-                prefix = "vi_" + hashlib.sha256(base.encode()).hexdigest()[:16] + "_"
-                target_collections.update(await vector_store.collection_names(prefix))
+                target_collections.update(await vector_store.collection_names(physical_index_prefix(base)))
                 if collection_qdrant_name:
                     target_collections.add(collection_qdrant_name)
                     target_collections.update(f"{collection_qdrant_name}__{alias}" for alias in used_models)

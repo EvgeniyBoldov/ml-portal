@@ -77,53 +77,30 @@ class RAGBatchReindexOrchestrator:
         skipped = 0
         failed = 0
         items: list[dict[str, str]] = []
-        seen: set[tuple[str, str]] = set()
-
+        documents: dict[tuple[uuid.UUID, uuid.UUID], list[str]] = {}
         for row in stale_rows:
-            doc_id = str(row.doc_id)
-            tenant = str(row.tenant_id)
+            aliases = documents.setdefault((row.tenant_id, row.doc_id), [])
             alias = str(row.node_key)
-            key = (doc_id, alias)
-            if key in seen:
+            if alias in aliases:
                 skipped += 1
-                continue
-            seen.add(key)
+            else:
+                aliases.append(alias)
+
+        for (tenant_id, doc_id), aliases in documents.items():
+            item = {"doc_id": str(doc_id), "tenant_id": str(tenant_id)}
             try:
-                repo_factory = AsyncRepositoryFactory(self.session, tenant_id=uuid.UUID(tenant))
+                repo_factory = AsyncRepositoryFactory(self.session, tenant_id=tenant_id)
                 status_manager = RAGStatusManager(self.session, repo_factory)
                 from app.services.rag_ingest_service import RAGIngestService
-                await RAGIngestService(self.session, repo_factory, status_manager).reindex_document(
-                    uuid.UUID(doc_id), alias
-                )
-                queued += 1
-                items.append(
-                    {
-                        "doc_id": doc_id,
-                        "tenant_id": tenant,
-                        "model_alias": alias,
-                        "status": "queued",
-                    }
-                )
+                await RAGIngestService(self.session, repo_factory, status_manager).reindex_document_models(doc_id, aliases)
             except Exception as exc:
-                failed += 1
-                items.append(
-                    {
-                        "doc_id": doc_id,
-                        "tenant_id": tenant,
-                        "model_alias": alias,
-                        "status": "failed",
-                        "error": str(exc),
-                    }
-                )
-                logger.warning(
-                    "batch_reindex_enqueue_failed",
-                    extra={
-                        "doc_id": doc_id,
-                        "tenant_id": tenant,
-                        "model_alias": alias,
-                        "error": str(exc),
-                    },
-                )
+                await self.session.rollback()
+                failed += len(aliases)
+                items.extend({**item, "model_alias": alias, "status": "failed", "error": str(exc)} for alias in aliases)
+                logger.warning("batch_reindex_enqueue_failed", extra={**item, "error": str(exc)})
+            else:
+                queued += len(aliases)
+                items.extend({**item, "model_alias": alias, "status": "queued"} for alias in aliases)
 
         return BatchReindexResult(
             scanned=scanned,

@@ -247,7 +247,7 @@ class TestDispatchOutbox:
 
     def test_dispatches_embed_resume_stage_and_keeps_source_id(self, monkeypatch):
         session = FakeSession()
-        run = make_run(resume_stage="embed")
+        run = make_run(resume_stage="embed", target_models=["m-1", "m-2"])
         outbox = SimpleNamespace(
             run_id=run.id, payload={"model_alias": "m-1", "source_id": "pre-set"},
             status="pending", attempts=0, celery_task_id=None, dispatched_at=None,
@@ -273,7 +273,7 @@ class TestDispatchOutbox:
 
         dispatch_mod.dispatch_rag_ingest_outbox.run(str(uuid.uuid4()))
 
-        assert created[0].stage_key == "embed.m-1"
+        assert [command.stage_key for command in created] == ["embed.m-1", "embed.m-2"]
         # setdefault must not overwrite an existing source_id
         assert created[0].payload["source_id"] == "pre-set"
         assert run.started_at is not None

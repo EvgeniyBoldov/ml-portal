@@ -144,9 +144,13 @@ async def test_delete_documents_stops_ingest_before_delete(monkeypatch, memory_c
     fake_celery_app = SimpleNamespace(control=SimpleNamespace(revoke=revoke_mock))
     monkeypatch.setattr("app.celery_app.app", fake_celery_app)
 
-    monkeypatch.setattr(documents_router.s3_manager, "delete_object", AsyncMock())
-    monkeypatch.setattr(documents_router.s3_manager, "delete_folder", AsyncMock())
-    monkeypatch.setattr(documents_router, "_cleanup_document_vectors", AsyncMock())
+    async def delete_after_commit(*args, **kwargs):
+        fake_session.commit.assert_awaited_once()
+        return True
+
+    monkeypatch.setattr(documents_router.s3_manager, "delete_object", AsyncMock(side_effect=delete_after_commit))
+    monkeypatch.setattr(documents_router.s3_manager, "delete_folder", AsyncMock(side_effect=delete_after_commit))
+    monkeypatch.setattr(documents_router, "_cleanup_document_vectors", AsyncMock(side_effect=delete_after_commit))
 
     fake_collection_service = MagicMock()
     fake_collection_service.sync_collection_status = AsyncMock(return_value=None)

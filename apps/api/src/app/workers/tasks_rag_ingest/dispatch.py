@@ -55,16 +55,15 @@ async def _dispatch(outbox_id: str) -> str | None:
         payload.setdefault("source_id", str(run.doc_id))
         from app.models.rag_ingest import RAGIngestStageOutbox
         if run.resume_stage == "embed":
-            stage_key = f"embed.{payload['model_alias']}"
+            stage_keys = [f"embed.{alias}" for alias in run.target_models]
         else:
-            stage_key = "extract"
-        stage_command = RAGIngestStageOutbox(
-            run_id=run.id,
-            stage_key=stage_key,
-            payload=payload,
-            status="pending",
-        )
-        session.add(stage_command)
+            stage_keys = ["extract"]
+        stage_commands = [
+            RAGIngestStageOutbox(run_id=run.id, stage_key=stage_key, payload=payload, status="pending")
+            for stage_key in stage_keys
+        ]
+        for command in stage_commands:
+            session.add(command)
         now = datetime.now(timezone.utc)
         outbox.status = "dispatched"
         outbox.attempts = int(outbox.attempts or 0) + 1
@@ -74,8 +73,9 @@ async def _dispatch(outbox_id: str) -> str | None:
         await session.commit()
         # This is deliberately after commit. A periodic reconciler covers a
         # broker outage between the commit and this best-effort publication.
-        dispatch_rag_ingest_stage_outbox.delay(str(stage_command.id))
-        return str(stage_command.id)
+        for command in stage_commands:
+            dispatch_rag_ingest_stage_outbox.delay(str(command.id))
+        return str(stage_commands[0].id)
 
 
 @celery_app.task(queue="maintenance.default", bind=True, acks_late=True, reject_on_worker_lost=True)

@@ -27,10 +27,14 @@ class VectorIndexTarget:
     embedding_service: EmbeddingInterface | None = field(default=None, compare=False, repr=False)
 
 
+def physical_index_prefix(base: str) -> str:
+    namespace = hashlib.sha256(base.encode()).hexdigest()[:16]
+    return f"vi_{namespace}_"
+
+
 def physical_index_name(base: str, fingerprint: str) -> str:
     """A default change or alias ordering never changes an encoder's address."""
-    namespace = hashlib.sha256(base.encode()).hexdigest()[:16]
-    return f"vi_{namespace}_{fingerprint}"
+    return f"{physical_index_prefix(base)}{fingerprint}"
 
 
 class VectorIndexService:

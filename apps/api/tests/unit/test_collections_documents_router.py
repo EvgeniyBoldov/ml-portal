@@ -251,12 +251,13 @@ class TestQueueDocumentMemory:
 
 
 class TestCleanupDocumentVectors:
-    def _targets(self, exists=None, resolve=None, build=None):
+    def _targets(self, exists=None, resolve=None, build=None, physical=None):
         qdrant = MagicMock()
         qdrant.return_value.collection_exists = AsyncMock(
             side_effect=exists if exists is not None else []
         )
         qdrant.return_value.delete_by_filter = AsyncMock()
+        qdrant.return_value.collection_names = AsyncMock(return_value=physical or [])
         lifecycle = MagicMock()
         lifecycle.return_value.resolve_target_vector_models = AsyncMock(
             return_value=resolve if resolve is not None else []
@@ -277,9 +278,13 @@ class TestCleanupDocumentVectors:
             )
         targets["app.adapters.impl.qdrant.QdrantVectorStore"].return_value.assert_not_called()
 
-    async def test_deletes_only_existing_model_scoped_collections(self):
+    async def test_deletes_existing_legacy_and_historical_physical_collections(self):
+        from app.services.vector_index_service import physical_index_name, physical_index_prefix
+
+        physical = [physical_index_name("qc", "old"), physical_index_name("qc", "current")]
         targets = self._targets(
-            exists=[True, False],
+            exists=[False, True, False],
+            physical=physical,
             resolve=["m1", "m2"],
             build=[("m1", "qc_m1"), ("m2", "qc_m2")],
         )
@@ -290,7 +295,10 @@ class TestCleanupDocumentVectors:
         qdrant = targets["app.adapters.impl.qdrant.QdrantVectorStore"].return_value
         qdrant.collection_exists.assert_any_await("qc_m1")
         qdrant.collection_exists.assert_any_await("qc_m2")
-        qdrant.delete_by_filter.assert_awaited_once_with("qc_m1", {"source_id": str(DOC_ID)})
+        qdrant.collection_names.assert_awaited_once_with(physical_index_prefix("qc"))
+        assert [
+            call.args for call in qdrant.delete_by_filter.await_args_list
+        ] == [(name, {"source_id": str(DOC_ID)}) for name in ["qc_m1", *physical]]
 
     async def test_cleanup_failure_is_swallowed(self):
         targets = self._targets()
@@ -809,7 +817,7 @@ class TestDeleteCollectionDocuments:
         }
         targets["s3_manager"].delete_object.assert_awaited_once_with("rag-bucket", "orig")
         targets["s3_manager"].delete_folder.assert_awaited_once_with(
-            "rag-bucket", f"{TENANT_ID}/{DOC_ID}"
+            "rag-bucket", f"{TENANT_ID}/{DOC_ID}/"
         )
         targets["LongMemoryDocumentService"].return_value.enqueue.assert_awaited_once_with(
             DOC_ID, "delete"

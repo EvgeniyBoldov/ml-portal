@@ -148,8 +148,15 @@ class RAGIngestService:
     # ── reindex ──────────────────────────────────────────
 
     async def reindex_document(self, document_id: UUID, model_alias: str) -> Dict[str, Any]:
-        """Reindex document with a (possibly new) embedding model."""
-        logger.info(f"Reindexing document {document_id} with model {model_alias}")
+        """Reindex a single model, preserving the response used by existing callers."""
+        result = await self.reindex_document_models(document_id, [model_alias])
+        return {**result, "model_alias": model_alias} if result["status"] == "reindex_started" else result
+
+    async def reindex_document_models(self, document_id: UUID, model_aliases: list[str]) -> Dict[str, Any]:
+        """Run all requested embedding models in one document generation."""
+        model_aliases = list(dict.fromkeys(model_aliases))
+        if not model_aliases:
+            raise ValueError("At least one embedding model is required")
 
         document = await self.rag_repo.get_by_id(self.repo_factory.tenant_id, document_id)
         if not document:
@@ -164,30 +171,30 @@ class RAGIngestService:
             logger.warning(f"No chunks_key found for {document_id}, falling back to full ingest")
             return await self.retry_failed(document_id, Step.EXTRACT)
 
-        await self.status_manager.transition_stage(
-            doc_id=document_id,
-            stage=f"embed.{model_alias}",
-            new_status=StageStatus.QUEUED,
-        )
-        await self.status_manager._reset_stage_if_needed(
-            document_id,
-            f"index.{model_alias}",
-            StageStatus.PENDING,
-            force=True,
-        )
+        for model_alias in model_aliases:
+            await self.status_manager.transition_stage(
+                doc_id=document_id,
+                stage=f"embed.{model_alias}",
+                new_status=StageStatus.QUEUED,
+            )
+            await self.status_manager._reset_stage_if_needed(
+                document_id,
+                f"index.{model_alias}",
+                StageStatus.PENDING,
+                force=True,
+            )
         await self.status_manager._update_aggregate_status(document_id)
         run = await self._runs.create(
             document_id,
             trigger="reindex",
-            target_models=[model_alias],
+            target_models=model_aliases,
             resume_stage="embed",
-            payload={"model_alias": model_alias, "chunks_key": chunks_key},
+            payload={"chunks_key": chunks_key},
         )
         task_id = await self._commit_and_dispatch(run.id)
 
         return {
             "document_id": str(document_id),
-            "model_alias": model_alias,
             "task_id": task_id,
             "status": "reindex_started",
         }

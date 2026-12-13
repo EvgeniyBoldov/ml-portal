@@ -24,8 +24,10 @@ class LongMemoryDocumentService:
         if document is None:
             raise ValueError("Document not found")
         if action == "add" and (document.status == "archived" or not document.s3_key_processed):
+            if automatic:
+                return None
             raise ValueError("Canonical document is unavailable")
-        if automatic and not await self.repository.enabled(document_id):
+        if automatic and action == "add" and not await self.repository.enabled(document_id):
             return None
         previous = await self.repository.latest(document_id)
         if previous and previous.action == action and (
