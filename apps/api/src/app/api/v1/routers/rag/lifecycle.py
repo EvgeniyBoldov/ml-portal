@@ -15,6 +15,7 @@ from app.models.long_memory_document import LongMemoryDocumentOperation
 from app.models.rag import DocumentScope
 from app.repositories.factory import get_async_repository_factory, AsyncRepositoryFactory
 from app.services.long_memory_document_service import LongMemoryDocumentService
+from app.services.rag_artifact_cleanup import enqueue_artifact_cleanup
 from app.services.rag_status_manager import RAGStatusManager
 from app.services.rag_event_publisher import RAGEventPublisher
 from .content_access import require_linked_document_content_access
@@ -199,6 +200,9 @@ async def delete_rag_document(
         from app.runtime.memory.document_retirement import retire_document_memory
         item_states = await retire_document_memory(session, document_id=document.id)
         operation = await LongMemoryDocumentService(session).enqueue(document.id, "delete", automatic=True)
+        source = await enqueue_artifact_cleanup(session, document)
+        if source is not None:
+            await session.delete(source)
         await repo_factory.delete_rag_document(document.id)
         await session.commit()
         _dispatch_long_memory(operation)
@@ -210,8 +214,6 @@ async def delete_rag_document(
         if active_ids:
             from app.workers.tasks_memory import index_memory_items
             index_memory_items.delay(active_ids)
-        from app.workers.tasks_rag_ingest import cleanup_document_artifacts
-        cleanup_document_artifacts.delay(str(document.tenant_id), str(document.id))
         
         return {"id": doc_id, "deleted": True}
     except ValueError:

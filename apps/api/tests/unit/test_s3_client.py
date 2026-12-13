@@ -146,6 +146,14 @@ class TestPresignOptions:
 
 
 class TestS3DeleteFolder:
+    @pytest.fixture(autouse=True)
+    def run_mock_s3_calls_inline(self, monkeypatch):
+        async def run_in_executor(_, function):
+            return function()
+
+        loop = MagicMock(run_in_executor=run_in_executor)
+        monkeypatch.setattr("app.adapters.s3_client.asyncio", MagicMock(get_event_loop=lambda: loop))
+
     @pytest.fixture
     def mock_settings(self):
         settings = MagicMock()
@@ -199,3 +207,13 @@ class TestS3DeleteFolder:
             assert ok is True
             assert mock_boto_client.list_objects_v2.call_count == 1
             assert mock_boto_client.delete_objects.call_count == 0
+
+
+    @pytest.mark.asyncio
+    async def test_delete_folder_detects_partial_batch_failure(self, mock_settings):
+        with patch("app.adapters.s3_client.get_settings", return_value=mock_settings):
+            client = S3Client()
+            client.client = MagicMock()
+            client.client.list_objects_v2.return_value = {"Contents": [{"Key": "p/1"}]}
+            client.client.delete_objects.return_value = {"Errors": [{"Code": "AccessDenied", "Key": "p/1"}]}
+            assert not await client.delete_folder(bucket="rag", prefix="p/")

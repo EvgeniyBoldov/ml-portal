@@ -383,20 +383,23 @@ class S3Client:
                 if objects:
                     keys_to_delete = [{"Key": obj["Key"]} for obj in objects if obj.get("Key")]
                     if keys_to_delete:
-                        await loop.run_in_executor(
+                        deleted_page = await loop.run_in_executor(
                             None,
                             lambda: client.delete_objects(
                                 Bucket=bucket,
                                 Delete={"Objects": keys_to_delete},
                             ),
                         )
+                        if deleted_page.get("Errors"):
+                            logger.error("S3 reported per-object cleanup errors for prefix %s", prefix)
+                            return False
                         deleted_total += len(keys_to_delete)
 
                 if not response.get("IsTruncated"):
                     break
                 continuation_token = response.get("NextContinuationToken")
                 if not continuation_token:
-                    break
+                    return False
 
             if deleted_total == 0:
                 logger.debug(f"No objects found in s3://{bucket}/{prefix}")

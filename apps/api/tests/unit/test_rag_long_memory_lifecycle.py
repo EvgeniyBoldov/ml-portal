@@ -24,6 +24,7 @@ async def test_document_route_persists_long_memory_command_before_dispatch(monke
     effects.enqueue = AsyncMock(return_value=operation)
     effects.commit = AsyncMock()
     effects.delete_document = AsyncMock()
+    effects.schedule_cleanup = AsyncMock(return_value=None)
     effects.dispatch = Mock()
     session = SimpleNamespace(commit=effects.commit)
     repo_factory = SimpleNamespace(
@@ -38,7 +39,7 @@ async def test_document_route_persists_long_memory_command_before_dispatch(monke
     monkeypatch.setattr(lifecycle, "RAGEventPublisher", lambda *_: AsyncMock())
     monkeypatch.setattr("app.runtime.memory.document_retirement.retire_document_memory", AsyncMock(return_value={}))
     monkeypatch.setattr("app.workers.tasks_shadow_document_memory.hipporag_study_rag_document.delay", Mock())
-    monkeypatch.setattr("app.workers.tasks_rag_ingest.cleanup_document_artifacts.delay", Mock())
+    monkeypatch.setattr(lifecycle, "enqueue_artifact_cleanup", effects.schedule_cleanup)
 
     await endpoint(str(document.id), session, SimpleNamespace(), repo_factory)
 
@@ -47,7 +48,7 @@ async def test_document_route_persists_long_memory_command_before_dispatch(monke
     order = [call[0] for call in effects.mock_calls]
     assert order.index("enqueue") < order.index("commit") < order.index("dispatch")
     if endpoint is lifecycle.delete_rag_document:
-        assert order.index("enqueue") < order.index("delete_document") < order.index("commit")
+        assert order.index("enqueue") < order.index("schedule_cleanup") < order.index("delete_document") < order.index("commit")
 
 
 @pytest.mark.asyncio

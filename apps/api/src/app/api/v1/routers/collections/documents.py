@@ -21,13 +21,14 @@ from app.services.collection_service import CollectionService
 from app.services.collection_document_ingest_service import CollectionDocumentUploadService
 from app.services.document_artifacts import normalize_document_source_meta
 from app.services.memory_scope_catalog import resolve_memory_scopes
+from app.services.rag_artifact_cleanup import enqueue_artifact_cleanup
 from app.services.rag_ingest_service import RAGIngestService
 from app.services.rag_status_manager import RAGStatusManager
 from app.services.status_aggregator import calculate_aggregate_status
 from app.adapters.s3_client import s3_manager
 
 from .upload_shared import _resolve_collection, _require_collection_editor
-from .stream_shared import _resolve_document_membership, _stop_pipeline_and_revoke
+from .stream_shared import _resolve_document_membership, _safe_revoke
 from app.api.v1.routers.rag.content_access import require_document_content_access
 
 logger = get_logger(__name__)
@@ -101,32 +102,6 @@ async def add_document_memory_legacy(collection_id: uuid.UUID, doc_id: uuid.UUID
 async def remove_document_memory(collection_id: uuid.UUID, doc_id: uuid.UUID,
     session: AsyncSession = Depends(db_session), user: UserCtx = Depends(get_current_user)) -> dict[str, Any]:
     return await _queue_document_memory(collection_id, doc_id, "delete", session, user)
-
-
-async def _cleanup_document_vectors(collection, session: AsyncSession, doc_id: uuid.UUID) -> None:
-    if not collection.qdrant_collection_name:
-        return
-    try:
-        from app.adapters.impl.qdrant import QdrantVectorStore
-        from app.services.collection.vector_lifecycle import (
-            CollectionVectorLifecycleService,
-            build_model_scoped_qdrant_collections,
-        )
-
-        from app.services.vector_index_service import physical_index_prefix
-
-        vector_store = QdrantVectorStore()
-        target_models = await CollectionVectorLifecycleService(session).resolve_target_vector_models(collection.tenant_id)
-        targets = build_model_scoped_qdrant_collections(collection.qdrant_collection_name, target_models)
-        physical_targets = await vector_store.collection_names(physical_index_prefix(collection.qdrant_collection_name))
-        legacy_targets = {collection.qdrant_collection_name, *(name for _, name in targets)}
-        for target_name in sorted(legacy_targets):
-            if await vector_store.collection_exists(target_name):
-                await vector_store.delete_by_filter(target_name, {"source_id": str(doc_id)})
-        for target_name in physical_targets:
-            await vector_store.delete_by_filter(target_name, {"source_id": str(doc_id)})
-    except Exception as exc:
-        logger.warning(f"Vector cleanup failed for {doc_id} in {collection.qdrant_collection_name}: {exc}")
 
 
 @router.post("/{collection_id}/upload-document")
@@ -448,7 +423,7 @@ async def delete_collection_documents(
 ):
     from sqlalchemy import delete as sa_delete, text
     from app.models.rag import RAGDocument
-    from app.models.rag_ingest import RAGStatus, Source, DocumentCollectionMembership
+    from app.models.rag_ingest import RAGStatus
 
     try:
         collection = await _resolve_collection(collection_id, session, user)
@@ -457,12 +432,11 @@ async def delete_collection_documents(
         if collection.collection_type != "document":
             raise HTTPException(status_code=400, detail="Not a document collection")
 
-        settings = get_settings()
         deleted_count = 0
         not_found_ids: list[str] = []
         skipped_foreign_ids: list[str] = []
         failed_ids: list[str] = []
-        storage_cleanup: list[tuple[uuid.UUID, str | None]] = []
+        task_ids: list[str] = []
 
         # Lock-taking document mutations must use the same stable order as
         # tenant reassignment, regardless of caller order. Canonical UUID text
@@ -509,78 +483,45 @@ async def delete_collection_documents(
                 collection_id=collection_id,
                 doc_id=did,
             )
-            source: Source | None = membership.source
-
             if membership.in_tenant and not membership.in_collection:
                 skipped_foreign_ids.append(str(did))
                 continue
 
-            if membership.in_tenant:
-                source = membership.source
-            else:
-                # Orphan mode: Source row missing. We still allow delete if the document
-                # belongs to this tenant; cleanup will fallback to tenant/doc prefix.
-                doc_row = (
-                    await session.execute(
+            try:
+                async with session.begin_nested():
+                    doc = await session.scalar(
                         select(RAGDocument).where(
                             RAGDocument.id == did,
                             RAGDocument.tenant_id == collection.tenant_id,
-                        )
+                        ).with_for_update()
                     )
-                ).scalar_one_or_none()
-                if not doc_row:
-                    not_found_ids.append(str(did))
-                    continue
+                    if doc is None:
+                        not_found_ids.append(str(did))
+                        continue
 
-            # Stop active ingest/index tasks before physical deletion.
-            try:
-                repo_factory = AsyncRepositoryFactory(session, collection.tenant_id)
-                status_manager = RAGStatusManager(session, repo_factory, event_publisher=None)
-                await _stop_pipeline_and_revoke(status_manager, did)
-            except Exception as exc:
-                logger.warning(f"Failed to stop ingest before delete for {did}: {exc}")
-
-            try:
-                meta = normalize_document_source_meta((source.meta or {}) if source else {})
-                original_key = meta.get("artifacts", {}).get("original", {}).get("key")
-                row_id = meta.get("collection", {}).get("row_id")
-                if row_id and collection.table_name:
-                    try:
+                    repo_factory = AsyncRepositoryFactory(session, collection.tenant_id)
+                    status_manager = RAGStatusManager(session, repo_factory, event_publisher=None)
+                    stopped = await status_manager.stop_ingest(did)
+                    source = await enqueue_artifact_cleanup(
+                        session, doc, collection_base=collection.qdrant_collection_name,
+                    )
+                    meta = normalize_document_source_meta((source.meta or {}) if source else {})
+                    row_id = meta.get("collection", {}).get("row_id")
+                    if row_id and collection.table_name:
                         await session.execute(
                             text(f"DELETE FROM {collection.table_name} WHERE id = :rid"),
                             {"rid": row_id},
                         )
-                    except Exception as exc:
-                        logger.warning(f"Row delete failed for {row_id}: {exc}")
-
-                existing_document = await session.get(RAGDocument, did)
-                if existing_document is not None:
                     await LongMemoryDocumentService(session).enqueue(did, "delete")
-                await session.execute(sa_delete(RAGStatus).where(RAGStatus.doc_id == did))
-                await session.execute(
-                    sa_delete(DocumentCollectionMembership).where(
-                        DocumentCollectionMembership.source_id == did,
-                        DocumentCollectionMembership.collection_id == collection_id,
-                    )
-                )
-                if source:
-                    await session.delete(source)
-
-                doc_q = select(RAGDocument).where(
-                    RAGDocument.id == did,
-                    RAGDocument.tenant_id == collection.tenant_id,
-                )
-                doc = (await session.execute(doc_q)).scalar_one_or_none()
-                if doc:
+                    await session.execute(sa_delete(RAGStatus).where(RAGStatus.doc_id == did))
+                    if source is not None:
+                        await session.delete(source)
                     await session.delete(doc)
-                    deleted_count += 1
-                    storage_cleanup.append((did, original_key))
-                else:
-                    not_found_ids.append(str(did))
-            except Exception as exc:
-                logger.error(f"Document delete failed for {did}: {exc}", exc_info=True)
+                task_ids.extend(stopped.get("task_ids", []))
+                deleted_count += 1
+            except Exception:
+                logger.exception("Document delete failed for %s", did)
                 failed_ids.append(str(did))
-                continue
 
         failed_ids.extend(invalid_ids)
 
@@ -595,18 +536,9 @@ async def delete_collection_documents(
             )
             status_manager.schedule_collection_projection(collection_id)
 
-        tenant_id = collection.tenant_id
         await session.commit()
-        for did, original_key in storage_cleanup:
-            try:
-                if original_key and not await s3_manager.delete_object(settings.S3_BUCKET_RAG, original_key):
-                    logger.warning("S3 object cleanup failed document=%s", did)
-                prefix = f"{tenant_id}/{did}/"
-                if not await s3_manager.delete_folder(settings.S3_BUCKET_RAG, prefix):
-                    logger.warning("S3 prefix cleanup failed document=%s", did)
-            except Exception:
-                logger.warning("S3 cleanup failed document=%s", did, exc_info=True)
-            await _cleanup_document_vectors(collection, session, did)
+        for task_id in task_ids:
+            await _safe_revoke(task_id)
         return {
             "deleted": deleted_count,
             "collection_id": str(collection_id),

@@ -236,3 +236,17 @@ class RAGIngestStageOutbox(Base):
         UniqueConstraint("run_id", "stage_key", name="uq_rag_ingest_stage_outbox_run_stage"),
         Index("ix_rag_ingest_stage_outbox_status_available", "status", "available_at"),
     )
+
+
+class RAGArtifactCleanup(Base):
+    """Storage cleanup command that survives deletion of the document."""
+
+    __tablename__ = "rag_artifact_cleanup"
+    __table_args__ = (Index("ix_rag_artifact_cleanup_due", "status", "available_at"),)
+
+    document_id = Column(UUID(as_uuid=True), primary_key=True)
+    payload = Column(JSONB, nullable=False)
+    status = Column(String(16), nullable=False, server_default="pending")
+    attempts = Column(Integer, nullable=False, server_default="0")
+    available_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_error = Column(Text, nullable=True)

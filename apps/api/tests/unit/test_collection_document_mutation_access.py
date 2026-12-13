@@ -24,7 +24,7 @@ async def test_document_collection_delete_preflights_shared_acl_before_side_effe
     shared_acl_guard = AsyncMock(side_effect=HTTPException(status_code=404, detail="Document not found"))
     monkeypatch.setattr(documents, "require_document_content_access", shared_acl_guard)
     stop_ingest = AsyncMock()
-    monkeypatch.setattr(documents, "_stop_pipeline_and_revoke", stop_ingest)
+    monkeypatch.setattr(documents, "_safe_revoke", stop_ingest)
 
     with pytest.raises(HTTPException) as denied:
         await documents.delete_collection_documents(
