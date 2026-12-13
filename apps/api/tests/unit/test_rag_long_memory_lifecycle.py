@@ -75,3 +75,42 @@ async def test_automatic_retirement_ignores_current_enablement_and_preserves_pol
     service.repository.enabled.assert_not_awaited()
     policy.assert_not_called()
     assert await service.enqueue(document.id, "add", automatic=True) is None
+
+
+@pytest.mark.asyncio
+async def test_large_normalized_document_fails_long_memory_without_model_request(monkeypatch):
+    import json
+    from app.models.rag import RAGDocument
+    from app.workers import tasks_long_memory_documents as worker
+
+    document_id = uuid4()
+    operation = SimpleNamespace(
+        id=uuid4(), document_id=document_id, action="add", status="pending",
+        generation=1, attempts=0, payload={"canonical_key": "canonical.json"}, progress={},
+    )
+    document = SimpleNamespace(id=document_id, long_memory_generation=1)
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    session.scalar.return_value = operation
+    session.get.side_effect = lambda model, _: document if model is RAGDocument else operation
+
+    async def project(_, record):
+        operation.progress = record
+        return False
+
+    hipporag = Mock()
+    monkeypatch.setattr(worker, "get_worker_session", lambda: session)
+    monkeypatch.setattr(worker, "Redis", SimpleNamespace(from_url=lambda *a, **kw: AsyncMock()))
+    monkeypatch.setattr(worker, "LongMemoryDocumentService", lambda _: SimpleNamespace(project=project))
+    monkeypatch.setattr(worker, "HippoRAGService", hipporag)
+    monkeypatch.setattr(worker.s3_manager, "get_object",
+                        AsyncMock(return_value=json.dumps({"text": "x" * 500_001}).encode()))
+
+    with pytest.raises(worker.LongMemoryDocumentTooLarge):
+        await worker._execute(str(operation.id))
+
+    assert operation.status == "failed"
+    assert operation.progress["retryable"] is False
+    assert operation.progress["error_code"] == "long_memory_document_too_large"
+    assert "next_retry_at" not in operation.progress
+    hipporag.assert_not_called()

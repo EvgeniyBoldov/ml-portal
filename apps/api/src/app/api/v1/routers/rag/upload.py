@@ -11,6 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import db_uow, get_current_user, get_redis_client
+from app.core.config import get_settings
+from app.core.exceptions import UploadValidationError
 from app.core.security import UserCtx
 from app.core.logging import get_logger
 from app.repositories.factory import get_async_repository_factory, AsyncRepositoryFactory
@@ -68,7 +70,10 @@ async def upload_rag_file(
             except json.JSONDecodeError:
                 doc_tags = [tag.strip() for tag in tags.split(',') if tag.strip()]
         
-        file_content = await file.read()
+        max_bytes = get_settings().UPLOAD_MAX_BYTES
+        file_content = await file.read(max_bytes + 1)
+        if len(file_content) > max_bytes:
+            raise HTTPException(status_code=413, detail=f"Uploaded file exceeds max size of {max_bytes} bytes")
         
         redis = get_redis_client()
         event_publisher = RAGEventPublisher(redis) if redis else None
@@ -91,6 +96,10 @@ async def upload_rag_file(
         
         return result
         
+    except HTTPException:
+        raise
+    except UploadValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except IntegrityError as e:
         logger.error(f"Database integrity error during upload: {str(e)}", exc_info=True)
         await session.rollback()
@@ -100,4 +109,4 @@ async def upload_rag_file(
         )
     except Exception as e:
         logger.error(f"Upload failed: {str(e)}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Failed to upload file: {str(e)}")
+        raise HTTPException(status_code=500, detail="Failed to upload file")

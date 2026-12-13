@@ -26,6 +26,13 @@ from app.workers.session_factory import get_worker_session
 
 logger = get_logger(__name__)
 
+# Matches the Document.content contract in mcp/hipporag/common.py.
+_MAX_HIPPORAG_DOCUMENT_CHARS = 500_000
+
+
+class LongMemoryDocumentTooLarge(ValueError):
+    pass
+
 
 async def _execute(operation_id: str) -> dict:
     settings = get_settings()
@@ -90,6 +97,10 @@ async def _execute(operation_id: str) -> dict:
                     text = str(json.loads(content.decode("utf-8")).get("text") or "")
                     if not text.strip():
                         raise ValueError("Canonical document is empty")
+                    if len(text) > _MAX_HIPPORAG_DOCUMENT_CHARS:
+                        raise LongMemoryDocumentTooLarge(
+                            f"Canonical document exceeds {_MAX_HIPPORAG_DOCUMENT_CHARS:,} characters for LongMemory"
+                        )
                     scopes = list((await session.scalars(select(MemoryScope.key).join(
                         DocumentMemoryScope, DocumentMemoryScope.scope_id == MemoryScope.id,
                     ).where(DocumentMemoryScope.document_id == document.id))).all())
@@ -124,6 +135,9 @@ async def _execute(operation_id: str) -> dict:
                 operation.status = "failed"
                 operation.error = f"{type(exc).__name__}: {exc}"[:1000]
                 record = {**dict(operation.progress or {}), "status": "failed", "error": operation.error}
+                if isinstance(exc, LongMemoryDocumentTooLarge):
+                    record.update(retryable=False, error_code="long_memory_document_too_large")
+                    record.pop("next_retry_at", None)
                 if record.get("retryable") is not False:
                     delay = max(settings.HIPPO_OPERATION_RETRY_DELAY_SECONDS,
                                 float(record.get("retry_after_seconds") or 0))
