@@ -15,7 +15,7 @@ from app.core.logging import get_logger
 from app.adapters.s3_client import s3_manager
 from app.repositories.rag_ingest_repos import AsyncChunkRepository, AsyncSourceRepository
 from app.services.document_artifacts import normalize_document_source_meta, get_document_artifact_key
-from app.services.rag_index_publication import PUBLICATION_FIELD, publish_index
+from app.services.rag_index_publication import PUBLICATION_FIELD, publish_index, schedule_unpublished_cleanup
 from app.storage.paths import get_idempotency_key
 from app.workers.tasks_rag_ingest.stage_context import IngestStageContext, run_stage
 from app.workers.tasks_rag_ingest.stage_results import EmbedResult, IndexResult
@@ -321,6 +321,7 @@ def index_model(
                 # Validate the complete artifact before touching the prior index.
                 # A failed/retried reindex can therefore never leave old points
                 # mixed with a silently truncated new embedding file.
+                schedule_unpublished_cleanup(ctx.session, ctx.source_id, collection_name, publication_id)
                 for start in range(0, len(vectors), batch_size):
                     if not await ctx.is_current_generation():
                         await ctx.session.commit()

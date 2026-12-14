@@ -13,6 +13,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from app.core.exceptions import ConflictError
 from app.models.rag_ingest import RAGIngestOutbox, RAGIngestRun, RAGIngestStageRun
 from app.repositories.factory import AsyncRepositoryFactory
 from app.services.rag_status_manager import RAGStatusManager
@@ -43,10 +44,20 @@ class RAGIngestRunService:
             select(RAGDocument).where(
                 RAGDocument.id == document_id,
                 RAGDocument.tenant_id == self.repo_factory.tenant_id,
-            ).with_for_update()
+            ).with_for_update().execution_options(populate_existing=True)
         )
         if not document:
             raise ValueError(f"Document {document_id} not found")
+
+        active_run_id = await self.session.scalar(
+            select(RAGIngestRun.id).where(
+                RAGIngestRun.doc_id == document_id,
+                RAGIngestRun.generation == int(document.ingest_generation or 0),
+                RAGIngestRun.status.in_(("queued", "running")),
+            ).limit(1)
+        )
+        if active_run_id is not None:
+            raise ConflictError("This document already has a queued or running ingest")
 
         # The row is in the request transaction, so concurrent starts serialize
         # through the document update and every worker can fence by generation.

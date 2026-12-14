@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -36,11 +36,18 @@ async def test_search_switches_generation_and_stops_using_legacy_for_that_docume
 async def test_publication_upserts_one_document_binding_without_committing():
     session = AsyncMock()
     doc, revision = uuid4(), uuid4()
+    previous = uuid4()
+    session.add = Mock()
+    session.scalar.return_value = previous
     await publish_index(session, doc, "current", revision)
 
-    sql = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = session.execute.await_args_list[0].args[0].compile(dialect=postgresql.dialect())
     assert "ON CONFLICT (document_id, collection_name) DO UPDATE" in str(sql)
     assert sql.params == {"document_id": doc, "collection_name": "current", "publication_id": revision}
+    retirement = session.add.call_args.args[0]
+    assert retirement.publication_id == previous
+    assert retirement.document_id == doc
+    assert "DELETE FROM rag_index_retirements" in str(session.execute.await_args_list[1].args[0])
     session.commit.assert_not_awaited()
 
 

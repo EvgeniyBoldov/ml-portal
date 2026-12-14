@@ -244,6 +244,7 @@ def capture_run_stage(monkeypatch, ctx=None):
 
     monkeypatch.setattr(index_mod, "run_stage", fake_run_stage)
     monkeypatch.setattr(index_mod, "publish_index", AsyncMock())
+    monkeypatch.setattr(index_mod, "schedule_unpublished_cleanup", Mock())
     return captured
 
 
@@ -579,6 +580,9 @@ class TestHappyPath:
 
         assert p1[index_mod.PUBLICATION_FIELD] == p2[index_mod.PUBLICATION_FIELD] == publication_id
         assert index_mod.publish_index.await_args.args[:3] == (session, SOURCE, "coll-resolved")
+        index_mod.schedule_unpublished_cleanup.assert_called_once_with(
+            session, SOURCE, "coll-resolved", index_mod.publish_index.await_args.args[3],
+        )
         inst.delete_points.assert_not_awaited()
 
         ctx.set_completed.assert_awaited_once()

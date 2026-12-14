@@ -1,16 +1,32 @@
 """Publish and resolve search revisions under Portal's database transaction."""
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.rag_ingest import RAGIndexPublication
+from app.models.rag_ingest import RAGIndexPublication, RAGIndexRetirement
 
 PUBLICATION_FIELD = "rag_publication_id"
 
 
+def schedule_unpublished_cleanup(
+    session: AsyncSession, document_id: UUID, collection_name: str, publication_id: UUID,
+) -> None:
+    # This deadline is later than the index task's one-hour hard limit.
+    session.add(RAGIndexRetirement(
+        id=publication_id, document_id=document_id, collection_name=collection_name,
+        publication_id=publication_id, available_at=datetime.now(timezone.utc) + timedelta(hours=2),
+    ))
+
+
 async def publish_index(session: AsyncSession, document_id: UUID, collection_name: str, publication_id: UUID) -> None:
+    # The index stage holds the document lock through this transaction.
+    previous = await session.scalar(select(RAGIndexPublication.publication_id).where(
+        RAGIndexPublication.document_id == document_id,
+        RAGIndexPublication.collection_name == collection_name,
+    ))
     statement = insert(RAGIndexPublication).values(
         document_id=document_id, collection_name=collection_name, publication_id=publication_id,
     )
@@ -18,6 +34,13 @@ async def publish_index(session: AsyncSession, document_id: UUID, collection_nam
         index_elements=[RAGIndexPublication.document_id, RAGIndexPublication.collection_name],
         set_={"publication_id": statement.excluded.publication_id},
     ))
+    await session.execute(delete(RAGIndexRetirement).where(RAGIndexRetirement.id == publication_id))
+    if previous != publication_id:
+        session.add(RAGIndexRetirement(
+            document_id=document_id, collection_name=collection_name, publication_id=previous,
+            available_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+        ))
+
 
 
 async def visible_index_hits(session: AsyncSession, hits: list[tuple[str, str, dict]]) -> list[dict]:

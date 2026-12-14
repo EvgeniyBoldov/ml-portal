@@ -260,3 +260,18 @@ class RAGIndexPublication(Base):
     document_id = Column(UUID(as_uuid=True), ForeignKey("ragdocuments.id", ondelete="CASCADE"), primary_key=True)
     collection_name = Column(Text, primary_key=True)
     publication_id = Column(UUID(as_uuid=True), nullable=False)
+
+
+class RAGIndexRetirement(Base):
+    """A superseded publication to remove after readers have switched."""
+
+    __tablename__ = "rag_index_retirements"
+    __table_args__ = (Index("ix_rag_index_retirements_due", "available_at"),)
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    document_id = Column(UUID(as_uuid=True), nullable=False)
+    collection_name = Column(Text, nullable=False)
+    publication_id = Column(UUID(as_uuid=True), nullable=True)
+    attempts = Column(Integer, nullable=False, server_default="0")
+    available_at = Column(DateTime(timezone=True), nullable=False)
+    last_error = Column(Text, nullable=True)

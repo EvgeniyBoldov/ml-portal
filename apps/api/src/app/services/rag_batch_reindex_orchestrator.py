@@ -8,6 +8,7 @@ from sqlalchemy import select, and_, or_, exists
 from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import ConflictError
 from app.core.logging import get_logger
 from app.models.model_registry import ModelRegistry, ModelType, ModelStatus
 from app.models.tenant import Tenants
@@ -93,6 +94,11 @@ class RAGBatchReindexOrchestrator:
                 status_manager = RAGStatusManager(self.session, repo_factory)
                 from app.services.rag_ingest_service import RAGIngestService
                 await RAGIngestService(self.session, repo_factory, status_manager).reindex_document_models(doc_id, aliases)
+            except ConflictError:
+                await self.session.rollback()
+                skipped += len(aliases)
+                items.extend({**item, "model_alias": alias, "status": "skipped", "reason": "ingest_already_running"}
+                             for alias in aliases)
             except Exception as exc:
                 await self.session.rollback()
                 failed += len(aliases)

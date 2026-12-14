@@ -5,6 +5,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
+from qdrant_client.http import models as qm
 from sqlalchemy import select
 
 from app.adapters.impl.qdrant import QdrantVectorStore
@@ -12,8 +13,9 @@ from app.adapters.s3_client import s3_manager
 from app.celery_app import app as celery_app
 from app.core.logging import get_logger
 from app.models.rag import RAGDocument
-from app.models.rag_ingest import RAGArtifactCleanup
+from app.models.rag_ingest import RAGArtifactCleanup, RAGIndexPublication, RAGIndexRetirement
 from app.services.rag_artifact_cleanup import enqueue_cleanup_targets
+from app.services.rag_index_publication import PUBLICATION_FIELD
 from app.services.vector_index_service import physical_index_prefix
 from app.workers.session_factory import get_worker_session
 
@@ -91,6 +93,69 @@ def reconcile_rag_artifact_cleanup() -> int:
         count = 0
         deadline = asyncio.get_running_loop().time() + 45
         while count < 25 and asyncio.get_running_loop().time() < deadline and await _process_cleanup():
+            count += 1
+        return count
+
+    return asyncio.run(run_batch())
+
+
+async def _process_retirement() -> bool:
+    async with get_worker_session() as session:
+        command = await session.scalar(
+            select(RAGIndexRetirement)
+            .where(
+                RAGIndexRetirement.attempts < _MAX_ATTEMPTS,
+                RAGIndexRetirement.available_at <= datetime.now(timezone.utc),
+            )
+            .order_by(RAGIndexRetirement.available_at, RAGIndexRetirement.id)
+            .limit(1)
+            .with_for_update(skip_locked=True)
+        )
+        if command is None:
+            return False
+
+        publication = await session.get(RAGIndexPublication, (command.document_id, command.collection_name))
+        current_id = publication.publication_id if publication else None
+        if current_id != command.publication_id:
+            try:
+                await _delete_retired_points(command)
+            except Exception as exc:
+                logger.warning("RAG index retirement failed document=%s", command.document_id, exc_info=True)
+                command.attempts += 1
+                command.last_error = str(exc)[:1000]
+                delay = min(3600, 30 * 2 ** (command.attempts - 1))
+                command.available_at = datetime.now(timezone.utc) + timedelta(seconds=delay)
+                await session.commit()
+                return True
+        await session.delete(command)
+        await session.commit()
+        return True
+
+
+async def _delete_retired_points(command: RAGIndexRetirement) -> None:
+    store = QdrantVectorStore()
+    client = await store.get_client()
+    try:
+        if not await store.collection_exists(command.collection_name):
+            return
+        document = qm.FieldCondition(key="source_id", match=qm.MatchValue(value=str(command.document_id)))
+        if command.publication_id is None:
+            revision = qm.IsEmptyCondition(is_empty=qm.PayloadField(key=PUBLICATION_FIELD))
+        else:
+            revision = qm.FieldCondition(
+                key=PUBLICATION_FIELD, match=qm.MatchValue(value=str(command.publication_id)),
+            )
+        await store.delete_by_filter(command.collection_name, qm.Filter(must=[document, revision]))
+    finally:
+        await client.close()
+
+
+@celery_app.task(queue="cleanup_low", acks_late=True, reject_on_worker_lost=True)
+def reconcile_rag_index_retirement() -> int:
+    async def run_batch() -> int:
+        count = 0
+        deadline = asyncio.get_running_loop().time() + 45
+        while count < 25 and asyncio.get_running_loop().time() < deadline and await _process_retirement():
             count += 1
         return count
 
