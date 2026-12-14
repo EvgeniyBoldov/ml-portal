@@ -245,20 +245,19 @@ async def authenticate_task(
 Principal = Annotated[TaskPrincipal, Depends(authenticate_task)]
 
 
-async def _route_agent(session: Session, slug: str | None) -> tuple[str | None, str]:
-    """Route the task to a single agent only when that agent serves A2A launches.
-
-    A missing, unknown or non-A2A slug falls back to the whole-planner path: the
-    task text stays answerable instead of being rejected.
-    """
-    if not slug:
+async def _route_agent(session: Session, body: TaskRequest) -> tuple[str | None, str]:
+    """Use the planner only when the request omits the agent field."""
+    if "agent" not in body.model_fields_set:
         return None, "missing_slug"
+    slug = body.agent
+    if not slug:
+        raise HTTPException(422, detail={"code": "a2a_agent_slug_required"})
     try:
         agent = await AgentService(session).get_agent_by_slug(slug)
-    except AgentNotFoundError:
-        return None, "unknown_slug"
+    except AgentNotFoundError as exc:
+        raise HTTPException(404, detail={"code": "a2a_agent_not_found"}) from exc
     if AgentLaunchMode.A2A not in agent_launch_modes(agent):
-        return None, "a2a_mode_disabled"
+        raise HTTPException(422, detail={"code": "a2a_agent_mode_disabled"})
     return agent.slug, "a2a_agent"
 
 
@@ -418,7 +417,7 @@ async def _execution_owner(
 async def admit_task(body: TaskRequest, session: Session, principal: Principal, request: Request) -> AcceptedTask:
     request.state.a2a_task_id = body.task_id
     request_id = (get_request_id(request) or "")[:255]
-    launch_slug, route_reason = await _route_agent(session, body.agent)
+    launch_slug, route_reason = await _route_agent(session, body)
     logger.info(
         "a2a_task_target request_id=%r task_id=%r principal=%s requested_agent=%r target=%s reason=%s",
         request_id, body.task_id, principal.namespace, body.agent, "agent" if launch_slug else "planner", route_reason,

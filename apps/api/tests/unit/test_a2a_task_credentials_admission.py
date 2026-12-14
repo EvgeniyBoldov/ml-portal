@@ -121,3 +121,36 @@ async def test_adapter_provider_does_not_require_header(admission):
 
     assert len(items) == 1
     assert items[0].payload == {"token": SECRET}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("agent", "status", "code"), [
+    (None, 422, "a2a_agent_slug_required"),
+    ("  ", 422, "a2a_agent_slug_required"),
+    ("absent", 404, "a2a_agent_not_found"),
+    ("disabled", 422, "a2a_agent_mode_disabled"),
+])
+async def test_explicit_agent_never_selects_planner(monkeypatch, agent, status, code):
+    lookup = AsyncMock(return_value=SimpleNamespace(slug=agent))
+    if agent == "absent":
+        lookup.side_effect = a2a.AgentNotFoundError(agent)
+    monkeypatch.setattr(a2a, "AgentService", lambda session: SimpleNamespace(get_agent_by_slug=lookup))
+    monkeypatch.setattr(a2a, "agent_launch_modes", lambda row: [])
+    body = a2a.TaskRequest(task_id="task-1", conversation_id="chat-1", agent=agent, data={})
+    with pytest.raises(HTTPException) as error:
+        await a2a._route_agent(MagicMock(), body)
+    assert error.value.status_code == status
+    assert error.value.detail == {"code": code}
+
+
+@pytest.mark.asyncio
+async def test_omitted_agent_selects_planner_and_enabled_agent_is_direct(monkeypatch):
+    lookup = AsyncMock(return_value=SimpleNamespace(slug="enabled"))
+    monkeypatch.setattr(a2a, "AgentService", lambda session: SimpleNamespace(get_agent_by_slug=lookup))
+    monkeypatch.setattr(a2a, "agent_launch_modes", lambda row: [a2a.AgentLaunchMode.A2A])
+    data = {"task_id": "task-1", "conversation_id": "chat-1", "data": {}}
+    assert await a2a._route_agent(MagicMock(), a2a.TaskRequest(**data)) == (None, "missing_slug")
+    lookup.assert_not_awaited()
+    assert await a2a._route_agent(MagicMock(), a2a.TaskRequest(**data, agent="enabled")) == (
+        "enabled", "a2a_agent",
+    )
