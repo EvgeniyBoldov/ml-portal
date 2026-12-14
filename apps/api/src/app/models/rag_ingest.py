@@ -225,6 +225,7 @@ class RAGIngestStageOutbox(Base):
     payload = Column(JSONB, nullable=False, server_default="{}")
     status = Column(String(20), nullable=False, server_default="pending")
     attempts = Column(Integer, nullable=False, server_default="0")
+    deliveries = Column(Integer, nullable=False, server_default="0")
     celery_task_id = Column(String(64), nullable=True)
     last_error = Column(Text, nullable=True)
     available_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

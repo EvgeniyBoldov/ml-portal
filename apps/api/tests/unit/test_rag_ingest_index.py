@@ -115,6 +115,7 @@ def make_ctx(
         generation=generation,
         celery_task_id=celery_task_id,
         elapsed_sec=1.25,
+        lock_current_attempt=AsyncMock(),
         set_processing=AsyncMock(),
         set_completed=AsyncMock(),
         check_idempotency=AsyncMock(return_value=None),

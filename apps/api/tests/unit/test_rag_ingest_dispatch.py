@@ -101,6 +101,7 @@ def make_stage_command(run, **over):
         payload={"canonical_key": "k"},
         status="pending",
         attempts=0,
+        deliveries=0,
         celery_task_id=None,
         last_error=None,
         available_at=datetime.now(timezone.utc),

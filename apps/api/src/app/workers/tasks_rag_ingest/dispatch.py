@@ -6,13 +6,14 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from celery import Task
-from sqlalchemy import select
+from sqlalchemy import and_, select
 
 from app.celery_app import app as celery_app
-from app.models.rag_ingest import RAGIngestRun
+from app.models.rag_ingest import RAGIngestRun, RAGIngestStageRun
 from app.repositories.factory import AsyncRepositoryFactory
 from app.services.rag_status_manager import RAGStatusManager
 from app.workers.session_factory import get_worker_session
+from app.workers.tasks_rag_ingest.delivery import LEGACY_MEMORY_STAGES, MAX_DELIVERIES, delivery_due
 
 
 async def _dispatch(outbox_id: str) -> str | None:
@@ -54,8 +55,8 @@ async def _dispatch(outbox_id: str) -> str | None:
         payload = dict(outbox.payload or {})
         payload.setdefault("source_id", str(run.doc_id))
         from app.models.rag_ingest import RAGIngestStageOutbox
-        if run.resume_stage == "embed":
-            stage_keys = [f"embed.{alias}" for alias in run.target_models]
+        if run.resume_stage in {"embed", "index"}:
+            stage_keys = [f"{run.resume_stage}.{alias}" for alias in run.target_models]
         else:
             stage_keys = ["extract"]
         stage_commands = [
@@ -108,14 +109,46 @@ async def _dispatch_stage(outbox_id: str) -> str | None:
         if not row:
             return None
         command, run = row
-        if command.status != "pending" or (
-            run.status not in {"queued", "running"} and not (command.stage_key in {"shadow", "hipporag"} and run.status == "completed")
+        now = datetime.now(timezone.utc)
+        if command.status not in {"pending", "dispatched"} or (
+            run.status not in {"queued", "running"} and not (command.stage_key in LEGACY_MEMORY_STAGES and run.status == "completed")
         ):
+            return command.celery_task_id
+        if command.available_at and command.available_at > now:
             return command.celery_task_id
 
         if int(document.ingest_generation or 0) != run.generation:
             command.status = "cancelled"
             run.status = "cancelled"
+            await session.commit()
+            return None
+
+        stage_run = None
+        if command.status == "dispatched":
+            expired = (await session.execute(
+                select(RAGIngestStageOutbox, RAGIngestStageRun)
+                .outerjoin(RAGIngestStageRun, and_(RAGIngestStageRun.run_id == RAGIngestStageOutbox.run_id,
+                    RAGIngestStageRun.stage_key == RAGIngestStageOutbox.stage_key))
+                .where(RAGIngestStageOutbox.id == command.id, delivery_due(now)),
+            )).first()
+            if expired is None:
+                return command.celery_task_id
+            _, stage_run = expired
+
+        if command.deliveries >= MAX_DELIVERIES:
+            reason = "Ingest stage delivery attempts exhausted"
+            if command.stage_key in LEGACY_MEMORY_STAGES:
+                command.status = "failed"
+                command.last_error = reason
+            else:
+                from app.workers.tasks_rag_ingest.stage_context import IngestStageContext
+                factory = AsyncRepositoryFactory(session, run.tenant_id)
+                context = IngestStageContext(
+                    source_id=run.doc_id, tenant_id=run.tenant_id, stage_name=command.stage_key,
+                    session=session, redis=None, settings=None, repo_factory=factory, event_publisher=None,
+                    status_manager=RAGStatusManager(session, factory), run_id=run.id, generation=run.generation,
+                )
+                await context.set_failed(reason)
             await session.commit()
             return None
 
@@ -145,8 +178,21 @@ async def _dispatch_stage(outbox_id: str) -> str | None:
             task_args = [[payload], str(run.tenant_id), None, str(run.id)]
         else:
             raise ValueError(f"Unsupported RAG ingest stage command: {stage}")
-        task_id = str(uuid4())
+        # A duplicate delivery of the queued message can still win admission.
+        # After a running attempt expires, only the replacement ID is valid.
+        task_id = command.celery_task_id
+        if not task_id or (stage_run is not None and stage_run.status == "processing"):
+            task_id = str(uuid4())
         command.attempts = int(command.attempts or 0) + 1
+        try:
+            task_fn.apply_async(args=task_args, task_id=task_id)
+        except Exception as exc:
+            command.last_error = f"broker publish failed: {type(exc).__name__}: {exc}"[:500]
+            command.available_at = datetime.now(timezone.utc) + timedelta(
+                seconds=min(300, 2 ** min(int(command.attempts or 1), 8))
+            )
+            await session.commit()
+            raise
         # Persist the task id while it is queued, so stop/retry controls can
         # operate before the worker starts the task. The stage itself will
         # publish processing/completed/failed events with metrics.
@@ -159,16 +205,12 @@ async def _dispatch_stage(outbox_id: str) -> str | None:
                 node.celery_task_id = task_id
                 node.updated_at = datetime.now(timezone.utc)
                 await session.flush()
-        try:
-            task_fn.apply_async(args=task_args, task_id=task_id)
-        except Exception as exc:
-            command.last_error = f"broker publish failed: {type(exc).__name__}: {exc}"[:500]
-            command.available_at = datetime.now(timezone.utc) + timedelta(
-                seconds=min(300, 2 ** min(int(command.attempts or 1), 8))
-            )
-            await session.commit()
-            raise
+        if stage_run is not None:
+            stage_run.status = "queued"
+            stage_run.celery_task_id = task_id
+            stage_run.started_at = None
         command.status = "dispatched"
+        command.deliveries += 1
         command.celery_task_id = task_id
         command.dispatched_at = datetime.now(timezone.utc)
         command.last_error = None

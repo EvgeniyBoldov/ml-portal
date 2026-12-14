@@ -133,6 +133,7 @@ def extract_document(
             content_type="text/plain",
         )
 
+        await ctx.lock_current_attempt()
         published = await DocumentSourceMetadataService(ctx.session).upsert_artifact(
             ctx.source_id,
             ctx.tenant_id,

@@ -91,6 +91,8 @@ class RAGIngestRunService:
 
     @staticmethod
     def _stage_keys(resume_stage: str | None, models: list[str]) -> list[str]:
+        if resume_stage == "index":
+            return [f"index.{model}" for model in models]
         if resume_stage == "embed":
             return [item for model in models for item in (f"embed.{model}", f"index.{model}")]
         return ["extract", "normalize", "chunk"] + [

@@ -83,6 +83,7 @@ def embed_chunks_model(
             if max_tokens <= 0:
                 raise ValueError(f"Embedding token limit is unknown for {model_alias}")
 
+            await ctx.lock_current_attempt()
             await emb_status_repo.create_or_update(
                 source_id=ctx.source_id,
                 model_alias=model_alias,
@@ -114,6 +115,7 @@ def embed_chunks_model(
 
                 processed_count += len(batch_chunks)
 
+                await ctx.lock_current_attempt()
                 await emb_status_repo.update_done_count(ctx.source_id, model_alias, processed_count)
 
                 from app.services.outbox_helper import emit_embed_progress
@@ -132,9 +134,7 @@ def embed_chunks_model(
 
             # 6. Save Embeddings to S3 (JSONL)
             embeddings_jsonl = "\n".join(json.dumps(e, ensure_ascii=False) for e in embeddings_data)
-            embeddings_checksum = calculate_text_checksum(
-                f"{resolved_chunks_key}:{model_alias}:{target.fingerprint}:{len(embeddings_data)}"
-            )
+            embeddings_checksum = calculate_text_checksum(embeddings_jsonl)
 
             embeddings_key = get_embeddings_path(
                 ctx.tenant_id, ctx.source_id, model_alias, embeddings_checksum, "v1", 0
@@ -148,12 +148,14 @@ def embed_chunks_model(
 
             # Publish against current metadata. Different model branches may
             # finish concurrently and must retain each other's artifact keys.
+            await ctx.lock_current_attempt()
             published = await DocumentSourceMetadataService(ctx.session).publish_embedding_artifact(
                 ctx.source_id,
                 ctx.tenant_id,
                 model_alias,
                 {
                 "key": embeddings_key,
+                "chunks_key": resolved_chunks_key,
                 "embedding_fingerprint": target.fingerprint,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
                 },

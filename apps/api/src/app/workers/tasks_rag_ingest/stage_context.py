@@ -67,6 +67,10 @@ logger = get_logger(__name__)
 T = TypeVar("T")
 
 
+class StageAttemptSuperseded(RuntimeError):
+    """The worker no longer owns the durable stage command."""
+
+
 @dataclass
 class IngestStageContext:
     """Runtime context available to every ingest stage."""
@@ -87,6 +91,7 @@ class IngestStageContext:
     run_id: Optional[uuid.UUID] = None
     generation: Optional[int] = None
     start_time: float = field(default_factory=time.monotonic)
+    attempt_managed: bool = False
 
     long_memory_operation_ids: list[str] = field(default_factory=list)
     pending_idempotency: list[tuple[str, Dict[str, Any], int]] = field(default_factory=list)
@@ -106,6 +111,7 @@ class IngestStageContext:
 
     async def set_processing(self) -> None:
         """Mark current stage as PROCESSING."""
+        await self.lock_current_attempt()
         await self.status_manager.transition_stage(
             doc_id=self.source_id,
             stage=self.stage_name,
@@ -120,6 +126,7 @@ class IngestStageContext:
 
     async def set_completed(self, metrics: Optional[Dict[str, Any]] = None) -> None:
         """Mark current stage as COMPLETED with optional metrics."""
+        await self.lock_current_attempt()
         await self.status_manager.transition_stage(
             doc_id=self.source_id,
             stage=self.stage_name,
@@ -131,6 +138,7 @@ class IngestStageContext:
 
     async def set_failed(self, error: str) -> None:
         """Mark current stage as FAILED."""
+        await self.lock_current_attempt()
         await self.status_manager.transition_stage(
             doc_id=self.source_id,
             stage=self.stage_name,
@@ -234,14 +242,54 @@ class IngestStageContext:
         from app.models.rag import RAGDocument
         from app.models.rag_ingest import RAGIngestRun
         result = await self.session.execute(
-            select(RAGDocument.ingest_generation, RAGIngestRun.status).where(
-                RAGDocument.id == self.source_id,
-                RAGIngestRun.id == self.run_id,
-                RAGIngestRun.doc_id == self.source_id,
-            )
+            select(RAGDocument.ingest_generation, RAGIngestRun.status)
+            .join(RAGIngestRun, RAGIngestRun.doc_id == RAGDocument.id)
+            .where(RAGDocument.id == self.source_id, RAGIngestRun.id == self.run_id)
         )
         row = result.first()
         return bool(row and int(row[0] or 0) == self.generation and row[1] in {"queued", "running"})
+
+    async def admit_attempt(self) -> bool:
+        if self.run_id is None or self.generation is None or not self.celery_task_id:
+            return True
+        from app.models.rag_ingest import RAGIngestStageRun
+
+        await self.status_manager._lock_document_row(self.source_id)
+        command = await self._attempt_command()
+        if command is None:
+            return False
+        self.attempt_managed = True
+        if not await self.is_current_attempt(command):
+            return False
+        stage = await self.session.scalar(select(RAGIngestStageRun).where(
+            RAGIngestStageRun.run_id == self.run_id, RAGIngestStageRun.stage_key == self.stage_name,
+        ).execution_options(populate_existing=True))
+        if stage is None or stage.status not in {"pending", "queued"}:
+            return False
+        stage.status = "processing"
+        stage.started_at = datetime.now(timezone.utc)
+        stage.celery_task_id = self.celery_task_id
+        await self.session.commit()
+        return True
+
+    async def _attempt_command(self):
+        from app.models.rag_ingest import RAGIngestStageOutbox
+        return await self.session.scalar(select(RAGIngestStageOutbox).where(
+            RAGIngestStageOutbox.run_id == self.run_id, RAGIngestStageOutbox.stage_key == self.stage_name,
+        ).execution_options(populate_existing=True))
+
+    async def is_current_attempt(self, command=None) -> bool:
+        if self.attempt_managed:
+            command = command if command is not None else await self._attempt_command()
+            if command is None or command.status != "dispatched" or command.celery_task_id != self.celery_task_id:
+                return False
+        return await self.is_current_generation()
+
+    async def lock_current_attempt(self) -> None:
+        if self.attempt_managed:
+            await self.status_manager._lock_document_row(self.source_id)
+            if not await self.is_current_attempt():
+                raise StageAttemptSuperseded(self.stage_name)
 
     async def mark_stale(self) -> None:
         """Finish an obsolete run without touching the current UI projection."""
@@ -561,7 +609,11 @@ def run_stage(
                     await ctx.mark_stale()
                     await ctx.session.commit()
                     return {"source_id": source_id, "stale": True}
+                if not await ctx.admit_attempt():
+                    await ctx.session.rollback()
+                    return {"source_id": source_id, "stale": True}
                 result = await execute_fn(ctx)
+                await ctx.lock_current_attempt()
                 data = result.to_dict() if hasattr(result, "to_dict") else result
                 if not await ctx.is_current_generation():
                     await ctx.session.rollback()
@@ -596,6 +648,9 @@ def run_stage(
                         # owns delivery after this best-effort notification.
                         logger.warning("RAG stage dispatch deferred to recovery command=%s", command_id, exc_info=True)
                 return data
+            except StageAttemptSuperseded:
+                await ctx.session.rollback()
+                return {"source_id": source_id, "stale": True}
             except Exception as exc:
                 logger.error(
                     "RAG ingest stage failed: stage=%s source_id=%s tenant_id=%s celery_task_id=%s error=%s",
@@ -609,12 +664,16 @@ def run_stage(
                 stage_error = f"{type(exc).__name__}: {exc}"
                 try:
                     await ctx.session.rollback()
+                    await ctx.lock_current_attempt()
                     if not await ctx.is_current_generation():
                         await ctx.mark_stale()
                         await ctx.session.commit()
                         return {"source_id": source_id, "stale": True}
                     await ctx.set_failed(stage_error)
                     await ctx.session.commit()
+                except StageAttemptSuperseded:
+                    await ctx.session.rollback()
+                    return {"source_id": source_id, "stale": True}
                 except Exception as status_exc:
                     logger.error(
                         "Failed to persist FAILED status in-stage: stage=%s source_id=%s error=%s",

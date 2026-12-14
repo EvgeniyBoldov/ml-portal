@@ -154,6 +154,7 @@ def chunk_document(
         # Publish under the shared document -> source lock before replacing
         # canonical rows. This keeps chunks, artifact metadata and stage state
         # in one transaction while merging against the latest metadata.
+        await ctx.lock_current_attempt()
         published = await DocumentSourceMetadataService(ctx.session).upsert_artifact(
             ctx.source_id,
             ctx.tenant_id,

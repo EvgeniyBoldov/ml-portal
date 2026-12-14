@@ -362,7 +362,7 @@ class RAGStatusManager:
             celery_task_id если нужно убить задачу, иначе None
         """
         logger.info(f"Stopping stage {stage} for document {doc_id}")
-        await self._lock_document_row(doc_id)
+        document = await self._lock_document_row(doc_id)
         
         node_type, node_key = self._split_stage_name(stage)
         
@@ -372,6 +372,11 @@ class RAGStatusManager:
             logger.warning(f"Stage {stage} not found for document {doc_id}")
             return None
         
+        if document is not None:
+            await self.session.refresh(current_node)
+        if current_node.status not in {"queued", "processing"}:
+            raise StatusTransitionError(f"Stage {stage} is no longer running")
+
         # Сохраняем task_id до перехода статуса
         task_id = getattr(current_node, 'celery_task_id', None)
         
@@ -385,8 +390,52 @@ class RAGStatusManager:
         # Cascade: останавливаем последующие этапы
         await self._cascade_reset_downstream(doc_id, stage)
         
+        if document is not None:
+            await self._cancel_stage_commands(doc_id, document.ingest_generation, stage)
+
         # Возвращаем task_id для отмены в Celery
         return task_id
+
+    async def _cancel_stage_commands(self, doc_id: UUID, generation: int, stage: str) -> None:
+        from app.models.rag_ingest import RAGIngestOutbox, RAGIngestRun, RAGIngestStageOutbox, RAGIngestStageRun
+
+        run = await self.session.scalar(select(RAGIngestRun).where(
+            RAGIngestRun.doc_id == doc_id, RAGIngestRun.generation == generation,
+            RAGIngestRun.status.in_(("queued", "running")),
+        ))
+        if run is None:
+            return
+        stages = (stage, f"index.{stage.split('.', 1)[1]}") if stage.startswith("embed.") else (stage,)
+        pipeline = stage in {"extract", "normalize", "chunk"}
+        now = datetime.now(timezone.utc)
+        stage_rows = (await self.session.scalars(select(RAGIngestStageRun).where(
+            RAGIngestStageRun.run_id == run.id,
+        ))).all()
+        active = {"pending", "queued", "processing"}
+        for item in stage_rows:
+            if item.status in active and (pipeline or item.stage_key in stages):
+                item.status = "cancelled"
+                item.finished_at = now
+        commands = update(RAGIngestStageOutbox).where(
+            RAGIngestStageOutbox.run_id == run.id, RAGIngestStageOutbox.status.in_(("pending", "dispatched")),
+        )
+        if not pipeline:
+            commands = commands.where(RAGIngestStageOutbox.stage_key.in_(stages))
+        await self.session.execute(commands.values(status="cancelled"))
+        if pipeline:
+            await self.session.execute(update(RAGIngestOutbox).where(
+                RAGIngestOutbox.run_id == run.id, RAGIngestOutbox.status == "pending",
+            ).values(status="cancelled"))
+            run.status = "cancelled"
+            run.finished_at = now
+        elif stage_rows and all(item.status not in active for item in stage_rows):
+            if any(item.status == "failed" for item in stage_rows):
+                run.status = "failed"
+            elif any(item.status == "completed" and item.stage_key.startswith("index.") for item in stage_rows):
+                run.status = "completed"
+            else:
+                run.status = "cancelled"
+            run.finished_at = now
 
     async def stop_ingest(self, doc_id: UUID) -> Dict[str, Any]:
         """

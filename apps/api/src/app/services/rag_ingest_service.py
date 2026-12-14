@@ -16,7 +16,7 @@ from app.core.logging import get_logger
 from app.repositories.factory import AsyncRepositoryFactory
 from app.schemas.common import DocumentStatus, Step
 from app.schemas.rag import IngestRequest, IngestResponse, IngestProgress
-from app.services.document_artifacts import get_document_artifact_key
+from app.services.document_artifacts import get_document_artifact_key, normalize_document_source_meta
 from app.services.rag_encoder_cutover import lock_encoder_changes
 from app.services.rag_ingest_run_service import RAGIngestRunService
 from app.services.rag_status_manager import RAGStatusManager, StageStatus
@@ -149,6 +149,33 @@ class RAGIngestService:
         }
 
     # ── reindex ──────────────────────────────────────────
+
+    async def retry_index(self, document_id: UUID, model_alias: str) -> Dict[str, Any]:
+        """Resume from a versioned embedding artifact when it matches the current input."""
+        from app.adapters.s3_client import s3_manager
+        from app.core.config import get_settings
+        from app.services.vector_index_service import VectorIndexService
+
+        await lock_encoder_changes(self.session, shared=True)
+        source = await self.source_repo.get_by_id(document_id)
+        meta = normalize_document_source_meta(source.meta if source else None)
+        artifact = (meta.get("embedding_artifacts") or {}).get(model_alias)
+        chunks_key = get_document_artifact_key(meta, "chunks")
+        if not isinstance(artifact, dict) or not chunks_key or artifact.get("chunks_key") != chunks_key:
+            return await self.reindex_document(document_id, model_alias)
+        embeddings_key = artifact.get("key")
+        target = await VectorIndexService(self.session).resolve("embedding", model_alias)
+        if (not embeddings_key or artifact.get("embedding_fingerprint") != target.fingerprint
+                or not await s3_manager.object_exists(get_settings().S3_BUCKET_RAG, embeddings_key)):
+            return await self.reindex_document(document_id, model_alias)
+
+        await self.status_manager.retry_stage(document_id, f"index.{model_alias}")
+        run = await self._runs.create(
+            document_id, trigger="retry", target_models=[model_alias], resume_stage="index",
+            payload={"source_id": str(document_id), "model_alias": model_alias, "embeddings_key": embeddings_key},
+        )
+        return {"document_id": str(document_id), "model_alias": model_alias,
+                "task_id": await self._commit_and_dispatch(run.id), "status": "reindex_started"}
 
     async def reindex_document(self, document_id: UUID, model_alias: str) -> Dict[str, Any]:
         """Reindex a single model, preserving the response used by existing callers."""

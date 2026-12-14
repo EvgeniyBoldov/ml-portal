@@ -326,6 +326,7 @@ def index_model(
                 # mixed with a silently truncated new embedding file.
                 schedule_unpublished_cleanup(ctx.session, ctx.source_id, collection_name, publication_id)
                 for start in range(0, len(vectors), batch_size):
+                    await ctx.lock_current_attempt()
                     if not await ctx.is_current_generation():
                         await ctx.session.commit()
                         raise RuntimeError("Ingest generation changed before vector upsert")

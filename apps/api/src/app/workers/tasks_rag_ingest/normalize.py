@@ -130,6 +130,7 @@ def normalize_document(
         )
 
         # 6.1. Persist canonical artifact on Source and RAGDocument
+        await ctx.lock_current_attempt()
         published = await DocumentSourceMetadataService(ctx.session).publish_canonical_artifact(
             ctx.source_id,
             ctx.tenant_id,
