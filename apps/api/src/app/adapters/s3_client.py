@@ -52,18 +52,23 @@ class S3Client:
         return self.client
     
     async def upload_file(self, bucket: str, key: str, file_path: str, 
-                          metadata: Optional[Dict[str, str]] = None) -> bool:
+                          metadata: Optional[Dict[str, str]] = None, *,
+                          content_type: str | None = None) -> bool:
         """Upload file to S3/MinIO"""
         try:
             client = self._get_client()
             
+            extra: dict[str, Any] = {"Metadata": metadata} if metadata else {}
+            if content_type is not None:
+                extra["ContentType"] = content_type
+
             # Run in executor to avoid blocking event loop
             loop = asyncio.get_event_loop()
             await loop.run_in_executor(
                 None,
                 lambda: client.upload_file(
                     file_path, bucket, key,
-                    ExtraArgs={'Metadata': metadata} if metadata else None
+                    ExtraArgs=extra or None
                 )
             )
             

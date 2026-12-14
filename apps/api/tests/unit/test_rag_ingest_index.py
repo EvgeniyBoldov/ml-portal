@@ -154,7 +154,14 @@ def install_repos(monkeypatch, chunks, source):
 
     def chunk_ctor(session, tenant_id):
         made["chunk"] = (session, tenant_id)
-        return SimpleNamespace(get_by_source_id=AsyncMock(return_value=chunks))
+        return SimpleNamespace(
+            get_text_sizes_by_source_id=AsyncMock(side_effect=lambda _: {
+                chunk.chunk_id: len((chunk.meta or {}).get("text", "").encode("utf-8")) for chunk in chunks
+            }),
+            get_by_source_id=AsyncMock(side_effect=lambda _, chunk_ids: [
+                chunk for chunk in chunks if chunk.chunk_id in chunk_ids
+            ]),
+        )
 
     def source_ctor(session, tenant_id):
         return SimpleNamespace(get_by_id=AsyncMock(return_value=source))
@@ -171,13 +178,13 @@ def install_qdrant(monkeypatch, collection_exists=True):
     inst = SimpleNamespace(
         upsert=AsyncMock(),
         ensure_collection=AsyncMock(),
-        delete_points=AsyncMock(),
+        delete_by_filter=AsyncMock(),
         count_by_filter=AsyncMock(),
         collection_exists=AsyncMock(return_value=collection_exists),
     )
     inst.count_by_filter.side_effect = lambda *_: sum(len(call.args[1]) for call in inst.upsert.await_args_list)
     made["instance"] = inst
-    _attrs = ("upsert", "ensure_collection", "delete_points", "collection_exists", "count_by_filter")
+    _attrs = ("upsert", "ensure_collection", "delete_by_filter", "collection_exists", "count_by_filter")
 
     class FakeQdrant:
         def __init__(self):
@@ -585,7 +592,7 @@ class TestHappyPath:
         index_mod.schedule_unpublished_cleanup.assert_called_once_with(
             session, SOURCE, "coll-resolved", index_mod.publish_index.await_args.args[3],
         )
-        inst.delete_points.assert_not_awaited()
+        inst.delete_by_filter.assert_not_awaited()
 
         ctx.set_completed.assert_awaited_once()
         metrics = ctx.set_completed.await_args.kwargs["metrics"]
@@ -846,7 +853,7 @@ class TestFailureHandling:
         with pytest.raises(IOError, match="Failed to download embeddings artifact"):
             index_mod.index_model.run(embed_payload(), str(TENANT))
         # upsert never started → no cleanup attempted
-        qdrant["instance"].delete_points.assert_not_awaited()
+        qdrant["instance"].delete_by_filter.assert_not_awaited()
 
     def test_upsert_retries_then_succeeds(self, monkeypatch):
         ctx, qdrant = self._env(monkeypatch)
@@ -887,14 +894,33 @@ class TestFailureHandling:
             index_mod.index_model.run(embed_payload(), str(TENANT))
 
         assert inst.upsert.await_count == 3
-        inst.delete_points.assert_awaited_once()
-        args = inst.delete_points.await_args.args
-        assert args[0] == "coll-resolved"
-        assert args[1] == [
-            _build_stable_point_id(str(TENANT), str(SOURCE), "m1", "c1",
-                                   generation=3, attempt_id=inst.upsert.await_args.args[2][0][index_mod.PUBLICATION_FIELD])]
+        inst.delete_by_filter.assert_awaited_once()
+        inst.delete_by_filter.assert_awaited_once_with("coll-resolved", {
+            "source_id": str(SOURCE),
+            index_mod.PUBLICATION_FIELD: inst.upsert.await_args.args[2][0][index_mod.PUBLICATION_FIELD],
+        })
         ctx.set_completed.assert_not_awaited()
         ctx.save_idempotency.assert_not_awaited()
+
+    def test_later_batch_failure_retires_the_entire_unpublished_generation(self, monkeypatch):
+        ctx = make_ctx()
+        store = install_qdrant(monkeypatch)["instance"]
+        store.upsert = AsyncMock(side_effect=[None, *[RuntimeError("second batch unavailable")] * 3])
+        install_vector_index(monkeypatch, make_target())
+        install_s3(monkeypatch, "\n".join([artifact_line("c1"), artifact_line("c2")]))
+        install_repos(monkeypatch, [chunk_row("c1"), chunk_row("c2")], SimpleNamespace(meta=source_meta()))
+        capture_run_stage(monkeypatch, ctx)
+        monkeypatch.setattr(index_mod, "_INDEX_BATCH_SIZE", 1)
+        monkeypatch.setattr(index_mod.asyncio, "sleep", AsyncMock())
+
+        with pytest.raises(RuntimeError, match="second batch unavailable"):
+            index_mod.index_model.run(embed_payload(), str(TENANT))
+
+        index_mod.publish_index.assert_not_awaited()
+        publication_id = store.upsert.await_args_list[0].args[2][0][index_mod.PUBLICATION_FIELD]
+        store.delete_by_filter.assert_awaited_once_with("coll-resolved", {
+            "source_id": str(SOURCE), index_mod.PUBLICATION_FIELD: publication_id,
+        })
 
     def test_cleanup_skipped_when_collection_missing(self, monkeypatch):
         ctx, qdrant = self._env(monkeypatch, collection_exists=False)
@@ -905,18 +931,18 @@ class TestFailureHandling:
             index_mod.index_model.run(embed_payload(), str(TENANT))
 
         inst.collection_exists.assert_awaited_once_with("coll-resolved")
-        inst.delete_points.assert_not_awaited()
+        inst.delete_by_filter.assert_not_awaited()
 
     def test_cleanup_failure_swallowed(self, monkeypatch):
         ctx, qdrant = self._env(monkeypatch)
         inst = qdrant["instance"]
         inst.upsert = AsyncMock(side_effect=RuntimeError("boom"))
-        inst.delete_points = AsyncMock(side_effect=RuntimeError("cleanup failed"))
+        inst.delete_by_filter = AsyncMock(side_effect=RuntimeError("cleanup failed"))
 
         with pytest.raises(RuntimeError, match="^boom$"):
             index_mod.index_model.run(embed_payload(), str(TENANT))
 
-        inst.delete_points.assert_awaited_once()
+        inst.delete_by_filter.assert_awaited_once()
 
     def test_generation_change_before_upsert(self, monkeypatch):
         ctx, qdrant = self._env(monkeypatch)
@@ -929,7 +955,7 @@ class TestFailureHandling:
 
         inst.upsert.assert_not_awaited()
         # upsert_started is still False → no point cleanup
-        inst.delete_points.assert_not_awaited()
+        inst.delete_by_filter.assert_not_awaited()
         assert ctx.session.commit_calls >= 2  # resolve + pre-batch commit
 
     def test_generation_change_after_upsert_deletes_written_points(self, monkeypatch):
@@ -944,10 +970,11 @@ class TestFailureHandling:
 
         inst.upsert.assert_awaited_once()
         index_mod.publish_index.assert_not_awaited()
-        inst.delete_points.assert_awaited_once()
-        for call in inst.delete_points.await_args_list:
-            assert call.args[0] == "coll-resolved"
-            assert len(call.args[1]) == 1
+        inst.delete_by_filter.assert_awaited_once()
+        inst.delete_by_filter.assert_awaited_once_with("coll-resolved", {
+            "source_id": str(SOURCE),
+            index_mod.PUBLICATION_FIELD: inst.upsert.await_args.args[2][0][index_mod.PUBLICATION_FIELD],
+        })
 
 
     def test_incomplete_backend_write_cannot_publish(self, monkeypatch):
@@ -960,5 +987,5 @@ class TestFailureHandling:
             index_mod.index_model.run(embed_payload(), str(TENANT))
 
         index_mod.publish_index.assert_not_awaited()
-        inst.delete_points.assert_awaited_once()
+        inst.delete_by_filter.assert_awaited_once()
         ctx.set_completed.assert_not_awaited()

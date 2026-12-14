@@ -501,6 +501,13 @@ class IngestStageContext:
             raise IOError(f"Failed to read RAG artifact {key}")
         return content
 
+    async def s3_put_jsonl(self, key: str, path: str) -> None:
+        uploaded = await s3_manager.upload_file(
+            bucket=self.settings.S3_BUCKET_RAG, key=key, file_path=path, content_type="application/x-ndjson",
+        )
+        if not uploaded:
+            raise IOError(f"Failed to write RAG artifact to s3://{self.settings.S3_BUCKET_RAG}/{key}")
+
     async def s3_put(self, key: str, content: bytes, content_type: str = "application/octet-stream") -> None:
         uploaded = await s3_manager.upload_content_sync(
             bucket=self.settings.S3_BUCKET_RAG,

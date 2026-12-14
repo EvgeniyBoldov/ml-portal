@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import List, Optional, Dict, Any
 from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, update, delete, func
 
 from app.models.rag_ingest import Source, Chunk, EmbStatus
 from app.models.rag import RAGDocument
@@ -73,17 +73,24 @@ class AsyncChunkRepository(AsyncTenantRepository):
     def __init__(self, session: AsyncSession, tenant_id: UUID, user_id: Optional[UUID] = None):
         super().__init__(session, Chunk, tenant_id, user_id)
     
-    async def get_by_source_id(self, source_id: UUID) -> List[Chunk]:
-        """Get chunks by source ID"""
-        result = await self.session.execute(
-            select(Chunk).join(Source).where(
-                Source.source_id == source_id,
-                Source.tenant_id == self.tenant_id
-            )
+    def _for_source(self, statement, source_id: UUID):
+        return statement.join(Source).where(
+            Source.source_id == source_id,
+            Source.tenant_id == self.tenant_id,
         )
-        return result.scalars().all()
-    
-    
+
+    async def get_by_source_id(self, source_id: UUID, *, chunk_ids: list[str] | None = None) -> List[Chunk]:
+        """Get chunks by source ID, with an optional bounded set of IDs."""
+        statement = self._for_source(select(Chunk), source_id)
+        if chunk_ids is not None:
+            statement = statement.where(Chunk.chunk_id.in_(chunk_ids))
+        return (await self.session.scalars(statement)).all()
+
+    async def get_text_sizes_by_source_id(self, source_id: UUID) -> dict[str, int]:
+        text_bytes = func.coalesce(func.octet_length(Chunk.meta["text"].astext), 0)
+        rows = await self.session.execute(self._for_source(select(Chunk.chunk_id, text_bytes), source_id))
+        return {chunk_id: size for chunk_id, size in rows}
+
     async def delete_by_document_id(self, source_id: UUID) -> int:
         """Delete all chunks for a document (source)"""
         result = await self.session.execute(
