@@ -447,6 +447,26 @@ class TestDispatchStageOutbox:
         assert command.dispatched_at is not None
         session.commit.assert_awaited_once()
 
+    def test_recovery_preserves_cancellation_from_older_api(self, monkeypatch):
+        run, command = self._run_and_command(status="dispatched", stage_key="index.old")
+        session = self._queue(monkeypatch, run, make_document(run), command)
+        session.queue_select(RAGIngestStageOutbox, [(command, SimpleNamespace(status="processing"))])
+        cancel = AsyncMock()
+        manager = SimpleNamespace(
+            _split_stage_name=lambda _: ("index", "old"),
+            _cancel_stage_commands=cancel,
+            status_repo=SimpleNamespace(get_node=AsyncMock(return_value=SimpleNamespace(status="cancelled"))),
+        )
+        monkeypatch.setattr(dispatch_mod, "RAGStatusManager", lambda *_: manager)
+        publish = Mock()
+        monkeypatch.setattr("app.workers.tasks_rag_ingest.index_model.apply_async", publish)
+
+        assert dispatch_mod.dispatch_rag_ingest_stage_outbox.run(str(command.id)) is None
+
+        cancel.assert_awaited_once_with(run.doc_id, run.generation, "index.old")
+        publish.assert_not_called()
+        session.commit.assert_awaited_once()
+
     def test_missing_status_node_skips_flush(self, monkeypatch):
         run, command = self._run_and_command(stage_key="index.m-1")
         _instances, get_node = patch_status_manager(monkeypatch, node=None)

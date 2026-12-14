@@ -135,6 +135,18 @@ async def _dispatch_stage(outbox_id: str) -> str | None:
                 return command.celery_task_id
             _, stage_run = expired
 
+        node = None
+        if command.stage_key not in LEGACY_MEMORY_STAGES:
+            factory = AsyncRepositoryFactory(session, run.tenant_id)
+            manager = RAGStatusManager(session, factory)
+            node_type, node_key = manager._split_stage_name(command.stage_key)
+            node = await manager.status_repo.get_node(run.doc_id, node_type, node_key)
+            if command.status == "dispatched" and node is not None and node.status == "cancelled":
+                # Older API versions could persist cancellation only in this projection.
+                await manager._cancel_stage_commands(run.doc_id, run.generation, command.stage_key)
+                await session.commit()
+                return None
+
         if command.deliveries >= MAX_DELIVERIES:
             reason = "Ingest stage delivery attempts exhausted"
             if command.stage_key in LEGACY_MEMORY_STAGES:
@@ -142,11 +154,10 @@ async def _dispatch_stage(outbox_id: str) -> str | None:
                 command.last_error = reason
             else:
                 from app.workers.tasks_rag_ingest.stage_context import IngestStageContext
-                factory = AsyncRepositoryFactory(session, run.tenant_id)
                 context = IngestStageContext(
                     source_id=run.doc_id, tenant_id=run.tenant_id, stage_name=command.stage_key,
                     session=session, redis=None, settings=None, repo_factory=factory, event_publisher=None,
-                    status_manager=RAGStatusManager(session, factory), run_id=run.id, generation=run.generation,
+                    status_manager=manager, run_id=run.id, generation=run.generation,
                 )
                 await context.set_failed(reason)
             await session.commit()
@@ -193,18 +204,13 @@ async def _dispatch_stage(outbox_id: str) -> str | None:
             )
             await session.commit()
             raise
-        # Persist the task id while it is queued, so stop/retry controls can
-        # operate before the worker starts the task. The stage itself will
-        # publish processing/completed/failed events with metrics.
-        if stage not in {"shadow", "hipporag"}:
-            manager = RAGStatusManager(session, AsyncRepositoryFactory(session, run.tenant_id))
-            node_type, node_key = manager._split_stage_name(stage)
-            node = await manager.status_repo.get_node(run.doc_id, node_type, node_key)
-            if node:
-                node.status = "queued"
-                node.celery_task_id = task_id
-                node.updated_at = datetime.now(timezone.utc)
-                await session.flush()
+        # The document lock keeps the worker from claiming the command
+        # before the queued ID and stage projection are committed together.
+        if node is not None:
+            node.status = "queued"
+            node.celery_task_id = task_id
+            node.updated_at = datetime.now(timezone.utc)
+            await session.flush()
         if stage_run is not None:
             stage_run.status = "queued"
             stage_run.celery_task_id = task_id
