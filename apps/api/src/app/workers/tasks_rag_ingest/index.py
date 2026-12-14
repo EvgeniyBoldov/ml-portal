@@ -318,6 +318,8 @@ def index_model(
                             "text": chunk.meta.get("text", "") if chunk.meta else "",
                             **prefilter_payload,
                         }
+                        if chunk.meta and chunk.meta.get("locations"):
+                            payload["locations"] = chunk.meta["locations"]
                         if coll_collection_id:
                             payload["collection_id"] = coll_collection_id
                         if coll_row_id:

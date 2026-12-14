@@ -113,7 +113,10 @@ class AsyncChunkRepository(AsyncTenantRepository):
                 length=chunk_data.get("end_pos", 0) - chunk_data.get("start_pos", 0),
                 lang=chunk_data.get("lang"),
                 hash=chunk_data.get("hash", ""),
-                meta={"text": chunk_data.get("text", "")}
+                meta={
+                    "text": chunk_data.get("text", ""),
+                    **({"locations": chunk_data["locations"]} if chunk_data.get("locations") else {}),
+                },
             )
             self.session.add(chunk)
         

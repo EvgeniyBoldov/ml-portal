@@ -69,7 +69,7 @@ def extract_document(
         content_type = source_meta.get("document", {}).get("content_type")
         max_bytes = ctx.settings.UPLOAD_MAX_BYTES
         input_fingerprint = sha256(json.dumps({
-            "version": "rag-extract-v2", "original_key": origin_key, "filename": filename,
+            "version": "rag-extract-v3", "original_key": origin_key, "filename": filename,
             "content_type": content_type, "max_bytes": max_bytes,
             "limits": asdict(ExtractionLimits.from_settings(ctx.settings)),
         }, sort_keys=True).encode()).hexdigest()
@@ -123,7 +123,11 @@ def extract_document(
 
         # 5. Upload Artifact
         text_checksum = calculate_text_checksum(extracted_text)
-        extracted_key = get_extracted_path(ctx.tenant_id, ctx.source_id, text_checksum)
+        page_spans = extraction_meta.get("page_spans", [])
+        artifact_checksum = text_checksum
+        if page_spans:
+            artifact_checksum = calculate_text_checksum(json.dumps([text_checksum, page_spans]))
+        extracted_key = get_extracted_path(ctx.tenant_id, ctx.source_id, artifact_checksum)
 
         extracted_bytes = extracted_text.encode("utf-8")
         await ctx.s3_put(
@@ -144,6 +148,7 @@ def extract_document(
                 "size_bytes": len(extracted_bytes),
                 "input_fingerprint": input_fingerprint,
                 "extractor_kind": extractor_kind,
+                "page_spans": page_spans,
             },
         )
         if published is None:
@@ -159,7 +164,7 @@ def extract_document(
             "file_size_bytes": len(file_content),
         }
         if extraction_meta:
-            metrics.update(extraction_meta)
+            metrics.update({key: value for key, value in extraction_meta.items() if key != "page_spans"})
 
         await ctx.set_completed(metrics=metrics)
         await ctx.save_idempotency({

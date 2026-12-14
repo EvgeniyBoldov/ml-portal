@@ -20,6 +20,7 @@ class PdfExtractor(BaseExtractor):
         warnings: list[str] = []
         failed_pages = 0
         pages = 0
+        spans = []
         output = ExtractedText()
         try:
             from pypdf import PdfReader
@@ -34,7 +35,9 @@ class PdfExtractor(BaseExtractor):
                     continue
                 if pages - failed_pages > 1:
                     output.write("\n\n")
+                start = output.tell()
                 output.write(text)
+                spans.append({"kind": "page", "number": pages, "start": start, "end": output.tell()})
         except ExtractionLimitError:
             raise
         except Exception as exc:
@@ -46,4 +49,4 @@ class PdfExtractor(BaseExtractor):
         if not output.getvalue().strip():
             warnings.append("PDF has no extractable text; OCR may be required")
         return ExtractResult(text=output.getvalue(), kind=self.kind,
-                             meta={"pages": pages, "source_complete": failed_pages == 0}, warnings=warnings)
+                             meta={"pages": pages, "source_complete": failed_pages == 0, "page_spans": spans}, warnings=warnings)

@@ -266,30 +266,24 @@ class S3Client:
             logger.error(f"Unexpected error listing {prefix}: {e}")
             return []
     
-    async def object_exists(self, bucket: str, key: str) -> bool:
-        """Check if object exists in S3/MinIO"""
+    async def probe_object(self, bucket: str, key: str) -> bool:
+        """Check for an object while preserving permission and transport errors."""
         try:
             client = self._get_client()
-            
-            # Run in executor to avoid blocking event loop
-            loop = asyncio.get_event_loop()
-            await loop.run_in_executor(
-                None,
-                lambda: client.head_object(Bucket=bucket, Key=key)
-            )
-            
-            return True
-            
-        except ClientError as e:
-            if e.response['Error']['Code'] == '404':
+            await asyncio.to_thread(client.head_object, Bucket=bucket, Key=key)
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
                 return False
-            logger.error(f"S3 head object error for {key}: {e}")
+            raise
+        return True
+
+    async def object_exists(self, bucket: str, key: str) -> bool:
+        try:
+            return await self.probe_object(bucket, key)
+        except Exception:
+            logger.warning("S3 head object error for %s", key, exc_info=True)
             return False
-        except Exception as e:
-            logger.error(f"Unexpected error checking {key}: {e}")
-            return False
-    
-    
+
     async def generate_presigned_url(
         self, 
         bucket: str, 

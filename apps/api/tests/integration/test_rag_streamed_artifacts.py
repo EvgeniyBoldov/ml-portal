@@ -19,6 +19,7 @@ from app.models.tenant import Tenants
 from app.repositories.factory import AsyncRepositoryFactory
 from app.repositories.rag_ingest_repos import AsyncChunkRepository
 from app.services.rag_index_publication import PUBLICATION_FIELD
+from app.services.rag_storage_audit import audit_documents
 from app.services.rag_status_manager import RAGStatusManager, StageStatus
 from app.workers.session_factory import get_worker_session
 from app.workers.tasks_rag_ingest import chunk_document, embed_chunks_model, index_model
@@ -32,6 +33,7 @@ def test_chunks_embeddings_and_index_are_written_in_batches(monkeypatch):
     collection_name = None
     tenant_id = None
     total = 505
+    first_page = {"kind": "page", "number": 1, "start": 0, "end": 5}
     fail_after_first_batch = False
     failed_attempt_calls = 0
     insert_sizes, embed_sizes, upsert_sizes = [], [], []
@@ -87,7 +89,8 @@ def test_chunks_embeddings_and_index_are_written_in_batches(monkeypatch):
         except ClientError:
             s3_manager._get_client().create_bucket(Bucket=settings.S3_BUCKET_RAG)
         assert await s3_manager.upload_content_sync(settings.S3_BUCKET_RAG, canonical_key,
-            json.dumps({"text": " ".join(f"word{index}" for index in range(total))}).encode())
+            json.dumps({"text": " ".join(f"word{index}" for index in range(total)),
+                        "locations": [first_page]}).encode())
         return canonical_key
 
     async def verify(result, expected_publication=None):
@@ -102,6 +105,9 @@ def test_chunks_embeddings_and_index_are_written_in_batches(monkeypatch):
                     "source_id": str(doc_id), PUBLICATION_FIELD: str(active.publication_id),
                 }) == total
                 assert await store.count_by_filter(result["collection"], {"source_id": str(doc_id)}) == total
+                assert await store.count_by_filter(result["collection"], {
+                    "source_id": str(doc_id), PUBLICATION_FIELD: str(active.publication_id), "page": 1,
+                }) == 1
                 return active.publication_id
         finally:
             await (await store.get_client()).close()
@@ -146,6 +152,13 @@ def test_chunks_embeddings_and_index_are_written_in_batches(monkeypatch):
         assert sum(embed_sizes) == total and max(embed_sizes) <= 32
         assert upsert_sizes == [100] * 5 + [5]
         publication = asyncio.run(verify(result))
+        report = asyncio.run(audit_documents([doc_id], include_hipporag=False))
+        assert report["redis"] == "reachable"
+        document_report, = report["documents"]
+        assert document_report["s3_objects"] == [{"key": chunks["chunks_key"], "status": "present"}]
+        index_report, = document_report["qdrant_publications"]
+        assert index_report["status"] == "consistent"
+        assert index_report["active_points"] == total
 
         retry_key = asyncio.run(prepare_reindex(embeddings["embeddings_key"]))
         fail_after_first_batch = True

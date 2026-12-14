@@ -8,6 +8,7 @@ import zipfile
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any, Awaitable, Callable, Optional
+from uuid import uuid4
 
 from app.core.config import get_settings
 from app.services.extraction_limits import ExtractionLimitError, ExtractionLimits, check_text_length, local_text_limit
@@ -82,7 +83,7 @@ class DocumentExtractionService:
                 return output
 
             ext = detected.rsplit(".", 1)[-1].lower() if "." in detected else ""
-            await asyncio.to_thread(self._check_pages, request.payload, ext, limits.max_pages)
+            page_count = await asyncio.to_thread(self._check_pages, request.payload, ext, limits.max_pages)
             hard_chars = limits.max_chars
             if request.profile == "rag_ingest" and request.max_chars is not None:
                 hard_chars = min(hard_chars, request.max_chars)
@@ -104,6 +105,12 @@ class DocumentExtractionService:
             if request.profile == "rag_ingest" and result.meta.get("source_complete") is False:
                 raise ValueError("Extraction was incomplete; refusing to index a partial document")
             text = result.text or ""
+            if request.profile != "rag_ingest":
+                result.meta.pop("page_spans", None)
+            elif result.kind == "docling" and ext == "pdf":
+                pages = result.meta.get("page_spans", [])
+                if page_count != len(pages):
+                    result.meta.pop("page_spans", None)
             check_text_length(len(text), hard_chars)
             preview_chars = request.max_chars if request.max_chars is not None else 32_000
             truncated = request.profile == "chat_preview" and len(text) > preview_chars
@@ -144,6 +151,9 @@ class DocumentExtractionService:
             or "application/octet-stream"
         )
         timeout = httpx.Timeout(settings.DOCLING_TIMEOUT_SECONDS)
+        page_marker = None
+        if request.profile == "rag_ingest" and filename.endswith(".pdf"):
+            page_marker = f"PORTAL_PAGE_BREAK_{uuid4().hex}"
         async with httpx.AsyncClient(timeout=timeout) as client:
             async with client.stream(
                 "POST", f"{settings.DOCLING_URL.rstrip('/')}/v1/convert/file",
@@ -155,6 +165,7 @@ class DocumentExtractionService:
                     "do_ocr": "true",
                     "do_table_structure": "true",
                     "abort_on_error": "true",
+                    **({"md_page_break_placeholder": page_marker} if page_marker else {}),
                 },
             ) as response:
                 if response.status_code == 413:
@@ -181,6 +192,16 @@ class DocumentExtractionService:
             raise ValueError("Docling returned empty document content")
         warnings: list[str] = []
         meta: dict[str, Any] = {"docling_status": status, "source_complete": True}
+        if page_marker:
+            parts = text.split(page_marker)
+            position = 0
+            spans = []
+            for number, part in enumerate(parts, start=1):
+                end = position + len(part)
+                spans.append({"kind": "page", "number": number, "start": position, "end": end})
+                position = end
+            text = "".join(parts)
+            meta["page_spans"] = spans
         if isinstance(payload.get("processing_time"), (int, float)):
             meta["docling_processing_time"] = payload["processing_time"]
         return ExtractResult(text=text, kind="docling", meta=meta, warnings=warnings)
@@ -196,7 +217,7 @@ class DocumentExtractionService:
         return await asyncio.to_thread(extract)
 
     @staticmethod
-    def _check_pages(payload: bytes, ext: str, limit: int) -> None:
+    def _check_pages(payload: bytes, ext: str, limit: int) -> int | None:
         if ext == "pdf" and payload.startswith(b"%PDF-"):
             from pypdf import PdfReader
             from pypdf.errors import PyPdfError
@@ -208,6 +229,7 @@ class DocumentExtractionService:
                 return
             if count > limit:
                 raise ExtractionLimitError(f"PDF exceeds the limit of {limit} pages")
+            return count
         elif ext in IMAGE_EXTENSIONS:
             from PIL import Image, UnidentifiedImageError
 

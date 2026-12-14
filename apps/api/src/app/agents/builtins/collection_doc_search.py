@@ -11,6 +11,7 @@ import asyncio
 import uuid
 from typing import Any, ClassVar, Dict, List, Optional
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.agents.context import ToolContext, ToolResult
 from app.agents.handlers.versioned_tool import VersionedTool, register_tool, tool_version
@@ -61,6 +62,7 @@ _OUTPUT_SCHEMA_V1 = {
                     "source_name": {"type": "string"},
                     "score": {"type": "number"},
                     "page": {"type": "integer"},
+                    "locations": {"type": "array", "items": {"type": "object"}},
                     "artifact_id": {"type": ["string", "null"]},
                     "artifact": {"type": ["object", "null"], "description": "Normalized, content-free artifact passport"},
                     "metadata": {"type": "object"},
@@ -68,7 +70,7 @@ _OUTPUT_SCHEMA_V1 = {
             },
         },
         "total": {"type": "integer"},
-        "partial": {"type": "boolean", "description": "Candidate filtering exhausted the search budget"},
+        "partial": {"type": "boolean", "description": "Some targets were unavailable or candidate filtering exhausted the search budget"},
         "collection": {"type": "string"},
         "applied_filters": {"type": "object"},
     },
@@ -213,44 +215,56 @@ class CollectionDocSearchTool(VersionedTool):
                 from app.services.vector_index_service import VectorIndexService, VectorIndexTarget
                 indexes = VectorIndexService(session)
                 search_targets: list[tuple[VectorIndexTarget, str, dict | None]] = []
-                for target in await indexes.resolve_many(collection.qdrant_collection_name, target_models):
-                    for name, compatibility_filter in await indexes.search_targets(collection.qdrant_collection_name, target, vector_store):
-                        search_targets.append((target, name, compatibility_filter))
+                partial = False
+                for alias in dict.fromkeys(target_models):
+                    try:
+                        target = await indexes.resolve(collection.qdrant_collection_name, alias)
+                        addresses = await indexes.search_targets(collection.qdrant_collection_name, target, vector_store)
+                    except SQLAlchemyError:
+                        raise
+                    except Exception as exc:
+                        log.warning("Document index unavailable", alias=alias, error_type=type(exc).__name__)
+                        partial = True
+                        continue
+                    partial = partial or not addresses
+                    search_targets.extend((target, name, compatibility_filter) for name, compatibility_filter in addresses)
                 if not search_targets:
                     return ToolResult.fail("Selected embedding indexes are not ready; reindex this collection.", logs=log.entries_dict())
 
                 # 3. Search in all target Qdrant collections with payload-level prefilter
                 qdrant_prefilter = self._build_qdrant_prefilter(filters) if filters else None
                 candidate_groups: list[tuple[str, str, dict]] = []
-                partial = False
+                queried = False
                 query_vectors: dict[str, list[float]] = {}
                 for target, candidate_name, compatibility_filter in search_targets:
                     model_alias = target.model_alias
                     from app.services.bounded_embeddings import embed_texts_bounded
-                    embedding_service = target.embedding_service
-                    model_info = await asyncio.to_thread(embedding_service.get_model_info)
-                    log.info(
-                        "Embedding model resolved",
-                        alias=model_alias,
-                        provider=model_info.provider if hasattr(model_info, "provider") else "unknown",
-                        dimensions=model_info.dimensions if hasattr(model_info, "dimensions") else None,
-                        qdrant_collection_name=candidate_name,
-                    )
-                    if target.fingerprint not in query_vectors:
-                        vectors = await asyncio.to_thread(embed_texts_bounded, embedding_service, [query])
-                        query_vectors[target.fingerprint] = vectors[0]
-                    query_embedding = [query_vectors[target.fingerprint]]
-                    log.info("Query embedded", embedding_dim=len(query_embedding[0]), model_alias=model_alias)
+                    try:
+                        if target.fingerprint not in query_vectors:
+                            vectors = await asyncio.to_thread(embed_texts_bounded, target.embedding_service, [query])
+                            query_vectors[target.fingerprint] = vectors[0]
+                    except Exception as exc:
+                        log.warning("Document query embedding failed", alias=model_alias, error_type=type(exc).__name__)
+                        partial = True
+                        continue
                     excluded_ids = set()
                     candidate_filter = indexes.merge_filters(qdrant_prefilter, compatibility_filter)
+                    model_results = []
                     for _ in range(4):
-                        candidates = await vector_store.search(
-                            collection=candidate_name,
-                            query=query_embedding[0],
-                            top_k=k * 4,
-                            filter=candidate_filter,
-                            excluded_point_ids=list(excluded_ids),
-                        )
+                        try:
+                            candidates = await vector_store.search(
+                                collection=candidate_name,
+                                query=query_vectors[target.fingerprint],
+                                top_k=k * 4,
+                                filter=candidate_filter,
+                                excluded_point_ids=list(excluded_ids),
+                            )
+                        except Exception as exc:
+                            log.warning("Document vector search failed", alias=model_alias,
+                                        collection=candidate_name, error_type=type(exc).__name__)
+                            partial = True
+                            break
+                        queried = True
                         model_results = await visible_index_hits(
                             session, [(candidate_name, target.collection_name, hit) for hit in candidates],
                         )
@@ -270,6 +284,8 @@ class CollectionDocSearchTool(VersionedTool):
                         payload.setdefault("embed_model_alias", model_alias)
                         payload.setdefault("qdrant_collection_name", candidate_name)
                     candidate_groups.extend((candidate_name, target.collection_name, hit) for hit in model_results)
+                if not queried:
+                    return ToolResult.fail("Document search could not query any selected index.", logs=log.entries_dict())
                 results = await visible_index_hits(session, candidate_groups)
                 partial = partial or len(results) != len(candidate_groups)
                 log.info(
@@ -400,6 +416,9 @@ class CollectionDocSearchTool(VersionedTool):
                     if meta:
                         hit_entry["metadata"] = meta
 
+                    if payload.get("locations"):
+                        hit_entry["locations"] = payload["locations"]
+
                     hits.append(hit_entry)
 
                     sources.append({
@@ -409,6 +428,7 @@ class CollectionDocSearchTool(VersionedTool):
                         "artifact_id": artifact_id,
                         "artifact": artifact,
                         "chunk_id": payload.get("chunk_id"),
+                        **({"locations": payload["locations"]} if payload.get("locations") else {}),
                         "text": text[:200],
                         "page": payload.get("page", 0),
                         "score": round(hit["score"], 3),

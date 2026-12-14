@@ -14,6 +14,7 @@ from app.models.tenant import Tenants
 from app.repositories.rag_ingest_repos import AsyncSourceRepository, AsyncChunkRepository
 from app.schemas.common import ChunkProfile
 from app.services.document_artifacts import normalize_document_source_meta
+from app.services.document_locations import chunk_locations
 from app.services.document_source_metadata_service import DocumentSourceMetadataService
 from app.storage.paths import get_chunks_path
 from app.workers.helpers import iter_chunks, create_chunk_payload, generate_chunk_id
@@ -110,6 +111,9 @@ def chunk_document(
         await ctx.session.commit()
         canonical_doc = json.loads(await ctx.s3_get(canonical_key))
         text = canonical_doc.get("text", "")
+        locations_by_kind = {}
+        for location in canonical_doc.get("locations", []):
+            locations_by_kind.setdefault(location["kind"], []).append(location)
         collection_meta = normalize_document_source_meta(source.meta).get("collection") or {}
         retrieval_fields = collection_meta.get("retrieval_fields") or {}
         retrieval_prefix = "\n".join(f"{key}: {value}" for key, value in retrieval_fields.items())
@@ -131,6 +135,12 @@ def chunk_document(
                         tenant_id=ctx.tenant_id, document_id=ctx.source_id, chunk_id=chunk_id, text=chunk_text,
                         start_pos=chunk["start_pos"], end_pos=chunk["end_pos"], metadata=canonical_doc.get("metadata"),
                     )
+                    locations = chunk_locations(locations_by_kind, chunk["start_pos"], chunk["end_pos"])
+                    if locations:
+                        payload["locations"] = locations
+                        page = next((item["number"] for item in locations if item["kind"] == "page"), None)
+                        if page is not None:
+                            payload["page"] = page
                     payload["index"] = index
                     output.write(payload)
                     total_chars += len(chunk_text)

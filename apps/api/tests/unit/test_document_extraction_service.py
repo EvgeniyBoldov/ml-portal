@@ -259,7 +259,9 @@ async def test_local_pdf_retains_text_and_completeness(monkeypatch):
         payload=pdf.getvalue(), filename='report.pdf', profile='rag_ingest',
     ))
     assert result.text.strip() == 'Synthetic report'
-    assert result.meta == {'pages': 1, 'source_complete': True}
+    assert result.meta == {'pages': 1, 'source_complete': True, 'page_spans': [
+        {'kind': 'page', 'number': 1, 'start': 0, 'end': len(result.text)},
+    ]}
 
 
 @pytest.mark.asyncio

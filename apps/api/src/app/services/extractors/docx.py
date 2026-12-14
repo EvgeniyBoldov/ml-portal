@@ -28,38 +28,39 @@ class DocxExtractor(BaseExtractor):
         text = ""
         try:
             from docx import Document  # type: ignore
+            from docx.table import Table
 
             doc = Document(BytesIO(data))
             output = ExtractedText()
 
-            # Process paragraphs with style awareness
-            for p in doc.paragraphs:
-                if not p.text:
+            for block in doc.iter_inner_content():
+                if isinstance(block, Table):
+                    output.write("\n\n")
+                    header_written = False
+                    for row in block.rows:
+                        cells = [cell.text.strip().replace("\n", " ").replace("|", r"\|") for cell in row.cells]
+                        if any(cells):
+                            output.write("| " + " | ".join(cells) + " |\n")
+                            if not header_written:
+                                output.write("| " + " | ".join(["---"] * len(cells)) + " |\n")
+                                header_written = True
+                    output.write("\n\n")
                     continue
 
-                style_name = p.style.name if p.style else ""
-                p_text = p.text.strip()
-
-                # Map styles to Markdown
+                if not block.text:
+                    continue
+                style_name = block.style.name if block.style else ""
+                paragraph = block.text.strip()
                 if style_name.startswith("Heading 1"):
-                    output.write(f"\n# {p_text}\n\n")
+                    output.write(f"\n# {paragraph}\n\n")
                 elif style_name.startswith("Heading 2"):
-                    output.write(f"\n## {p_text}\n\n")
+                    output.write(f"\n## {paragraph}\n\n")
                 elif style_name.startswith("Heading 3"):
-                    output.write(f"\n### {p_text}\n\n")
+                    output.write(f"\n### {paragraph}\n\n")
                 elif style_name.startswith("List"):
-                    output.write(f"- {p_text}\n")
+                    output.write(f"- {paragraph}\n")
                 else:
-                    output.write(p_text + "\n")
-
-            # Process tables (simple conversion to text/tabs)
-            for t in doc.tables:
-                output.write("\n\n")
-                for row in t.rows:
-                    cells = [c.text.strip().replace("\n", " ") for c in row.cells]
-                    if any(cells):
-                        output.write("| " + " | ".join(cells) + " |\n")
-                output.write("\n\n")
+                    output.write(paragraph + "\n")
 
             text = output.getvalue().strip()
             text = re.sub(r"\n{3,}", "\n\n", text)
