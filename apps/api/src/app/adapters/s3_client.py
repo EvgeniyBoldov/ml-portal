@@ -14,6 +14,10 @@ from app.core.config import get_settings
 logger = get_logger(__name__)
 
 
+class ObjectSizeLimitExceeded(ValueError):
+    """A stored object exceeded the caller's read budget."""
+
+
 class S3Client:
     """S3/MinIO client with proper configuration and error handling"""
     
@@ -151,8 +155,10 @@ class S3Client:
             logger.error(f"Unexpected error downloading {key}: {e}")
             return False
     
-    async def get_object(self, bucket: str, key: str) -> Optional[bytes]:
-        """Get object from S3/MinIO as bytes"""
+    async def get_object(self, bucket: str, key: str, *, max_bytes: int | None = None) -> Optional[bytes]:
+        """Get object from S3/MinIO as bytes, optionally enforcing a size budget."""
+        if max_bytes is not None and max_bytes < 0:
+            raise ValueError("Object read limit must be nonnegative")
         try:
             client = self._get_client()
             
@@ -166,10 +172,20 @@ class S3Client:
             logger.debug(f"Retrieved object s3://{bucket}/{key}")
             body = response["Body"]
             try:
-                return await asyncio.to_thread(body.read)
+                if max_bytes is None:
+                    return await asyncio.to_thread(body.read)
+                content_length = response.get("ContentLength")
+                if content_length is not None and content_length > max_bytes:
+                    raise ObjectSizeLimitExceeded(f"Stored object exceeds the limit of {max_bytes} bytes")
+                content = await asyncio.to_thread(body.read, max_bytes + 1)
+                if len(content) > max_bytes:
+                    raise ObjectSizeLimitExceeded(f"Stored object exceeds the limit of {max_bytes} bytes")
+                return content
             finally:
                 await asyncio.to_thread(body.close)
             
+        except ObjectSizeLimitExceeded:
+            raise
         except ClientError as e:
             logger.error(f"S3 get object error for {key}: {e}")
             return None

@@ -50,6 +50,11 @@ class Settings(BaseSettings):
     HIPPO_TIMEOUT_SECONDS: int = Field(default=1800, ge=30, le=3600)
     DOCLING_URL: str = Field(default="http://docling:5001")
     DOCLING_TIMEOUT_SECONDS: int = Field(default=180, ge=5, le=900)
+    DOCLING_MAX_RESPONSE_BYTES: int = Field(default=32 * 1024 * 1024, gt=0)
+    DOCUMENT_EXTRACT_MAX_CHARS: int = Field(default=2_000_000, gt=0)
+    DOCUMENT_EXTRACT_MAX_PAGES: int = Field(default=1_000, gt=0)
+    DOCUMENT_EXTRACT_MAX_ARCHIVE_ENTRIES: int = Field(default=4_000, gt=0)
+    DOCUMENT_EXTRACT_MAX_EXPANDED_BYTES: int = Field(default=256 * 1024 * 1024, gt=0)
 
     # Database
     DATABASE_URL: str = Field(default="postgresql://ml_portal:ml_portal_password@postgres:5432/ml_portal")
@@ -202,7 +207,7 @@ class Settings(BaseSettings):
     S3_BUCKET_ARTIFACTS: str = Field(default="artifacts")
     S3_BUCKET_CHAT_UPLOADS: str = Field(default="chat-uploads")
     SAVE_EMB_TO_S3: bool = Field(default=False)
-    UPLOAD_MAX_BYTES: int = Field(default=100 * 1024 * 1024)
+    UPLOAD_MAX_BYTES: int = Field(default=100 * 1024 * 1024, gt=0)
     UPLOAD_ALLOWED_MIME: str = Field(default="application/pdf,image/png,image/jpeg,application/octet-stream")
 
     # Qdrant

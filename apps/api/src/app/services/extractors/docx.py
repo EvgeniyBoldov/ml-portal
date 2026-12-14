@@ -6,6 +6,7 @@ from io import BytesIO
 from typing import List, Set
 
 from app.core.logging import get_logger
+from app.services.extraction_limits import ExtractedText, ExtractionLimitError
 from app.services.extractors.base import BaseExtractor, ExtractResult
 
 logger = get_logger(__name__)
@@ -29,7 +30,7 @@ class DocxExtractor(BaseExtractor):
             from docx import Document  # type: ignore
 
             doc = Document(BytesIO(data))
-            parts: List[str] = []
+            output = ExtractedText()
 
             # Process paragraphs with style awareness
             for p in doc.paragraphs:
@@ -41,30 +42,32 @@ class DocxExtractor(BaseExtractor):
 
                 # Map styles to Markdown
                 if style_name.startswith("Heading 1"):
-                    parts.append(f"\n# {p_text}\n")
+                    output.write(f"\n# {p_text}\n\n")
                 elif style_name.startswith("Heading 2"):
-                    parts.append(f"\n## {p_text}\n")
+                    output.write(f"\n## {p_text}\n\n")
                 elif style_name.startswith("Heading 3"):
-                    parts.append(f"\n### {p_text}\n")
+                    output.write(f"\n### {p_text}\n\n")
                 elif style_name.startswith("List"):
-                    parts.append(f"- {p_text}")
+                    output.write(f"- {p_text}\n")
                 else:
-                    parts.append(p_text)
+                    output.write(p_text + "\n")
 
             # Process tables (simple conversion to text/tabs)
             for t in doc.tables:
-                parts.append("\n")
+                output.write("\n\n")
                 for row in t.rows:
                     cells = [c.text.strip().replace("\n", " ") for c in row.cells]
                     if any(cells):
-                        parts.append("| " + " | ".join(cells) + " |")
-                parts.append("\n")
+                        output.write("| " + " | ".join(cells) + " |\n")
+                output.write("\n\n")
 
-            text = "\n".join(parts).strip()
+            text = output.getvalue().strip()
             text = re.sub(r"\n{3,}", "\n\n", text)
 
             if not text:
                 warnings.append("DOCX parsed but no visible text was found.")
+        except ExtractionLimitError:
+            raise
         except Exception as e:
             logger.error("DOCX extraction failed for %s: %s", filename, e, exc_info=True)
             warnings.append(f"DOCX extraction failed: {e!r}")

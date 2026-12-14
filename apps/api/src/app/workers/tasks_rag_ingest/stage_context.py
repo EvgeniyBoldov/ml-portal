@@ -494,8 +494,12 @@ class IngestStageContext:
 
     # ── S3 shortcuts ─────────────────────────────────────
 
-    async def s3_get(self, key: str) -> bytes:
-        return await s3_manager.get_object(bucket=self.settings.S3_BUCKET_RAG, key=key)
+    async def s3_get(self, key: str, *, max_bytes: int | None = None) -> bytes:
+        kwargs = {"max_bytes": max_bytes} if max_bytes is not None else {}
+        content = await s3_manager.get_object(bucket=self.settings.S3_BUCKET_RAG, key=key, **kwargs)
+        if content is None:
+            raise IOError(f"Failed to read RAG artifact {key}")
+        return content
 
     async def s3_put(self, key: str, content: bytes, content_type: str = "application/octet-stream") -> None:
         uploaded = await s3_manager.upload_content_sync(

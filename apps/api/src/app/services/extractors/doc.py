@@ -15,6 +15,7 @@ from io import BytesIO
 from typing import List, Set
 
 from app.core.logging import get_logger
+from app.services.extraction_limits import ExtractionLimitError
 from app.services.extractors.base import BaseExtractor, ExtractResult
 from app.services.extractors.text import _decode_best_effort
 
@@ -51,6 +52,8 @@ class DocExtractor(BaseExtractor):
                 result = DocxExtractor().extract(data, filename)
                 result.warnings = warnings + result.warnings
                 return result
+            except ExtractionLimitError:
+                raise
             except Exception as exc:
                 logger.error("DOCX fallback failed for %s: %s", filename, exc, exc_info=True)
                 warnings.append(f"DOCX fallback failed: {exc!r}")

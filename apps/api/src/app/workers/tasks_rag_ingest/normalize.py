@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import datetime, timezone
 from typing import Dict, Any
 
@@ -13,6 +12,7 @@ from app.services.document_artifacts import (
     normalize_document_source_meta,
 )
 from app.services.document_source_metadata_service import DocumentSourceMetadataService
+from app.services.extraction_limits import check_text_length
 from app.storage.paths import get_canonical_path, calculate_text_checksum
 from app.workers.tasks_rag_ingest.stage_context import IngestStageContext, run_stage
 from app.workers.tasks_rag_ingest.stage_results import ExtractResult, NormalizeResult
@@ -20,30 +20,14 @@ from app.workers.tasks_rag_ingest.stage_results import ExtractResult, NormalizeR
 logger = get_logger(__name__)
 
 
+NORMALIZATION_VERSION = "preserve-layout-v2"
+_CONTROL_CHARACTERS = dict.fromkeys([*range(9), 11, *range(14, 32), *range(127, 160)])
+
+
 def smart_normalize(text: str) -> str:
-    """
-    Normalize text while preserving structure (paragraphs).
-    1. Remove control characters (except whitespace)
-    2. Replace multiple horizontal spaces with single space
-    3. Replace 3+ newlines with 2 newlines (paragraph break)
-    4. Trim whitespace
-    """
-    if not text:
-        return ""
-        
-    # 1. Remove non-printable chars (allow newlines/tabs)
-    text = "".join(ch for ch in text if ch.isprintable() or ch in ['\n', '\t', '\r'])
-    
-    # 2. Replace windows line endings
-    text = text.replace('\r\n', '\n').replace('\r', '\n')
-    
-    # 3. Collapse horizontal whitespace (spaces, tabs) to single space
-    text = re.sub(r'[ \t]+', ' ', text)
-    
-    # 4. Collapse multiple newlines to max 2 (paragraph separator)
-    text = re.sub(r'\n{3,}', '\n\n', text)
-    
-    return text.strip()
+    """Standardize line endings and remove controls while preserving layout."""
+    return (text.replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n\n")
+            .translate(_CONTROL_CHARACTERS).strip("\n"))
 
 
 @celery_app.task(
@@ -78,25 +62,26 @@ def normalize_document(
         if not source:
             raise ValueError(f"Source {source_id} not found")
 
-        # 2. Check idempotency
+        if not extracted_key:
+            raise ValueError(f"No extracted_key provided for source {source_id}")
+        max_chars = ctx.settings.DOCUMENT_EXTRACT_MAX_CHARS
         cached = await ctx.check_idempotency(s3_key_field="canonical_key")
-        if cached:
+        if (cached and cached.get("extracted_key") == extracted_key
+                and cached.get("normalization_version") == NORMALIZATION_VERSION
+                and cached.get("max_chars") == max_chars):
             logger.info(f"Normalize cached for {source_id}")
             await ctx.set_completed(metrics={"status": "already_processed", "cached": True})
             return NormalizeResult(source_id=source_id, canonical_key=cached["canonical_key"])
 
-        # 3. Read Extracted Text
-        if not extracted_key:
-            raise ValueError(f"No extracted_key provided for source {source_id}")
-
         await ctx.session.commit()
-        raw_text = (await ctx.s3_get(extracted_key)).decode("utf-8")
+        raw_text = (await ctx.s3_get(extracted_key, max_bytes=4 * max_chars)).decode("utf-8")
+        check_text_length(len(raw_text), max_chars)
 
         # 4. Normalize
         normalized_text = smart_normalize(raw_text)
-        if not normalized_text:
-            logger.warning(f"Text became empty after normalization for {source_id}")
-            normalized_text = ""
+        check_text_length(len(normalized_text), max_chars)
+        if not normalized_text.strip():
+            raise ValueError(f"Text became empty after normalization for {source_id}")
 
         source_meta = normalize_document_source_meta(source.meta)
         document_meta = source_meta.get("document", {})
@@ -140,6 +125,8 @@ def normalize_document(
                 "checksum": content_checksum,
                 "size_bytes": len(canonical_content.encode("utf-8")),
                 "format": "canonical_document_v1",
+                "normalization_version": NORMALIZATION_VERSION,
+                "extracted_key": extracted_key,
             },
             canonical_key,
         )
@@ -156,6 +143,9 @@ def normalize_document(
         await ctx.save_idempotency({
             "status": "completed",
             "canonical_key": canonical_key,
+            "normalization_version": NORMALIZATION_VERSION,
+            "max_chars": max_chars,
+            "extracted_key": extracted_key,
             "checksum": content_checksum,
         })
 

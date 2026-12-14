@@ -48,7 +48,7 @@ async def test_rag_upload_service_rejects_invalid_upload_before_s3(monkeypatch):
         event_publisher=None,
     )
     upload_to_s3 = AsyncMock()
-    monkeypatch.setattr(service, "_upload_to_s3", upload_to_s3)
+    monkeypatch.setattr("app.services.rag_upload_service.upload_document_original", upload_to_s3)
 
     with pytest.raises(UploadValidationError, match="Unsupported file extension"):
         await service.upload_document(
@@ -81,7 +81,7 @@ async def test_collection_upload_service_rejects_invalid_upload_before_s3(monkey
 
     monkeypatch.setattr(service, "_get_document_collection", AsyncMock(return_value=collection))
     upload_to_s3 = AsyncMock()
-    monkeypatch.setattr(service, "_upload_to_s3", upload_to_s3)
+    monkeypatch.setattr("app.services.collection_document_ingest_service.upload_document_original", upload_to_s3)
 
     with pytest.raises(UploadValidationError, match="Unsupported file extension"):
         await service.upload_document(
