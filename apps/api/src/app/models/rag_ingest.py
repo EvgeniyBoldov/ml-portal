@@ -277,3 +277,18 @@ class RAGIndexRetirement(Base):
     attempts = Column(Integer, nullable=False, server_default="0")
     available_at = Column(DateTime(timezone=True), nullable=False)
     last_error = Column(Text, nullable=True)
+
+
+class RAGUploadReceipt(Base):
+    """A successful upload scoped to its creator and upload destination."""
+
+    __tablename__ = "rag_upload_receipts"
+
+    tenant_id = Column(UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    user_id = Column(UUID(as_uuid=True), primary_key=True)
+    destination = Column(String(48), primary_key=True)
+    key = Column(String(64), primary_key=True)
+    fingerprint = Column(String(64), nullable=False)
+    document_id = Column(UUID(as_uuid=True), nullable=True)
+    response = Column(JSONB, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

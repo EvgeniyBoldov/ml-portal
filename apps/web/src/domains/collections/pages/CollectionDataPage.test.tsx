@@ -679,3 +679,50 @@ it.fails('distinguishes a disabled LongMemory from a ready one', async () => {
   expect(screen.getByText('Не добавлена')).toBeInTheDocument();
   expect(screen.getAllByText('Готова')).toHaveLength(1);
 });
+
+it('keeps the upload key when retrying a failed document upload', async () => {
+  vi.spyOn(collectionsApi, 'listDocuments').mockResolvedValue({
+    items: [],
+    total: 0,
+    page: 1,
+    size: 50,
+    has_more: false,
+  });
+  vi.spyOn(memoryScopesApi, 'list').mockResolvedValue([
+    {
+      id: 'scope-1',
+      scope_type: 'project',
+      key: 'company',
+      name: 'Компания',
+      aliases: [],
+      is_all: false,
+    },
+  ]);
+  const send = vi
+    .spyOn(collectionsApi, 'uploadDocument')
+    .mockRejectedValueOnce(new Error('Lost response'))
+    .mockResolvedValueOnce({
+      doc_id: 'doc',
+      row_id: 'row',
+      collection_id: 'collection-id',
+      status: 'uploaded',
+      message: '',
+    });
+  setup('document', undefined, { ...collection('document'), fields: [] });
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Загрузить документы' })
+  );
+  const file = new File(['report'], 'report.txt', { type: 'text/plain' });
+  const input = document.querySelector('input[type=file]');
+  expect(input).not.toBeNull();
+  fireEvent.change(input!, { target: { files: [file] } });
+  const button = await screen.findByRole('button', { name: 'Загрузить (1)' });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  await screen.findByText(/Не удалось загрузить 1 файлов/);
+  fireEvent.click(button);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  const firstKey = send.mock.calls[0][1].idempotency_key;
+  expect(firstKey).toBeTruthy();
+  expect(send.mock.calls[1][1].idempotency_key).toBe(firstKey);
+});

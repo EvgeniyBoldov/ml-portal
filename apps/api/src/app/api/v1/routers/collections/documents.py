@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Form, Query
+from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Form, Header, Query
 from sqlalchemy import String, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,8 @@ from app.services.rag_status_manager import RAGStatusManager
 from app.services.status_aggregator import calculate_aggregate_status
 from app.adapters.s3_client import s3_manager
 
+from app.services.document_upload_input import read_document_upload
+from app.services.rag_upload_idempotency import reserve_upload
 from .upload_shared import _resolve_collection, _require_collection_editor
 from .stream_shared import _resolve_document_membership, _safe_revoke
 from app.api.v1.routers.rag.content_access import require_document_content_access
@@ -119,6 +121,7 @@ async def upload_collection_document(
     auto_ingest: bool = Form(True),
     session: AsyncSession = Depends(db_uow),
     user: UserCtx = Depends(get_current_user),
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ):
     from app.schemas.rag import IngestRequest
     from app.services.rag_event_publisher import RAGEventPublisher
@@ -126,9 +129,7 @@ async def upload_collection_document(
     collection = await _resolve_collection(collection_id, session, user)
     await _require_collection_editor(session, user, collection)
     settings = get_settings()
-    file_content = await file.read(settings.UPLOAD_MAX_BYTES + 1)
-    if len(file_content) > settings.UPLOAD_MAX_BYTES:
-        raise HTTPException(413, f"Uploaded file exceeds max size of {settings.UPLOAD_MAX_BYTES} bytes")
+    file_content = await read_document_upload(file, settings.UPLOAD_MAX_BYTES)
 
     doc_tags = []
     if tags:
@@ -170,6 +171,16 @@ async def upload_collection_document(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    user_id = uuid.UUID(str(user.id))
+    receipt = await reserve_upload(session, idempotency_key, tenant_id=collection.tenant_id, user_id=user_id,
+        collection_id=collection_id, request={
+            "digest": file_content.digest, "filename": file.filename, "content_type": file.content_type,
+            "title": title, "source": source, "scope": scope, "tags": doc_tags, "meta_fields": extra_meta,
+            "memory_enabled": memory_enabled, "memory_scopes": selected_scopes or ["company"], "auto_ingest": auto_ingest,
+        })
+    if receipt is not None and receipt.response is not None:
+        return receipt.response
+
     redis = get_redis_client()
     event_publisher = RAGEventPublisher(redis) if redis else None
     repo_factory = AsyncRepositoryFactory(session, collection.tenant_id)
@@ -186,7 +197,7 @@ async def upload_collection_document(
             collection_id=collection_id,
             file_content=file_content,
             filename=file.filename or f"upload_{uuid.uuid4()}",
-            user_id=uuid.UUID(str(user.id)),
+            user_id=user_id,
             content_type=file.content_type,
             title=title,
             source=source,
@@ -197,6 +208,10 @@ async def upload_collection_document(
             project_keys=doc_project_keys,
             memory_scope_keys=doc_memory_scope_keys,
         )
+
+        if receipt is not None:
+            receipt.document_id = uuid.UUID(result["doc_id"])
+            receipt.response = result
 
         if auto_ingest:
             status_manager = RAGStatusManager(session, repo_factory, event_publisher)

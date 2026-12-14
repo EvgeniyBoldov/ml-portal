@@ -1,5 +1,6 @@
 """Unit tests for collections documents router (collections/documents.py)."""
 from __future__ import annotations
+from io import BytesIO
 
 from contextlib import ExitStack
 from datetime import datetime, timezone
@@ -72,9 +73,9 @@ def make_membership(**overrides):
 
 
 def make_file(content=b"12345", filename="f.txt", content_type="text/plain"):
-    return SimpleNamespace(
-        read=AsyncMock(return_value=content), filename=filename, content_type=content_type
-    )
+    stream = BytesIO(content)
+    return SimpleNamespace(file=stream, read=AsyncMock(side_effect=stream.read),
+                           seek=AsyncMock(side_effect=stream.seek), filename=filename, content_type=content_type)
 
 
 def settings_mock():
@@ -291,6 +292,17 @@ class TestUploadCollectionDocument:
         kwargs.update(overrides)
         return documents_router.upload_collection_document(COLLECTION_ID, **kwargs)
 
+    async def test_replay_does_not_upload_or_start_ingest_again(self):
+        targets = self._targets()
+        result = {"doc_id": str(DOC_ID), "artifacts": {}}
+        targets["reserve_upload"] = AsyncMock(return_value=SimpleNamespace(response=result))
+        with apply_patches(targets):
+            replay = await self._call(make_file(), AsyncMock(), auto_ingest=True, idempotency_key="retry")
+        assert replay == result
+        targets["_require_collection_editor"].assert_awaited_once()
+        targets["CollectionDocumentUploadService"].assert_not_called()
+        assert targets["reserve_upload"].await_args.kwargs["request"]["auto_ingest"] is True
+
     async def test_upload_happy_path_without_auto_ingest(self):
         targets = self._targets()
         session = AsyncMock()
@@ -300,7 +312,7 @@ class TestUploadCollectionDocument:
         kwargs = upload.await_args.kwargs
         assert result["doc_id"] == str(DOC_ID)
         assert kwargs["collection_id"] == COLLECTION_ID
-        assert kwargs["file_content"] == b"12345"
+        assert kwargs["file_content"].file.read() == b"12345"
         assert kwargs["filename"].startswith("upload_")
         assert kwargs["user_id"] == USER_ID
         assert kwargs["content_type"] == "text/plain"
@@ -312,17 +324,24 @@ class TestUploadCollectionDocument:
         targets["resolve_memory_scopes"].assert_awaited_once_with(session, ["company"])
         session.commit.assert_awaited_once()
 
-    async def test_auto_ingest_starts_ingest_for_new_document(self):
+    async def test_auto_ingest_commits_the_receipt_with_the_document(self):
         targets = self._targets()
+        receipt = SimpleNamespace(response=None)
+        targets["reserve_upload"] = AsyncMock(return_value=receipt)
         status_manager = MagicMock()
         ingest = MagicMock()
-        ingest.return_value.start_ingest = AsyncMock()
+
+        async def start(request):
+            assert request.document_id == DOC_ID
+            assert receipt.document_id == DOC_ID
+            assert receipt.response["doc_id"] == str(DOC_ID)
+
+        ingest.return_value.start_ingest = AsyncMock(side_effect=start)
         targets["RAGStatusManager"] = status_manager
         targets["RAGIngestService"] = ingest
         with apply_patches(targets):
-            await self._call(make_file(), AsyncMock(), tags='["a"]', auto_ingest=True)
-        request = ingest.return_value.start_ingest.await_args.args[0]
-        assert request.document_id == DOC_ID
+            await self._call(make_file(), AsyncMock(), auto_ingest=True, idempotency_key="resume")
+        ingest.return_value.start_ingest.assert_awaited_once()
 
     async def test_file_over_limit_rejected_413(self):
         with apply_patches(self._targets()):

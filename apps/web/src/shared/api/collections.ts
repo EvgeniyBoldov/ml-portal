@@ -292,6 +292,7 @@ export interface CollectionRowMutationResponse {
 
 export interface UploadDocumentRequest {
   file: File;
+  idempotency_key?: string;
   title?: string;
   source?: string;
   scope?: string;
@@ -804,7 +805,13 @@ export const collectionsApi = {
     if (tenantId) params.set('tenant_id', tenantId);
     return apiRequest<UploadDocumentResponse>(
       `/collections/${collectionId}/upload-document${params.size ? `?${params}` : ''}`,
-      { method: 'POST', body: formData }
+      {
+        method: 'POST',
+        body: formData,
+        headers: data.idempotency_key
+          ? { 'Idempotency-Key': data.idempotency_key }
+          : undefined,
+      }
     );
   },
 

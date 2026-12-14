@@ -36,7 +36,8 @@ from app.services.memory_scope_catalog import DEFAULT_MEMORY_SCOPE, resolve_memo
 from app.services.rag_event_publisher import RAGEventPublisher
 from app.services.rag_status_manager import RAGStatusManager
 from app.services.upload_intake_policy import UploadIntakePolicy
-from app.storage.paths import calculate_file_checksum, get_origin_path
+from app.storage.paths import get_origin_path
+from app.services.document_upload_input import DocumentUploadInput, upload_document_original
 from app.services.collection.ddl import apply_typed_binds
 
 logger = get_logger(__name__)
@@ -64,7 +65,7 @@ class CollectionDocumentUploadService:
     async def upload_document(
         self,
         collection_id: uuid.UUID,
-        file_content: bytes,
+        file_content: bytes | DocumentUploadInput,
         filename: str,
         user_id: uuid.UUID,
         content_type: Optional[str] = None,
@@ -78,10 +79,11 @@ class CollectionDocumentUploadService:
         memory_scope_keys: Optional[List[str]] = None,
     ) -> dict:
         """Upload a file into a document collection and persist RAG bookkeeping."""
+        upload = DocumentUploadInput.from_bytes(file_content) if isinstance(file_content, bytes) else file_content
         UploadIntakePolicy.validate_document_upload(
             filename=filename,
             content_type=content_type,
-            size_bytes=len(file_content),
+            size_bytes=upload.size,
         )
         collection = await self._get_document_collection(collection_id)
         selected_scope_keys = list(dict.fromkeys([*(memory_scope_keys or []), *(project_keys or [])])) or [DEFAULT_MEMORY_SCOPE]
@@ -92,10 +94,10 @@ class CollectionDocumentUploadService:
 
         doc_id = uuid.uuid4()
         settings = get_settings()
-        file_checksum = calculate_file_checksum(file_content)
+        file_checksum = upload.digest[:16]
         s3_key = get_origin_path(self._tenant_id, doc_id, filename, file_checksum)
         bucket = settings.S3_BUCKET_RAG
-        uploaded = await self._upload_to_s3(file_content, s3_key, bucket)
+        uploaded = await upload_document_original(upload, s3_key, bucket)
         if not uploaded:
             raise CollectionDocumentUploadError(f"Failed to upload file to s3://{bucket}/{s3_key}")
 
@@ -116,7 +118,7 @@ class CollectionDocumentUploadService:
                 "s3_key": s3_key,
                 "filename": filename,
                 "content_type": content_type,
-                "size": len(file_content),
+                "size": upload.size,
                 "doc_id": str(doc_id),
             }
 
@@ -141,8 +143,8 @@ class CollectionDocumentUploadService:
                 filename=filename,
                 title=title or filename,
                 content_type=content_type,
-                size=len(file_content),
-                size_bytes=len(file_content),
+                size=upload.size,
+                size_bytes=upload.size,
                 tags=tags or [],
                 s3_key_raw=s3_key,
                 status="uploaded",
@@ -159,7 +161,7 @@ class CollectionDocumentUploadService:
                 filename=filename,
                 title=title or filename,
                 content_type=content_type,
-                size_bytes=len(file_content),
+                size_bytes=upload.size,
                 original_key=s3_key,
                 collection_id=str(collection_id),
                 row_id=str(row_id),
@@ -326,26 +328,6 @@ class CollectionDocumentUploadService:
         if not collection.is_active or collection.lifecycle_status == "deprecated":
             raise CollectionNotFoundError(f"Collection {collection_id} is inactive")
         return collection
-
-    async def _upload_to_s3(self, content: bytes, key: str, bucket: str) -> bool:
-        import io
-        await self._ensure_bucket(bucket)
-        file_obj = io.BytesIO(content)
-        uploaded = await s3_manager.upload_fileobj(bucket=bucket, key=key, file_obj=file_obj)
-        if uploaded:
-            logger.info("File uploaded to S3: bucket=%s, key=%s, size=%s", bucket, key, len(content))
-        return uploaded
-
-    async def _ensure_bucket(self, bucket: str) -> None:
-        client = s3_manager._get_client()
-        try:
-            client.head_bucket(Bucket=bucket)
-        except Exception:
-            try:
-                client.create_bucket(Bucket=bucket)
-                logger.info("Created S3 bucket for collection uploads: %s", bucket)
-            except Exception as exc:
-                logger.warning("Failed to create S3 bucket %s: %s", bucket, exc)
 
     async def _cleanup_s3_object(self, bucket: str, s3_key: str) -> None:
         try:

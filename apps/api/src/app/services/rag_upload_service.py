@@ -4,7 +4,6 @@ RAG Upload Service - сервис для загрузки и инициализ�
 from __future__ import annotations
 from typing import Optional, List
 from uuid import UUID, uuid4
-import io
 from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +15,8 @@ from app.models.rag_ingest import Source
 from app.services.document_artifacts import build_document_source_meta
 from app.services.rag_status_manager import RAGStatusManager
 from app.services.rag_event_publisher import RAGEventPublisher
-from app.storage.paths import calculate_file_checksum, get_origin_path
+from app.storage.paths import get_origin_path
+from app.services.document_upload_input import DocumentUploadInput, upload_document_original
 from app.core.logging import get_logger
 from app.services.upload_intake_policy import UploadIntakePolicy
 
@@ -38,7 +38,7 @@ class RAGUploadService:
     
     async def upload_document(
         self,
-        file_content: bytes,
+        file_content: bytes | DocumentUploadInput,
         filename: str,
         user_id: UUID,
         content_type: Optional[str] = None,
@@ -60,10 +60,11 @@ class RAGUploadService:
         Returns:
             Информация о загруженном документе
         """
+        upload = DocumentUploadInput.from_bytes(file_content) if isinstance(file_content, bytes) else file_content
         UploadIntakePolicy.validate_document_upload(
             filename=filename,
             content_type=content_type,
-            size_bytes=len(file_content),
+            size_bytes=upload.size,
         )
 
         # Генерируем ID документа
@@ -73,11 +74,11 @@ class RAGUploadService:
         
         # Подготавливаем S3 ключ
         settings = get_settings()
-        file_checksum = calculate_file_checksum(file_content)
+        file_checksum = upload.digest[:16]
         s3_key = get_origin_path(self.repo_factory.tenant_id, doc_id, filename, file_checksum)
         
         bucket = settings.S3_BUCKET_RAG
-        uploaded = await self._upload_to_s3(file_content, s3_key, bucket)
+        uploaded = await upload_document_original(upload, s3_key, bucket)
         if not uploaded:
             raise RuntimeError(f"Failed to upload file to s3://{bucket}/{s3_key}")
 
@@ -88,7 +89,7 @@ class RAGUploadService:
                 filename=filename,
                 name=doc_name,
                 content_type=content_type,
-                size=len(file_content),
+                size=upload.size,
                 tags=doc_tags,
                 s3_key=s3_key,
                 user_id=user_id,
@@ -100,7 +101,7 @@ class RAGUploadService:
                 filename=filename,
                 title=doc_name,
                 content_type=content_type,
-                size=len(file_content),
+                size=upload.size,
                 s3_key=s3_key,
                 memory_enabled=memory_enabled,
             )
@@ -119,29 +120,6 @@ class RAGUploadService:
             "message": "File uploaded successfully"
         }
     
-    async def _upload_to_s3(self, file_content: bytes, s3_key: str, bucket: str):
-        """Загружает файл в S3"""
-        # Проверяем/создаём bucket
-        client = s3_manager._get_client()
-        try:
-            client.head_bucket(Bucket=bucket)
-        except Exception:
-            try:
-                client.create_bucket(Bucket=bucket)
-            except Exception as e:
-                logger.warning(f"Could not create bucket {bucket}: {e}")
-        
-        # Загружаем файл
-        file_obj = io.BytesIO(file_content)
-        upload_result = await s3_manager.upload_fileobj(
-            bucket=bucket,
-            key=s3_key,
-            file_obj=file_obj
-        )
-        
-        logger.info(f"File uploaded to S3: bucket={bucket}, key={s3_key}, size={len(file_content)}")
-        return upload_result
-
     async def _cleanup_s3_object(self, bucket: str, s3_key: str) -> None:
         """Best-effort cleanup for partially uploaded documents."""
         try:
