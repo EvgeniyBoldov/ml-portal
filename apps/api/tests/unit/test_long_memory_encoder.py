@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 
 from app.models.model_registry import ModelType
+from app.core.exceptions import ConflictError
 from app.services.model_service import ModelService
 
 
@@ -19,7 +20,7 @@ def test_long_memory_rejects_unusable_encoders(data):
 
 
 @pytest.mark.asyncio
-async def test_switch_selects_one_encoder_and_durably_queues_rebuild(monkeypatch):
+async def test_switch_preserves_selection_until_rebuild_is_published(monkeypatch):
     from app.repositories.long_memory_config_repository import LongMemoryConfigRepository
     session = AsyncMock()
     model = SimpleNamespace(id=uuid4(), alias="encoder", type=ModelType.EMBEDDING,
@@ -34,13 +35,11 @@ async def test_switch_selects_one_encoder_and_durably_queues_rebuild(monkeypatch
     monkeypatch.setattr(LongMemoryConfigRepository, "select_encoder", select)
     monkeypatch.setattr(LongMemoryConfigRepository, "request_reindex", request)
     await service.update_model(model.id, {"use_for_long_memory": True})
-    assert model.use_for_long_memory is True
+    assert model.use_for_long_memory is False
     assert model.default_for_type is False
-    select.assert_awaited_once()
+    select.assert_not_awaited()
     request.assert_awaited_once_with(model.id)
     session.commit.assert_not_awaited()
-    await service.update_model(model.id, {"use_for_long_memory": True})
-    assert request.await_count == 1
 
 
 @pytest.mark.asyncio
@@ -102,5 +101,43 @@ async def test_health_manifest_changes_do_not_rebuild_long_memory(monkeypatch):
     monkeypatch.setattr(LongMemoryConfigRepository, "request_reindex", request)
     await service.update_model(model.id, {"extra_config": {"manifest": {"_health": {"latency_ms": 32}}}})
     request.assert_not_awaited()
-    await service.update_model(model.id, {"embedding_dimensions": 384})
-    request.assert_awaited_once_with(model.id)
+    with pytest.raises(ConflictError):
+        await service.update_model(model.id, {"embedding_dimensions": 384})
+    request.assert_not_awaited()
+
+
+@pytest.mark.parametrize('build_succeeds', [False, True])
+def test_rebuild_publishes_model_selection_only_when_worker_succeeds(monkeypatch, build_succeeds):
+    from contextlib import asynccontextmanager
+    from datetime import datetime, timezone
+
+    from app.workers import tasks_hipporag_document as worker
+
+    model_id, request_id = uuid4(), uuid4()
+    row = {'model_id': model_id, 'id': request_id, 'created_at': datetime.now(timezone.utc)}
+    session = SimpleNamespace(scalar=AsyncMock(return_value=True), commit=AsyncMock(), execute=AsyncMock(
+        return_value=SimpleNamespace(mappings=lambda: SimpleNamespace(first=lambda: row))))
+
+    @asynccontextmanager
+    async def session_scope():
+        yield session
+
+    events = []
+
+    async def build(*, model_id):
+        events.append(('build', model_id))
+        if not build_succeeds:
+            raise RuntimeError('graph build failed')
+        return {'indexes': {'company': 'new'}}
+
+    async def select(selected_id):
+        events.append(('select', selected_id))
+
+    monkeypatch.setattr(worker, 'get_worker_session', session_scope)
+    monkeypatch.setattr(worker, 'HippoRAGService', lambda _: SimpleNamespace(reindex_embeddings=build))
+    monkeypatch.setattr(worker, 'LongMemoryConfigRepository', lambda _: SimpleNamespace(select_encoder=select))
+    result = worker.reconcile_long_memory_reindex.run()
+
+    assert result == {'status': 'completed' if build_succeeds else 'failed', 'request_id': str(request_id)}
+    assert events == ([('build', model_id), ('select', model_id)] if build_succeeds else [('build', model_id)])
+    session.commit.assert_awaited_once()

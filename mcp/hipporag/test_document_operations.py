@@ -149,6 +149,56 @@ class NativeDocumentLifecycleTests(unittest.TestCase):
                 for engine in portal.ENGINES.values():
                     engine.close()
 
+    def test_failed_encoder_rebuild_keeps_published_graph_searchable_after_cold_load(self):
+        text = 'Router requires backup.'
+        doc = portal.Document(id='doc', content=text)
+        old = models()
+        new = old.model_copy(update={'embedding_alias': 'new', 'embedding_identity': 'b' * 64})
+        key = portal.compute_mdhash_id(text, prefix='chunk-')
+        row = {'idx': key, 'passage': text, 'extracted_entities': ['Router', 'backup'],
+               'extracted_triples': [['Router', 'requires', 'backup']]}
+        with tempfile.TemporaryDirectory() as root, patch.object(portal, 'DATA', Path(root)), \
+                patch.object(operations, 'DATA', Path(root)), patch.object(portal, 'ENGINES', {}):
+            portal.save_snapshot(doc, [{'content': text, 'source_id': f'doc:0:{len(text)}',
+                'metadata': {'document_id': 'doc', 'start': 0, 'end': len(text)}}], [row])
+            def embed(settings, operation, payload):
+                if operation == 'chat':
+                    return {'choices': [{'finish_reason': 'stop', 'message': {'content': '{"named_entities":["Router"]}'}}]}
+                self.assertEqual(operation, 'embed')
+                return {'vectors': [[1.0, 0.0] for _ in payload['texts']]}
+
+            with patch.object(portal, 'callback', side_effect=embed):
+                command = portal.DocumentCommand(operation_id='add', document_id='doc', generation=1,
+                                                 models=old, document=doc)
+                operations.admit('add', 'doc', 1, 'add')
+                portal.execute_document_command(command, 'add')
+                self.assertEqual(operations.get('add')['status'], 'completed')
+                search = portal.CorpusSearchRequest(models=old, query='Router', scope_slug='company')
+                original = portal.search_corpus(search)
+                self.assertTrue(original['hits'])
+                def fail_rebuild(*args, **kwargs):
+                    self.assertTrue(portal.search_corpus(search)['hits'])
+                    raise RuntimeError('failed rebuild')
+
+                with patch.object(portal, 'build_scope_graphs', side_effect=fail_rebuild):
+                    with self.assertRaisesRegex(RuntimeError, 'failed rebuild'):
+                        portal.reindex_corpus(portal.CorpusReindexRequest(models=new))
+                self.assertEqual(portal.corpus_encoder_route()['alias'], old.embedding_alias)
+                for engine in portal.ENGINES.values():
+                    engine.close()
+                portal.ENGINES.clear()
+                with patch.object(portal.HippoRAG, 'index', side_effect=AssertionError('read must not index')):
+                    self.assertEqual(portal.search_corpus(search)['hits'], original['hits'])
+                switched = portal.reindex_corpus(portal.CorpusReindexRequest(models=new))
+                self.assertNotEqual(switched['indexes']['company'], original['index'])
+                self.assertEqual(portal.corpus_encoder_route()['alias'], 'new')
+                with self.assertRaises(portal.HTTPException) as error:
+                    portal.search_corpus(search)
+                self.assertEqual(error.exception.status_code, 409)
+                self.assertTrue(portal.search_corpus(search.model_copy(update={'models': new}))['hits'])
+                for engine in portal.ENGINES.values():
+                    engine.close()
+
 
 if __name__ == '__main__':
     unittest.main()

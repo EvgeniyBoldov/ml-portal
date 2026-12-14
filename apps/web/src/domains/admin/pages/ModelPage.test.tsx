@@ -108,7 +108,9 @@ describe('LongMemory encoder selection', () => {
       screen.getByRole('button', { name: 'Использовать для LongMemory' })
     );
     expect(
-      screen.getByText(/длительная переиндексация всей LongMemory/)
+      screen.getByText(
+        /Поиск продолжит использовать текущий граф до публикации нового/
+      )
     ).toBeInTheDocument();
     expect(mocks.change).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Отмена' }));

@@ -165,3 +165,72 @@ async def test_real_minilm_and_bge_vectors_index_and_retrieve():
             await store.delete_collection(name)
         await (await store.get_client()).close()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_shared_document_encoder_cutover_follows_published_qdrant_generation():
+    from app.core.exceptions import ConflictError
+    from app.models.collection import Collection
+    from app.models.rag import RAGDocument
+    from app.models.rag_ingest import DocumentCollectionMembership, Source
+    from app.models.tenant import Tenants
+    from app.models.tool_instance import ToolInstance
+    from app.services.rag_encoder_cutover import require_document_index_coverage
+    from app.services.rag_index_publication import PUBLICATION_FIELD, publish_index, visible_index_hits
+
+    engine = create_async_engine(get_settings().ASYNC_DB_URL)
+    store = QdrantVectorStore()
+    created = []
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            owner, consumer = (Tenants(name=f'Cutover {uuid4()}') for _ in range(2))
+            session.add_all([owner, consumer])
+            instance = ToolInstance(slug=f'cutover-{uuid4()}', name='Test', connector_type='data',
+                                    connector_subtype='api', instance_kind='data', domain='api',
+                                    placement='remote', url='http://unused', config={})
+            session.add(instance)
+            await session.flush()
+            base = f'cutover-test-{uuid4().hex}'
+            collection = Collection(tenant_id=consumer.id, slug=base, name='Shared',
+                                    qdrant_collection_name=base, collection_type='document', data_instance_id=instance.id)
+            doc = RAGDocument(tenant_id=owner.id, user_id=uuid4(), filename='shared.txt', title='Shared', status='ready')
+            models = [Model(alias=f'cutover-{uuid4()}', name='Test', type=ModelType.EMBEDDING,
+                            provider='local', connector='local_emb_http', provider_model_name='test-encoder',
+                            base_url='http://unused', embedding_dimensions=dim, max_input_tokens=256,
+                            model_version='v1', enabled=True, status=ModelStatus.AVAILABLE) for dim in (2, 3)]
+            session.add_all([doc, collection, *models])
+            await session.flush()
+            session.add(Source(source_id=doc.id, tenant_id=owner.id, meta={'chunks_key': 'chunks/current'}))
+            await session.flush()
+            session.add(DocumentCollectionMembership(source_id=doc.id, tenant_id=owner.id, collection_id=collection.id))
+            await session.flush()
+
+            async def write_points(model):
+                target = await VectorIndexService(session).resolve(base, model.alias)
+                vector = [1.0] + [0.0] * (target.dimensions - 1)
+                revision = uuid4()
+                await store.ensure_collection(target.collection_name, target.dimensions)
+                created.append(target.collection_name)
+                await store.upsert(target.collection_name, [vector],
+                                   [{'source_id': str(doc.id), PUBLICATION_FIELD: str(revision)}], [str(uuid4())])
+                hits = await store.search(target.collection_name, vector)
+                return target.collection_name, revision, [(target.collection_name, target.collection_name, hit) for hit in hits]
+
+            old_name, old_rev, old_hits = await write_points(models[0])
+            await publish_index(session, doc.id, old_name, old_rev, chunks_key='chunks/current')
+            new_name, new_rev, new_hits = await write_points(models[1])
+            assert new_hits and not await visible_index_hits(session, new_hits)
+            assert await visible_index_hits(session, old_hits)
+            with pytest.raises(ConflictError):
+                await require_document_index_coverage(session, models[1], tenant_id=consumer.id)
+            await publish_index(session, doc.id, new_name, new_rev, chunks_key='chunks/obsolete')
+            with pytest.raises(ConflictError):
+                await require_document_index_coverage(session, models[1], tenant_id=consumer.id)
+            await publish_index(session, doc.id, new_name, new_rev, chunks_key='chunks/current')
+            await require_document_index_coverage(session, models[1], tenant_id=consumer.id)
+            assert await visible_index_hits(session, new_hits)
+    finally:
+        for name in created:
+            await store.delete_collection(name)
+        await (await store.get_client()).close()
+        await engine.dispose()

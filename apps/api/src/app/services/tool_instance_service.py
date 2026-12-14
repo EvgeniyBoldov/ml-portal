@@ -25,6 +25,7 @@ from app.core.logging import get_logger
 from app.models.tool_instance import ConnectorType, ToolInstance, InstancePlacement, InstanceKind
 from app.models.collection import Collection
 from app.models.model_registry import Model, ModelType
+from app.repositories.long_memory_config_repository import LongMemoryConfigRepository
 from app.repositories.tool_instance_repository import ToolInstanceRepository
 from app.services.collection_linking import resolve_bound_collection_by_instance_id
 from app.services.connector_templates import (
@@ -390,12 +391,13 @@ class ToolInstanceService:
 
         if instance.connector_type == ConnectorType.MODEL and next_url != instance.url:
             await lock_encoder_changes(self.session)
-            aliases = await self.session.scalars(select(Model.alias).where(
+            models = await self.session.scalars(select(Model).where(
                 Model.instance_id == instance.id, Model.type == ModelType.EMBEDDING,
                 Model.deleted_at.is_(None), or_(Model.base_url.is_(None), Model.base_url == ""),
             ))
-            for alias in aliases:
-                await protect_indexed_encoder(self.session, alias)
+            for model in models:
+                await protect_indexed_encoder(self.session, model.alias)
+                await LongMemoryConfigRepository(self.session).protect_encoder(model.id)
 
         if name is not None:
             instance.name = name

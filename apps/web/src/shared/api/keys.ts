@@ -126,6 +126,8 @@ export const qk = {
       detail: (id: string) => ['admin', 'models', id] as const,
       embeddingUsage: (id: string) =>
         ['admin', 'models', id, 'embedding-usage'] as const,
+      longMemoryEncoderRebuild: () =>
+        ['admin', 'models', 'long-memory-encoder-rebuild'] as const,
     },
     orchestration: {
       all: () => ['admin', 'orchestration'] as const,

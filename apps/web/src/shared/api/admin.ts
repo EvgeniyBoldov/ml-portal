@@ -691,6 +691,11 @@ export interface LongMemorySearchPreview {
 
 // API functions
 export const adminApi = {
+  async getLongMemoryEncoderRebuild(): Promise<{
+    request: { alias: string; status: string; attempts: number } | null;
+  }> {
+    return apiRequest('/admin/memory/long-memory/encoder/rebuild');
+  },
   async getLongMemoryDocuments(
     params: {
       query?: string;

@@ -417,12 +417,8 @@ function ModelPage() {
   });
 
   const [showLongMemoryConfirm, setShowLongMemoryConfirm] = useState(false);
-  const [longMemoryConfirmAction, setLongMemoryConfirmAction] = useState<
-    'select' | 'save'
-  >('select');
   const handleInfoChange = (key: string, value: unknown) => {
     if (key === 'use_for_long_memory' && value === true) {
-      setLongMemoryConfirmAction('select');
       setShowLongMemoryConfirm(true);
       return;
     }
@@ -446,8 +442,10 @@ function ModelPage() {
         vectorDim !== String(model.embedding_dimensions ?? '') ||
         maxInputTokens !== String(model.max_input_tokens ?? ''));
     if (encoderChanged) {
-      setLongMemoryConfirmAction('save');
-      setShowLongMemoryConfirm(true);
+      showToast(
+        'Для смены энкодера LongMemory зарегистрируйте отдельную модель',
+        'info'
+      );
       return;
     }
     void handleSave();
@@ -456,14 +454,13 @@ function ModelPage() {
     <ConfirmDialog
       open={showLongMemoryConfirm}
       title="Сменить модель LongMemory?"
-      message="После сохранения начнётся длительная переиндексация всей LongMemory. Поиск будет временно недоступен. Сохранённые чанки и факты будут использованы повторно, без LLM-извлечения."
+      message="После сохранения начнётся фоновая переиндексация. Поиск продолжит использовать текущий граф до публикации нового. Сохранённые чанки и факты будут использованы повторно."
       confirmLabel="Продолжить"
       cancelLabel="Отмена"
       variant="warning"
       onConfirm={() => {
         setShowLongMemoryConfirm(false);
-        if (longMemoryConfirmAction === 'save') void handleSave();
-        else handleFieldChange('use_for_long_memory', true);
+        handleFieldChange('use_for_long_memory', true);
       }}
       onCancel={() => setShowLongMemoryConfirm(false)}
     />
@@ -494,6 +491,22 @@ function ModelPage() {
     enabled: Boolean(model?.id) && model?.type === 'embedding',
     staleTime: 30_000,
   });
+
+  const { data: encoderRebuild } = useQuery({
+    queryKey: qk.admin.models.longMemoryEncoderRebuild(),
+    queryFn: adminApi.getLongMemoryEncoderRebuild,
+    enabled: Boolean(model?.id) && model?.type === 'embedding',
+    refetchInterval: 5_000,
+  });
+  const rebuild = encoderRebuild?.request;
+  const rebuildStatus =
+    rebuild && rebuild.alias === model?.alias && rebuild.status !== 'superseded'
+      ? rebuild.status === 'completed'
+        ? 'Опубликован'
+        : rebuild.status === 'failed'
+          ? `Сбой пересборки (${rebuild.attempts}/3)`
+          : 'Подготовка индекса'
+      : undefined;
 
   // ─── Derived ───
   const instanceOptions = [
@@ -531,7 +544,10 @@ function ModelPage() {
     updated_at: model?.updated_at ?? '',
   };
 
-  const blockData = isEditable ? formData : viewData;
+  const blockData = {
+    ...(isEditable ? formData : viewData),
+    long_memory_rebuild: rebuildStatus,
+  };
   const paramsData = {
     provider_model_name: blockData.provider_model_name,
     model_version: blockData.model_version,
@@ -557,6 +573,16 @@ function ModelPage() {
           tooltip:
             'Отмечает embedding-модель как энкодер долговременной памяти (LongMemory) агентов. При смене модели платформа запускает фоновую переиндексацию всех документов памяти. Рекомендуется выбирать модель с размерностью 768–1536 и хорошим качеством семантики.',
         },
+        ...(rebuildStatus
+          ? [
+              {
+                key: 'long_memory_rebuild',
+                type: 'text' as const,
+                label: 'Публикация LongMemory',
+                editable: false,
+              },
+            ]
+          : []),
       ]
     : [];
   const migrationModelOptions = (embeddingModelsData?.items || [])

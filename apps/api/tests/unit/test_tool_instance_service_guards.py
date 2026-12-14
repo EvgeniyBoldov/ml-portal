@@ -340,7 +340,7 @@ async def test_ensure_local_service_instances_normalize_existing():
 async def test_model_instance_cannot_repoint_an_indexed_encoder():
     from app.core.exceptions import ConflictError
 
-    session = MagicMock(execute=AsyncMock(), scalars=AsyncMock(return_value=["in-use"]),
+    session = MagicMock(execute=AsyncMock(), scalars=AsyncMock(return_value=[SimpleNamespace(alias="in-use")]),
                         scalar=AsyncMock(return_value=True), flush=AsyncMock())
     service = ToolInstanceService(session)
     instance = _build_instance(instance_kind=InstanceKind.SERVICE.value)

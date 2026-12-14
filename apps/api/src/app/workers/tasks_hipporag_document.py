@@ -11,6 +11,7 @@ from sqlalchemy import update, text
 from app.celery_app import app as celery_app
 from app.core.logging import get_logger
 from app.models.rag_ingest import RAGIngestStageOutbox
+from app.repositories.long_memory_config_repository import LongMemoryConfigRepository
 from app.services.hipporag_service import HippoRAGService
 from app.workers.session_factory import get_worker_session
 
@@ -51,23 +52,25 @@ def reconcile_long_memory_reindex() -> dict[str, Any]:
     """Consume committed selection requests; crashes leave requests retryable."""
     async def execute() -> dict[str, Any]:
         async with get_worker_session() as session:
-            # Hold one queue row transactionally, even while the worker builds.
-            row = (await session.execute(text("""SELECT id, model_id FROM long_memory_reindex_requests
-                WHERE status IN ('pending', 'failed') AND attempts < 3
-                ORDER BY created_at DESC LIMIT 1 FOR UPDATE SKIP LOCKED"""))).mappings().first()
+            if not await session.scalar(text("SELECT pg_try_advisory_xact_lock(hashtext('long-memory-encoder-rebuild'))")):
+                return {"status": "busy"}
+            row = (await session.execute(text("""SELECT id, model_id, created_at FROM long_memory_reindex_requests
+                WHERE id = (SELECT id FROM long_memory_reindex_requests ORDER BY created_at DESC, id DESC LIMIT 1)
+                    AND status IN ('pending', 'failed') AND attempts < 3 FOR UPDATE"""))).mappings().first()
             if row is None:
                 return {"status": "idle"}
-            selected = await session.scalar(text("SELECT id FROM models WHERE use_for_long_memory IS TRUE"))
-            if selected != row["model_id"]:
-                status, error = "superseded", None
+            try:
+                result = await HippoRAGService(session).reindex_embeddings(model_id=row["model_id"])
+            except Exception as exc:
+                status, error = "failed", str(exc)[:2000]
+                logger.exception("LongMemory reindex failed model_id=%s", row["model_id"])
             else:
-                try:
-                    result = await HippoRAGService(session).reindex_embeddings()
-                    status, error = "completed", None
-                    logger.info("LongMemory embeddings rebuilt model_id=%s result=%s", selected, result)
-                except Exception as exc:
-                    status, error = "failed", str(exc)[:2000]
-                    logger.exception("LongMemory reindex failed model_id=%s", selected)
+                await LongMemoryConfigRepository(session).select_encoder(row["model_id"])
+                status, error = "completed", None
+                logger.info("LongMemory embeddings rebuilt model_id=%s result=%s", row["model_id"], result)
+            await session.execute(text("""UPDATE long_memory_reindex_requests SET status='superseded', updated_at=now()
+                WHERE (created_at, id) < (:created_at, :id) AND status IN ('pending', 'failed')"""),
+                {"id": row["id"], "created_at": row["created_at"]})
             await session.execute(text("""UPDATE long_memory_reindex_requests SET status=:status,
                 attempts=attempts+1, error=:error, updated_at=now() WHERE id=:id"""),
                 {"status": status, "error": error, "id": row["id"]})

@@ -114,3 +114,36 @@ async def test_recovery_respects_permanent_failures_cooldown_provider_delay_and_
         async with engine.begin() as connection:
             await connection.exec_driver_sql(f'DROP SCHEMA IF EXISTS {schema} CASCADE')
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not os.getenv('MEMORY_OPERATIONS_TEST_URL'), reason='Disposable migrated PostgreSQL is required')
+async def test_encoder_queue_preserves_active_model_until_selection_is_published():
+    from sqlalchemy import select
+
+    from app.core.exceptions import ConflictError
+    from app.models.model_registry import Model, ModelStatus, ModelType
+    from app.repositories.long_memory_config_repository import LongMemoryConfigRepository
+
+    engine = create_async_engine(os.environ['MEMORY_OPERATIONS_TEST_URL'])
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            old, candidate = [Model(alias=f'test-{uuid4()}', name='Test encoder', type=ModelType.EMBEDDING,
+                                    provider='local', connector='local_emb_http', provider_model_name='encoder',
+                                    enabled=True, status=ModelStatus.AVAILABLE) for _ in range(2)]
+            session.add_all([old, candidate])
+            await session.flush()
+            repository = LongMemoryConfigRepository(session)
+            await repository.select_encoder(old.id)
+            await repository.request_reindex(candidate.id)
+            first = await repository.latest_rebuild()
+            await repository.request_reindex(candidate.id)
+            assert await repository.latest_rebuild() == first
+            assert first['alias'] == candidate.alias and first['status'] == 'pending'
+            assert await session.scalar(select(Model.id).where(Model.use_for_long_memory)) == old.id
+            with pytest.raises(ConflictError):
+                await repository.protect_encoder(candidate.id)
+            await repository.select_encoder(candidate.id)
+            assert await session.scalar(select(Model.id).where(Model.use_for_long_memory)) == candidate.id
+    finally:
+        await engine.dispose()
