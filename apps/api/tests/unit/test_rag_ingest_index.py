@@ -580,6 +580,7 @@ class TestHappyPath:
 
         assert p1[index_mod.PUBLICATION_FIELD] == p2[index_mod.PUBLICATION_FIELD] == publication_id
         assert index_mod.publish_index.await_args.args[:3] == (session, SOURCE, "coll-resolved")
+        assert index_mod.publish_index.await_args.kwargs == {"chunks_key": CHUNKS_KEY}
         index_mod.schedule_unpublished_cleanup.assert_called_once_with(
             session, SOURCE, "coll-resolved", index_mod.publish_index.await_args.args[3],
         )
@@ -706,7 +707,10 @@ class TestHappyPath:
 class TestAlreadyProcessed:
     def test_cache_current_short_circuits(self, monkeypatch):
         ctx = make_ctx()
-        ctx.check_idempotency = AsyncMock(return_value={"indexed_count": 7})
+        publication_id = uuid.uuid4()
+        cached = {"indexed_count": 7, index_mod.PUBLICATION_FIELD: str(publication_id)}
+        ctx.check_idempotency = AsyncMock(return_value=cached)
+        ctx.session.get = AsyncMock(return_value=SimpleNamespace(publication_id=publication_id, chunks_key=CHUNKS_KEY))
         target = make_target()
         cache_mock = install_vector_index(monkeypatch, target, cache_current=True)[1]
         qdrant = install_qdrant(monkeypatch)
@@ -725,7 +729,7 @@ class TestAlreadyProcessed:
         cache_mock.assert_awaited_once()
         call_args = cache_mock.await_args
         assert call_args.args[0] is target
-        assert call_args.args[1] == {"indexed_count": 7}
+        assert call_args.args[1] == cached
         assert call_args.args[2] == EMB_KEY
         assert call_args.args[4] == str(SOURCE)
         assert call_args.args[5] == str(TENANT)

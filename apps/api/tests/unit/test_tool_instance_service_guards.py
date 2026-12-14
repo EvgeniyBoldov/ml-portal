@@ -334,3 +334,23 @@ async def test_ensure_local_service_instances_normalize_existing():
     assert table_instance.health_status == "healthy"
     assert document_instance.health_status == "healthy"
     assert template_instance.health_status == "healthy"
+
+
+@pytest.mark.asyncio
+async def test_model_instance_cannot_repoint_an_indexed_encoder():
+    from app.core.exceptions import ConflictError
+
+    session = MagicMock(execute=AsyncMock(), scalars=AsyncMock(return_value=["in-use"]),
+                        scalar=AsyncMock(return_value=True), flush=AsyncMock())
+    service = ToolInstanceService(session)
+    instance = _build_instance(instance_kind=InstanceKind.SERVICE.value)
+    instance.connector_type = "model"
+    instance.domain = "llm"
+    service.get_instance = AsyncMock(return_value=instance)
+
+    with pytest.raises(ConflictError) as error:
+        await service.update_instance(instance.id, url="https://new.example.org")
+
+    assert error.value.details == {"model_alias": "in-use", "reason": "encoder_in_use"}
+    assert instance.url == "https://example.org"
+    session.flush.assert_not_awaited()

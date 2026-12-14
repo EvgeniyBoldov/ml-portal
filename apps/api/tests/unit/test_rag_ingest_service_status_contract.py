@@ -12,7 +12,7 @@ from app.services.rag_ingest_service import RAGIngestService
 
 
 def _service() -> tuple[RAGIngestService, MagicMock]:
-    session = MagicMock()
+    session = MagicMock(execute=AsyncMock())
     factory = MagicMock(tenant_id=uuid4())
     status_manager = MagicMock()
     service = RAGIngestService(session, factory, status_manager)

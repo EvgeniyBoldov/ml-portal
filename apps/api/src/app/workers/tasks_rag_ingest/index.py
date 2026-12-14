@@ -172,7 +172,10 @@ def index_model(
             collection_name = target.collection_name
             from app.models.rag_ingest import RAGIndexPublication
             active = await ctx.session.get(RAGIndexPublication, (ctx.source_id, collection_name)) if cached else None
-            if cached and cached.get(PUBLICATION_FIELD) != (str(active.publication_id) if active else None):
+            if cached and (
+                active is None or active.chunks_key != canonical_chunks_key
+                or cached.get(PUBLICATION_FIELD) != str(active.publication_id)
+            ):
                 cached = None
             await ctx.session.commit()
             if await VectorIndexService.cache_is_current(
@@ -183,7 +186,7 @@ def index_model(
                     "status": "already_processed", "cached": True,
                     "embedding_fingerprint": target.fingerprint,
                     "model_version": target.version, "collection": collection_name,
-                    "indexed_count": cached.get("indexed_count", 0),
+                    "indexed_count": cached.get("indexed_count", 0), "chunks_key": canonical_chunks_key,
                 })
                 return IndexResult(source_id=source_id, model_alias=model_alias, indexed_count=cached.get("indexed_count", 0), collection=collection_name)
 
@@ -345,10 +348,11 @@ def index_model(
                     "model_version": target.version,
                     "embedding_fingerprint": target.fingerprint,
                     "duration_sec": ctx.elapsed_sec,
+                    "chunks_key": canonical_chunks_key,
                 })
                 if not await ctx.is_current_generation():
                     raise RuntimeError("Ingest generation changed while vectors were being indexed")
-                await publish_index(ctx.session, ctx.source_id, collection_name, publication_id)
+                await publish_index(ctx.session, ctx.source_id, collection_name, publication_id, chunks_key=canonical_chunks_key)
             except Exception:
                 # Remove only points written by this task attempt. Other runs
                 # may already have published their own points for the source.

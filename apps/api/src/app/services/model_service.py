@@ -11,7 +11,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update as sa_update, event
 from sqlalchemy.orm import Session
 from app.models.model_registry import Model, ModelType, ModelStatus, HealthStatus
+from app.core.exceptions import ConflictError
 from app.core.logging import get_logger
+from app.services.rag_encoder_cutover import (
+    changes_encoder_identity,
+    get_default_encoder,
+    lock_encoder_changes,
+    protect_indexed_encoder,
+    require_document_index_coverage,
+)
 
 logger = get_logger(__name__)
 
@@ -119,6 +127,10 @@ class ModelService:
             model_type = data["type"]
             if isinstance(model_type, str):
                 model_type = ModelType(model_type)
+            if model_type == ModelType.EMBEDDING:
+                await lock_encoder_changes(self.session)
+                if await get_default_encoder(self.session) is not None:
+                    await require_document_index_coverage(self.session, None)
             await self._unset_default_for_type(model_type)
         
         # Convert instance_id string to UUID if present
@@ -209,11 +221,17 @@ class ModelService:
         model = await self.get_by_id(model_id)
         if not model:
             return None
+        if model.type == ModelType.EMBEDDING and (
+            "default_for_type" in data or changes_encoder_identity(model, data)
+        ):
+            await lock_encoder_changes(self.session)
+            await self.session.refresh(model)
         if "capabilities_checked_at" not in data and any(
             key in data and data[key] != getattr(model, key, None)
             for key in ("embedding_dimensions", "max_input_tokens", "vector_normalized", "model_version")
         ):
             data = {**data, "capabilities_checked_at": None}
+        identity_changed = model.type == ModelType.EMBEDDING and changes_encoder_identity(model, data)
         old_default_for_type = bool(model.default_for_type)
         old_long_memory = bool(model.use_for_long_memory)
         # Verification/health snapshots are diagnostic, not encoder changes.
@@ -236,6 +254,23 @@ class ModelService:
             "vector_normalized": getattr(model, "vector_normalized", None),
             **data,
         })
+        if model.type == ModelType.EMBEDDING:
+            if identity_changed:
+                await protect_indexed_encoder(self.session, model.alias)
+            if data.get("default_for_type") and not old_default_for_type:
+                if not data.get("enabled", model.enabled) or data.get("status", model.status) != ModelStatus.AVAILABLE:
+                    raise ConflictError("The default embedding model must be available")
+                previous = await get_default_encoder(self.session)
+                if previous is not None and previous.id != model.id:
+                    await require_document_index_coverage(self.session, model)
+            elif data.get("default_for_type") is False and old_default_for_type:
+                replacement = await get_default_encoder(self.session, exclude_id=model.id)
+                if replacement is not None and (
+                    replacement.default_for_type
+                    or (replacement.created_at, replacement.id) < (model.created_at, model.id)
+                ):
+                    await require_document_index_coverage(self.session, replacement)
+
         if old_long_memory and data.get("use_for_long_memory") is False:
             raise ValueError("Select another embedding model for LongMemory before removing the current encoder")
         if old_long_memory or data.get("use_for_long_memory"):

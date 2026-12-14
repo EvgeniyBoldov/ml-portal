@@ -17,6 +17,7 @@ from app.repositories.factory import AsyncRepositoryFactory
 from app.schemas.common import DocumentStatus, Step
 from app.schemas.rag import IngestRequest, IngestResponse, IngestProgress
 from app.services.document_artifacts import get_document_artifact_key
+from app.services.rag_encoder_cutover import lock_encoder_changes
 from app.services.rag_ingest_run_service import RAGIngestRunService
 from app.services.rag_status_manager import RAGStatusManager, StageStatus
 
@@ -80,6 +81,7 @@ class RAGIngestService:
                 progress=await self._get_progress(request.document_id),
             )
 
+        await lock_encoder_changes(self.session, shared=True)
         target_models = await self.status_manager._get_target_models(request.document_id)
         if not target_models:
             raise ValueError("No embedding models configured for this document tenant")
@@ -107,6 +109,7 @@ class RAGIngestService:
         if not document:
             raise ValueError(f"Document {document_id} not found")
 
+        await lock_encoder_changes(self.session, shared=True)
         if step == Step.EXTRACT:
             target_models = await self.status_manager._get_target_models(document_id)
             if not target_models:
@@ -171,6 +174,7 @@ class RAGIngestService:
             logger.warning(f"No chunks_key found for {document_id}, falling back to full ingest")
             return await self.retry_failed(document_id, Step.EXTRACT)
 
+        await lock_encoder_changes(self.session, shared=True)
         for model_alias in model_aliases:
             await self.status_manager.transition_stage(
                 doc_id=document_id,

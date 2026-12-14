@@ -39,11 +39,11 @@ async def test_publication_upserts_one_document_binding_without_committing():
     previous = uuid4()
     session.add = Mock()
     session.scalar.return_value = previous
-    await publish_index(session, doc, "current", revision)
+    await publish_index(session, doc, "current", revision, chunks_key="current-chunks")
 
     sql = session.execute.await_args_list[0].args[0].compile(dialect=postgresql.dialect())
     assert "ON CONFLICT (document_id, collection_name) DO UPDATE" in str(sql)
-    assert sql.params == {"document_id": doc, "collection_name": "current", "publication_id": revision}
+    assert sql.params == {"document_id": doc, "collection_name": "current", "publication_id": revision, "chunks_key": "current-chunks"}
     retirement = session.add.call_args.args[0]
     assert retirement.publication_id == previous
     assert retirement.document_id == doc

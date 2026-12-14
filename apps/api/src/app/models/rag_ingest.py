@@ -260,6 +260,7 @@ class RAGIndexPublication(Base):
     document_id = Column(UUID(as_uuid=True), ForeignKey("ragdocuments.id", ondelete="CASCADE"), primary_key=True)
     collection_name = Column(Text, primary_key=True)
     publication_id = Column(UUID(as_uuid=True), nullable=False)
+    chunks_key = Column(Text, nullable=True)
 
 
 class RAGIndexRetirement(Base):

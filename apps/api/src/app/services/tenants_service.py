@@ -131,6 +131,19 @@ class AsyncTenantsService:
         if "embedding_model_alias" in update_data:
             await self.validate_tenant_models(update_data.get("embedding_model_alias"))
         
+        if "embedding_model_alias" in update_data:
+            from app.services.rag_encoder_cutover import (
+                get_default_encoder, lock_encoder_changes, require_document_index_coverage,
+            )
+
+            await lock_encoder_changes(self.session)
+            await self.session.refresh(existing, ["embedding_model_alias"])
+            prev_alias = existing.embedding_model_alias
+            alias = update_data["embedding_model_alias"]
+            if prev_alias and alias != prev_alias:
+                candidate = await self.model_repo.get_by_alias(alias) if alias else await get_default_encoder(self.session)
+                await require_document_index_coverage(self.session, candidate, tenant_id=uuid.UUID(tenant_id))
+
         tenant_uuid = uuid.UUID(tenant_id)
         if admin_user_ids is not None:
             memberships = (await self.session.execute(select(UserTenants).where(UserTenants.tenant_id == tenant_uuid))).scalars().all()

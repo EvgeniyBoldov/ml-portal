@@ -4,17 +4,18 @@ import uuid
 from dataclasses import dataclass
 from typing import Optional
 
-from sqlalchemy import select, and_, or_, exists
+from sqlalchemy import select, and_, or_, exists, func
 from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import ConflictError
 from app.core.logging import get_logger
+from app.models.collection import Collection
 from app.models.model_registry import ModelRegistry, ModelType, ModelStatus
 from app.models.tenant import Tenants
 from app.services.model_capabilities import embedding_fingerprint
 from app.models.rag import RAGDocument
-from app.models.rag_ingest import RAGStatus
+from app.models.rag_ingest import DocumentCollectionMembership, RAGStatus, Source
 from app.repositories.factory import AsyncRepositoryFactory
 from app.services.rag_status_manager import RAGStatusManager
 
@@ -131,6 +132,9 @@ class RAGBatchReindexOrchestrator:
         models = list((await self.session.execute(models_stmt)).scalars().all())
         default = next((model.alias for model in models if model.default_for_type),
                        models[0].alias if models else None)
+        canonical_chunks_key = func.coalesce(
+            Source.meta["artifacts"]["chunks"]["key"].astext, Source.meta["chunks_key"].astext,
+        )
         stale_conditions = []
         selected_conditions = []
         for model in models:
@@ -144,7 +148,8 @@ class RAGBatchReindexOrchestrator:
             selected = True if model_alias or model.alias == default else Tenants.embedding_model_alias == model.alias
             selected_conditions.append(and_(ModelRegistry.alias == model.alias, selected))
             stale_conditions.append(and_(ModelRegistry.alias == model.alias,
-                RAGStatus.metrics_json["embedding_fingerprint"].astext.is_distinct_from(fingerprint)))
+                or_(RAGStatus.metrics_json["embedding_fingerprint"].astext.is_distinct_from(fingerprint),
+                    RAGStatus.metrics_json["chunks_key"].astext.is_distinct_from(canonical_chunks_key))))
         if not stale_conditions:
             return []
         chunk_stage = aliased(RAGStatus)
@@ -159,6 +164,7 @@ class RAGBatchReindexOrchestrator:
         stmt = (
             select(RAGDocument.id.label("doc_id"), RAGDocument.tenant_id, ModelRegistry.alias.label("node_key"))
             .join(Tenants, Tenants.id == RAGDocument.tenant_id)
+            .outerjoin(Source, Source.source_id == RAGDocument.id)
             .join(ModelRegistry, or_(*selected_conditions))
             .outerjoin(RAGStatus, and_(RAGStatus.doc_id == RAGDocument.id,
                        RAGStatus.node_key == ModelRegistry.alias, RAGStatus.node_type == "index"))
@@ -171,6 +177,14 @@ class RAGBatchReindexOrchestrator:
             .limit(max(1, min(int(limit), 500)))
         )
         if tenant_id:
-            stmt = stmt.where(RAGDocument.tenant_id == tenant_id)
+            tenant_scope = RAGDocument.tenant_id == tenant_id
+            if model_alias:
+                collection_member = exists(
+                    select(DocumentCollectionMembership.id)
+                    .join(Collection, Collection.id == DocumentCollectionMembership.collection_id)
+                    .where(DocumentCollectionMembership.source_id == RAGDocument.id, Collection.tenant_id == tenant_id)
+                )
+                tenant_scope = tenant_scope | collection_member
+            stmt = stmt.where(tenant_scope)
         result = await self.session.execute(stmt)
         return result.all()

@@ -125,3 +125,26 @@ async def test_batch_creates_one_run_per_document_for_all_stale_models(monkeypat
         (first_doc, ["m1", "m2"]), (second_doc, ["m1"]),
     ]
     assert (result.scanned, result.queued, result.skipped, result.failed) == (4, 3, 1, 0)
+
+
+@pytest.mark.asyncio
+async def test_explicit_tenant_reindex_includes_documents_shared_into_its_collections(monkeypatch):
+    from sqlalchemy.dialects import postgresql
+
+    from app.services import rag_batch_reindex_orchestrator as batch
+
+    model = SimpleNamespace(alias="new-encoder", default_for_type=False)
+    session = SimpleNamespace(execute=AsyncMock(side_effect=[
+        SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [model])),
+        SimpleNamespace(all=lambda: []),
+    ]))
+    monkeypatch.setattr(batch, "embedding_fingerprint", lambda _: "new-fingerprint")
+
+    await batch.RAGBatchReindexOrchestrator(session).enqueue_stale_documents(
+        tenant_id=uuid.uuid4(), model_alias=model.alias, dry_run=True,
+    )
+
+    query = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    assert "OR (EXISTS (SELECT document_collection_memberships.id" in str(query)
+    assert "document_collection_memberships.source_id = ragdocuments.id" in str(query)
+    assert "collections.tenant_id =" in str(query)

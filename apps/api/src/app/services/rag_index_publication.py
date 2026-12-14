@@ -21,18 +21,20 @@ def schedule_unpublished_cleanup(
     ))
 
 
-async def publish_index(session: AsyncSession, document_id: UUID, collection_name: str, publication_id: UUID) -> None:
+async def publish_index(
+    session: AsyncSession, document_id: UUID, collection_name: str, publication_id: UUID, *, chunks_key: str,
+) -> None:
     # The index stage holds the document lock through this transaction.
     previous = await session.scalar(select(RAGIndexPublication.publication_id).where(
         RAGIndexPublication.document_id == document_id,
         RAGIndexPublication.collection_name == collection_name,
     ))
     statement = insert(RAGIndexPublication).values(
-        document_id=document_id, collection_name=collection_name, publication_id=publication_id,
+        document_id=document_id, collection_name=collection_name, publication_id=publication_id, chunks_key=chunks_key,
     )
     await session.execute(statement.on_conflict_do_update(
         index_elements=[RAGIndexPublication.document_id, RAGIndexPublication.collection_name],
-        set_={"publication_id": statement.excluded.publication_id},
+        set_={"publication_id": statement.excluded.publication_id, "chunks_key": statement.excluded.chunks_key},
     ))
     await session.execute(delete(RAGIndexRetirement).where(RAGIndexRetirement.id == publication_id))
     if previous != publication_id:
