@@ -11,7 +11,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update as sa_update, event
 from sqlalchemy.orm import Session
 from app.models.model_registry import Model, ModelType, ModelStatus, HealthStatus
+from app.core.exceptions import ConflictError
 from app.core.logging import get_logger
+from app.repositories.long_memory_config_repository import LongMemoryConfigRepository
+from app.services.rag_encoder_cutover import (
+    changes_encoder_identity,
+    get_default_encoder,
+    lock_encoder_changes,
+    protect_indexed_encoder,
+    require_document_index_coverage,
+)
 
 logger = get_logger(__name__)
 
@@ -106,8 +115,7 @@ class ModelService:
         long_memory_changed = bool(data.get("use_for_long_memory"))
         if long_memory_changed:
             self._validate_long_memory_encoder(data)
-            from app.repositories.long_memory_config_repository import LongMemoryConfigRepository
-            await LongMemoryConfigRepository(self.session).select_encoder()
+            data["use_for_long_memory"] = False
         
         # Check if alias already exists
         existing = await self.get_by_alias(data.get("alias"))
@@ -119,6 +127,10 @@ class ModelService:
             model_type = data["type"]
             if isinstance(model_type, str):
                 model_type = ModelType(model_type)
+            if model_type == ModelType.EMBEDDING:
+                await lock_encoder_changes(self.session)
+                if await get_default_encoder(self.session) is not None:
+                    await require_document_index_coverage(self.session, None)
             await self._unset_default_for_type(model_type)
         
         # Convert instance_id string to UUID if present
@@ -209,21 +221,19 @@ class ModelService:
         model = await self.get_by_id(model_id)
         if not model:
             return None
+        if model.type == ModelType.EMBEDDING and (
+            "default_for_type" in data or changes_encoder_identity(model, data)
+        ):
+            await lock_encoder_changes(self.session)
+            await self.session.refresh(model)
         if "capabilities_checked_at" not in data and any(
             key in data and data[key] != getattr(model, key, None)
             for key in ("embedding_dimensions", "max_input_tokens", "vector_normalized", "model_version")
         ):
             data = {**data, "capabilities_checked_at": None}
+        identity_changed = model.type == ModelType.EMBEDDING and changes_encoder_identity(model, data)
         old_default_for_type = bool(model.default_for_type)
         old_long_memory = bool(model.use_for_long_memory)
-        # Verification/health snapshots are diagnostic, not encoder changes.
-        encoder_config_changed = old_long_memory and any(
-            key in data and data[key] != getattr(model, key, None)
-            for key in ("provider_model_name", "base_url", "instance_id", "connector", "model_version", "embedding_dimensions", "max_input_tokens", "vector_normalized")
-        )
-        if old_long_memory and "extra_config" in data:
-            encoder_config_changed |= (data.get("extra_config") or {}).get("revision") != (model.extra_config or {}).get("revision")
-
         data = self._normalize_payload({
             "type": model.type,
             "provider": data.get("provider", model.provider),
@@ -236,14 +246,36 @@ class ModelService:
             "vector_normalized": getattr(model, "vector_normalized", None),
             **data,
         })
+        if model.type == ModelType.EMBEDDING:
+            if identity_changed:
+                if old_long_memory:
+                    raise ConflictError("Prepare a separate embedding model before changing the LongMemory encoder")
+                await protect_indexed_encoder(self.session, model.alias)
+            if identity_changed or data.get("enabled") is False or (
+                "status" in data and data["status"] != ModelStatus.AVAILABLE
+            ):
+                await LongMemoryConfigRepository(self.session).protect_encoder(model.id)
+            if data.get("default_for_type") and not old_default_for_type:
+                if not data.get("enabled", model.enabled) or data.get("status", model.status) != ModelStatus.AVAILABLE:
+                    raise ConflictError("The default embedding model must be available")
+                previous = await get_default_encoder(self.session)
+                if previous is not None and previous.id != model.id:
+                    await require_document_index_coverage(self.session, model)
+            elif data.get("default_for_type") is False and old_default_for_type:
+                replacement = await get_default_encoder(self.session, exclude_id=model.id)
+                if replacement is not None and (
+                    replacement.default_for_type
+                    or (replacement.created_at, replacement.id) < (model.created_at, model.id)
+                ):
+                    await require_document_index_coverage(self.session, replacement)
+
         if old_long_memory and data.get("use_for_long_memory") is False:
             raise ValueError("Select another embedding model for LongMemory before removing the current encoder")
         if old_long_memory or data.get("use_for_long_memory"):
             self._validate_long_memory_encoder({"enabled": model.enabled, "status": model.status, **data})
         long_memory_changed = bool(data.get("use_for_long_memory")) and not old_long_memory
         if long_memory_changed:
-            from app.repositories.long_memory_config_repository import LongMemoryConfigRepository
-            await LongMemoryConfigRepository(self.session).select_encoder()
+            data.pop("use_for_long_memory")
         
         # If setting default_for_type=True, unset previous default
         if data.get("default_for_type") and not model.default_for_type:
@@ -268,8 +300,7 @@ class ModelService:
         
         model.updated_at = datetime.now(timezone.utc)
         await self.session.flush()
-        if long_memory_changed or encoder_config_changed:
-            from app.repositories.long_memory_config_repository import LongMemoryConfigRepository
+        if long_memory_changed:
             await LongMemoryConfigRepository(self.session).request_reindex(model.id)
             self.session.info["long_memory_reindex"] = True
         
@@ -306,6 +337,8 @@ class ModelService:
         if model.use_for_long_memory:
             raise ValueError("Select another LongMemory encoder before deleting this model")
         
+        if model.type == ModelType.EMBEDDING:
+            await LongMemoryConfigRepository(self.session).protect_encoder(model.id)
         model.deleted_at = datetime.now(timezone.utc)
         model.enabled = False
         await self.session.flush()

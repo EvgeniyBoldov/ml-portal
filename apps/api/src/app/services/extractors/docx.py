@@ -6,6 +6,7 @@ from io import BytesIO
 from typing import List, Set
 
 from app.core.logging import get_logger
+from app.services.extraction_limits import ExtractedText, ExtractionLimitError
 from app.services.extractors.base import BaseExtractor, ExtractResult
 
 logger = get_logger(__name__)
@@ -27,44 +28,47 @@ class DocxExtractor(BaseExtractor):
         text = ""
         try:
             from docx import Document  # type: ignore
+            from docx.table import Table
 
             doc = Document(BytesIO(data))
-            parts: List[str] = []
+            output = ExtractedText()
 
-            # Process paragraphs with style awareness
-            for p in doc.paragraphs:
-                if not p.text:
+            for block in doc.iter_inner_content():
+                if isinstance(block, Table):
+                    output.write("\n\n")
+                    header_written = False
+                    for row in block.rows:
+                        cells = [cell.text.strip().replace("\n", " ").replace("|", r"\|") for cell in row.cells]
+                        if any(cells):
+                            output.write("| " + " | ".join(cells) + " |\n")
+                            if not header_written:
+                                output.write("| " + " | ".join(["---"] * len(cells)) + " |\n")
+                                header_written = True
+                    output.write("\n\n")
                     continue
 
-                style_name = p.style.name if p.style else ""
-                p_text = p.text.strip()
-
-                # Map styles to Markdown
+                if not block.text:
+                    continue
+                style_name = block.style.name if block.style else ""
+                paragraph = block.text.strip()
                 if style_name.startswith("Heading 1"):
-                    parts.append(f"\n# {p_text}\n")
+                    output.write(f"\n# {paragraph}\n\n")
                 elif style_name.startswith("Heading 2"):
-                    parts.append(f"\n## {p_text}\n")
+                    output.write(f"\n## {paragraph}\n\n")
                 elif style_name.startswith("Heading 3"):
-                    parts.append(f"\n### {p_text}\n")
+                    output.write(f"\n### {paragraph}\n\n")
                 elif style_name.startswith("List"):
-                    parts.append(f"- {p_text}")
+                    output.write(f"- {paragraph}\n")
                 else:
-                    parts.append(p_text)
+                    output.write(paragraph + "\n")
 
-            # Process tables (simple conversion to text/tabs)
-            for t in doc.tables:
-                parts.append("\n")
-                for row in t.rows:
-                    cells = [c.text.strip().replace("\n", " ") for c in row.cells]
-                    if any(cells):
-                        parts.append("| " + " | ".join(cells) + " |")
-                parts.append("\n")
-
-            text = "\n".join(parts).strip()
+            text = output.getvalue().strip()
             text = re.sub(r"\n{3,}", "\n\n", text)
 
             if not text:
                 warnings.append("DOCX parsed but no visible text was found.")
+        except ExtractionLimitError:
+            raise
         except Exception as e:
             logger.error("DOCX extraction failed for %s: %s", filename, e, exc_info=True)
             warnings.append(f"DOCX extraction failed: {e!r}")

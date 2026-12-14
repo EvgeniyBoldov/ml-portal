@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from datetime import datetime, timezone
 from typing import Dict, Any
 
@@ -10,9 +9,12 @@ from app.celery_app import app as celery_app
 from app.core.logging import get_logger
 from app.repositories.rag_ingest_repos import AsyncSourceRepository
 from app.services.document_artifacts import (
+    get_document_artifact,
     normalize_document_source_meta,
 )
+from app.services.document_locations import markdown_tables
 from app.services.document_source_metadata_service import DocumentSourceMetadataService
+from app.services.extraction_limits import check_text_length
 from app.storage.paths import get_canonical_path, calculate_text_checksum
 from app.workers.tasks_rag_ingest.stage_context import IngestStageContext, run_stage
 from app.workers.tasks_rag_ingest.stage_results import ExtractResult, NormalizeResult
@@ -20,30 +22,46 @@ from app.workers.tasks_rag_ingest.stage_results import ExtractResult, NormalizeR
 logger = get_logger(__name__)
 
 
+NORMALIZATION_VERSION = "preserve-layout-v3"
+_CONTROL_CHARACTERS = dict.fromkeys([*range(9), 11, *range(14, 32), *range(127, 160)])
+
+
+def _normalize_lines(text: str) -> str:
+    return (text.replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n\n")
+            .translate(_CONTROL_CHARACTERS))
+
+
 def smart_normalize(text: str) -> str:
-    """
-    Normalize text while preserving structure (paragraphs).
-    1. Remove control characters (except whitespace)
-    2. Replace multiple horizontal spaces with single space
-    3. Replace 3+ newlines with 2 newlines (paragraph break)
-    4. Trim whitespace
-    """
-    if not text:
-        return ""
-        
-    # 1. Remove non-printable chars (allow newlines/tabs)
-    text = "".join(ch for ch in text if ch.isprintable() or ch in ['\n', '\t', '\r'])
-    
-    # 2. Replace windows line endings
-    text = text.replace('\r\n', '\n').replace('\r', '\n')
-    
-    # 3. Collapse horizontal whitespace (spaces, tabs) to single space
-    text = re.sub(r'[ \t]+', ' ', text)
-    
-    # 4. Collapse multiple newlines to max 2 (paragraph separator)
-    text = re.sub(r'\n{3,}', '\n\n', text)
-    
-    return text.strip()
+    """Standardize line endings and remove controls while preserving layout."""
+    return _normalize_lines(text).strip("\n")
+
+
+def normalize_with_pages(text: str, pages: list[dict]) -> tuple[str, list[dict]]:
+    # Map explicit page boundaries in a single pass. Compatibility text is
+    # kept separately from locations, so legacy readers can keep using it.
+    parts = []
+    spans = []
+    position = offset = 0
+    for page in pages:
+        start, end = page["start"], page["end"]
+        if not position <= start <= end <= len(text):
+            return smart_normalize(text), []
+        gap, content = _normalize_lines(text[position:start]), _normalize_lines(text[start:end])
+        parts.extend((gap, content))
+        start_normalized = offset + len(gap)
+        offset = start_normalized + len(content)
+        spans.append({**page, "start": start_normalized, "end": offset})
+        position = end
+    parts.append(_normalize_lines(text[position:]))
+    full = "".join(parts)
+    trimmed = full.strip("\n")
+    leading = len(full) - len(full.lstrip("\n"))
+    adjusted = []
+    for span in spans:
+        start, end = max(0, span["start"] - leading), min(len(trimmed), span["end"] - leading)
+        if start < end:
+            adjusted.append({**span, "start": start, "end": end})
+    return trimmed, adjusted
 
 
 @celery_app.task(
@@ -78,32 +96,37 @@ def normalize_document(
         if not source:
             raise ValueError(f"Source {source_id} not found")
 
-        # 2. Check idempotency
+        if not extracted_key:
+            raise ValueError(f"No extracted_key provided for source {source_id}")
+        max_chars = ctx.settings.DOCUMENT_EXTRACT_MAX_CHARS
         cached = await ctx.check_idempotency(s3_key_field="canonical_key")
-        if cached:
+        if (cached and cached.get("extracted_key") == extracted_key
+                and cached.get("normalization_version") == NORMALIZATION_VERSION
+                and cached.get("max_chars") == max_chars):
             logger.info(f"Normalize cached for {source_id}")
             await ctx.set_completed(metrics={"status": "already_processed", "cached": True})
             return NormalizeResult(source_id=source_id, canonical_key=cached["canonical_key"])
 
-        # 3. Read Extracted Text
-        if not extracted_key:
-            raise ValueError(f"No extracted_key provided for source {source_id}")
-
         await ctx.session.commit()
-        raw_text = (await ctx.s3_get(extracted_key)).decode("utf-8")
+        raw_text = (await ctx.s3_get(extracted_key, max_bytes=4 * max_chars)).decode("utf-8")
+        check_text_length(len(raw_text), max_chars)
 
         # 4. Normalize
-        normalized_text = smart_normalize(raw_text)
-        if not normalized_text:
-            logger.warning(f"Text became empty after normalization for {source_id}")
-            normalized_text = ""
-
         source_meta = normalize_document_source_meta(source.meta)
+        extracted = get_document_artifact(source_meta, "extracted")
+        pages = extracted.get("page_spans", []) if extracted.get("key") == extracted_key else []
+        normalized_text, page_spans = normalize_with_pages(raw_text, pages)
+        locations = page_spans + markdown_tables(normalized_text)
+        check_text_length(len(normalized_text), max_chars)
+        if not normalized_text.strip():
+            raise ValueError(f"Text became empty after normalization for {source_id}")
+
         document_meta = source_meta.get("document", {})
 
         # 5. Create Canonical Document
         canonical_doc = {
             "text": normalized_text,
+            "locations": locations,
             "metadata": {
                 "source_id": source_id,
                 "tenant_id": ctx.tenant_id_str,
@@ -120,7 +143,10 @@ def normalize_document(
 
         # 6. Upload Canonical
         content_checksum = calculate_text_checksum(normalized_text)
-        canonical_key = get_canonical_path(ctx.tenant_id, ctx.source_id, content_checksum)
+        artifact_checksum = content_checksum
+        if locations:
+            artifact_checksum = calculate_text_checksum(json.dumps([content_checksum, locations]))
+        canonical_key = get_canonical_path(ctx.tenant_id, ctx.source_id, artifact_checksum)
 
         await ctx.session.commit()
         await ctx.s3_put(
@@ -130,6 +156,7 @@ def normalize_document(
         )
 
         # 6.1. Persist canonical artifact on Source and RAGDocument
+        await ctx.lock_current_attempt()
         published = await DocumentSourceMetadataService(ctx.session).publish_canonical_artifact(
             ctx.source_id,
             ctx.tenant_id,
@@ -139,6 +166,8 @@ def normalize_document(
                 "checksum": content_checksum,
                 "size_bytes": len(canonical_content.encode("utf-8")),
                 "format": "canonical_document_v1",
+                "normalization_version": NORMALIZATION_VERSION,
+                "extracted_key": extracted_key,
             },
             canonical_key,
         )
@@ -155,6 +184,9 @@ def normalize_document(
         await ctx.save_idempotency({
             "status": "completed",
             "canonical_key": canonical_key,
+            "normalization_version": NORMALIZATION_VERSION,
+            "max_chars": max_chars,
+            "extracted_key": extracted_key,
             "checksum": content_checksum,
         })
 

@@ -26,7 +26,7 @@ async def test_document_adapter_reports_progress_and_releases_capability(monkeyp
     client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
     monkeypatch.setattr(module.httpx, 'AsyncClient', lambda **kwargs: client)
     service = module.HippoRAGService(None)
-    service._models = AsyncMock(return_value={})
+    service._corpus_models = AsyncMock(return_value={})
     progress = AsyncMock()
     result = await service.document_operation(operation_id=uuid4(), document_id=uuid4(), generation=1,
         action='add', document={'content': 'Source'}, on_progress=progress)
@@ -43,6 +43,28 @@ async def test_document_info_does_not_require_working_models(monkeypatch):
         httpx.Response(200, json={'availability': 'absent'})))
     monkeypatch.setattr(module.httpx, 'AsyncClient', lambda **kwargs: client)
     service = module.HippoRAGService(None)
-    service._models = AsyncMock(side_effect=AssertionError('status must not resolve models'))
+    service._corpus_models = AsyncMock(side_effect=AssertionError('status must not resolve models'))
     assert (await service.document_info(uuid4()))['availability'] == 'absent'
-    service._models.assert_not_awaited()
+    service._corpus_models.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_polling_transport_failure_does_not_revoke_running_operation_capability(monkeypatch):
+    redis = SimpleNamespace(set=AsyncMock(), delete=AsyncMock(), aclose=AsyncMock())
+    monkeypatch.setattr(module.Redis, 'from_url', lambda *args, **kwargs: redis)
+    monkeypatch.setattr(module.asyncio, 'sleep', AsyncMock())
+
+    def handle(request):
+        if request.method == 'POST':
+            return httpx.Response(202, json={'operation_id': 'doc-operation', 'status': 'running'})
+        raise httpx.ReadTimeout('lost poll', request=request)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    monkeypatch.setattr(module.httpx, 'AsyncClient', lambda **kwargs: client)
+    service = module.HippoRAGService(None)
+    service._corpus_models = AsyncMock(return_value={})
+    with pytest.raises(httpx.ReadTimeout):
+        await service.document_operation(operation_id=uuid4(), document_id=uuid4(), generation=1, action='add')
+    assert redis.set.await_args.kwargs['ex'] > module.get_settings().HIPPO_TIMEOUT_SECONDS
+    redis.delete.assert_not_awaited()
+    redis.aclose.assert_awaited_once()

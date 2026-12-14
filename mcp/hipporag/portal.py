@@ -443,7 +443,7 @@ def graph(body: ExtractRequest, *, embedding_only: bool = False, allow_build: bo
         return _graph(body, identity=identity, embedding_only=embedding_only, allow_build=allow_build, load_only=load_only)
 
 
-def _graph(body: ExtractRequest, *, identity: str, embedding_only: bool, allow_build: bool,
+def _graph(body: ExtractRequest | CorpusSearchRequest, *, identity: str, embedding_only: bool, allow_build: bool,
            load_only: bool = False) -> tuple[HippoRAG, str]:
     llm = GatewayLLM(config(body.models), body.models)
     hippo = ENGINES.get(identity)
@@ -499,11 +499,15 @@ def _graph(body: ExtractRequest, *, identity: str, embedding_only: bool, allow_b
     return hippo, identity
 
 
-def retrieve(body: RetrieveRequest, *, allow_build: bool = True) -> dict:
+def retrieve(body: RetrieveRequest | CorpusSearchRequest, *, published_identity: str | None = None) -> dict:
     # Capabilities on a cached native engine are request-owned. Serialize uses
     # of one graph while allowing different scope graphs to run concurrently.
-    with engine_lock(graph_identity(body)):
-        hippo, identity = graph(body, allow_build=allow_build)
+    identity = published_identity or graph_identity(body)
+    with engine_lock(identity):
+        if published_identity is None:
+            hippo, _ = graph(body)
+        else:
+            hippo, _ = _graph(body, identity=identity, embedding_only=False, allow_build=False, load_only=True)
         result = hippo.retrieve([body.query], num_to_retrieve=body.top_k)[0]
         return {"backend": "hipporag", "index": identity, "graph_seeded": bool(result.graph_seeds),
                 "hits": [{"text": text, "score": float(score), "metadata": metadata}
@@ -677,11 +681,30 @@ def corpus_connection():
     connection = sqlite3.connect(DATA / "portal-corpus.sqlite")
     connection.execute("CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY, content TEXT NOT NULL, metadata TEXT NOT NULL)")
     connection.execute("CREATE TABLE IF NOT EXISTS scope_indexes (scope_slug TEXT PRIMARY KEY, identity TEXT NOT NULL, embedding_identity TEXT NOT NULL)")
+    connection.execute("CREATE TABLE IF NOT EXISTS corpus_encoder (id INTEGER PRIMARY KEY CHECK (id = 1), alias TEXT NOT NULL, fingerprint TEXT NOT NULL)")
     try:
         with connection:
             yield connection
     finally:
         connection.close()
+
+
+def publish_encoder(connection: sqlite3.Connection, models: Models) -> None:
+    connection.execute("INSERT OR REPLACE INTO corpus_encoder VALUES (1, ?, ?)",
+                       (models.embedding_alias, models.embedding_identity or models.identity))
+
+
+def require_published_encoder(connection: sqlite3.Connection, models: Models) -> None:
+    published = connection.execute("SELECT alias, fingerprint FROM corpus_encoder WHERE id=1").fetchone()
+    if published and published != (models.embedding_alias, models.embedding_identity or models.identity):
+        raise HTTPException(status_code=409, detail="LongMemory encoder publication changed")
+
+
+@router.get("/corpus/encoder")
+def corpus_encoder_route():
+    with corpus_connection() as connection:
+        row = connection.execute("SELECT alias FROM corpus_encoder WHERE id=1").fetchone()
+    return {"alias": row[0] if row else None}
 
 
 def corpus_documents(connection) -> list[Document]:
@@ -710,6 +733,7 @@ def build_scope_graphs(models: Models, documents: list[Document], *, embedding_o
 
 def index_corpus(body: ExtractRequest) -> dict:
     with corpus_connection() as connection:
+        require_published_encoder(connection, body.models)
         connection.executemany("INSERT INTO documents VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET content=excluded.content, metadata=excluded.metadata",
             [(document.id, document.content, json.dumps(document.metadata, ensure_ascii=False)) for document in body.documents])
         documents = corpus_documents(connection)
@@ -717,18 +741,28 @@ def index_corpus(body: ExtractRequest) -> dict:
         indexes = build_scope_graphs(body.models, documents)
         connection.execute("DELETE FROM scope_indexes")
         connection.executemany("INSERT INTO scope_indexes VALUES (?,?,?)", [(slug, identity, body.models.embedding_identity or body.models.identity) for slug, identity in indexes.items()])
+        publish_encoder(connection, body.models)
     return {"backend": "hipporag", "indexed": len(body.documents), "document_count": len(documents), "indexes": indexes}
 
 
 def search_corpus(body: CorpusSearchRequest) -> dict:
     with corpus_connection() as connection:
-        unavailable = operations.unavailable_documents()
-        all_documents = corpus_documents(connection)
-        documents = [document for document in all_documents if body.scope_slug in document_scopes(document)]
-    if not documents:
-        return {"backend": "hipporag", "hits": [], "document_count": 0, "scope_slug": body.scope_slug}
-    result = retrieve(RetrieveRequest(models=body.models, documents=documents, scope_slug=body.scope_slug,
-                                     query=body.query, top_k=body.top_k), allow_build=False)
+        connection.execute("BEGIN")
+        published = connection.execute(
+            "SELECT identity, embedding_identity FROM scope_indexes WHERE scope_slug=?", (body.scope_slug,),
+        ).fetchone()
+        if published is None:
+            return {"backend": "hipporag", "hits": [], "document_count": 0, "scope_slug": body.scope_slug}
+        if published[1] != (body.models.embedding_identity or body.models.identity):
+            raise HTTPException(status_code=409, detail="LongMemory encoder publication changed")
+        document_ids = [row[0] for row in connection.execute("""
+            SELECT id FROM documents WHERE EXISTS (
+                SELECT 1 FROM json_each(COALESCE(json_extract(metadata, '$.scope_slugs'),
+                    json_array(COALESCE(json_extract(metadata, '$.scope_slug'), 'company')))) WHERE value=?
+            )""", (body.scope_slug,))]
+    unavailable = operations.unavailable_documents()
+    result = retrieve(body.model_copy(update={"top_k": min(100, body.top_k + len(unavailable))}),
+                      published_identity=published[0])
     unavailable = operations.unavailable_documents()
     hits = []
     for hit in result["hits"]:
@@ -737,8 +771,8 @@ def search_corpus(body: CorpusSearchRequest) -> dict:
         if refs:
             metadata.update(refs[0], source_refs=refs)
             hits.append({**hit, "metadata": metadata})
-    result["hits"] = hits
-    return {**result, "document_count": sum(doc.id not in unavailable for doc in documents), "scope_slug": body.scope_slug}
+    result["hits"] = hits[:body.top_k]
+    return {**result, "document_count": sum(doc_id not in unavailable for doc_id in document_ids), "scope_slug": body.scope_slug}
 
 
 @router.post("/corpus/index")
@@ -748,17 +782,12 @@ async def index_corpus_route(body: ExtractRequest):
 
 @router.post("/corpus/search")
 async def search_corpus_route(body: CorpusSearchRequest):
-    if REINDEXING:
-        raise HTTPException(status_code=409, detail="LongMemory embedding index is being rebuilt; retry later")
     return await asyncio.get_running_loop().run_in_executor(SEARCH_POOL, search_corpus, body)
 
 
 class CorpusReindexRequest(BaseModel):
     models: Models
     scope_assignments: dict[str, list[str]] | None = None
-
-
-REINDEXING = False
 
 
 def reindex_corpus(body: CorpusReindexRequest) -> dict:
@@ -778,19 +807,13 @@ def reindex_corpus(body: CorpusReindexRequest) -> dict:
         indexes = build_scope_graphs(body.models, documents, embedding_only=True)
         connection.execute("DELETE FROM scope_indexes")
         connection.executemany("INSERT INTO scope_indexes VALUES (?,?,?)", [(slug, identity, body.models.embedding_identity or body.models.identity) for slug, identity in indexes.items()])
+        publish_encoder(connection, body.models)
     return {"backend": "hipporag", "document_count": len(documents), "indexes": indexes, "extraction_reused": True}
 
 
 @router.post("/corpus/reindex")
 async def reindex_corpus_route(body: CorpusReindexRequest):
-    global REINDEXING
-    if REINDEXING:
-        raise HTTPException(status_code=409, detail="LongMemory reindex already running")
-    REINDEXING = True
-    try:
-        return await asyncio.get_running_loop().run_in_executor(POOL, reindex_corpus, body)
-    finally:
-        REINDEXING = False
+    return await asyncio.get_running_loop().run_in_executor(POOL, reindex_corpus, body)
 
 
 class DocumentCommand(BaseModel):
@@ -855,6 +878,7 @@ def execute_document_command(body: DocumentCommand, action: str) -> None:
             operations.step("extract", "completed", {"action": "delete", "skipped": True})
         operations.step("index", "processing", {"action": action, "encoded_texts": 0, "reused_vectors": 0})
         with corpus_connection() as connection:
+            require_published_encoder(connection, body.models)
             old = next((doc for doc in corpus_documents(connection) if doc.id == body.document_id), None)
             scopes = set(document_scopes(old)) if old else set()
             if action == "delete":
@@ -876,6 +900,7 @@ def execute_document_command(body: DocumentCommand, action: str) -> None:
             for slug in scopes:
                 connection.execute("DELETE FROM scope_indexes WHERE scope_slug=?", (slug,))
             connection.executemany("INSERT INTO scope_indexes VALUES (?,?,?)", [(slug, identity, body.models.embedding_identity or body.models.identity) for slug, identity in indexes.items()])
+            publish_encoder(connection, body.models)
             if not operations.current(body.operation_id):
                 connection.rollback()
                 operations.update(body.operation_id, status="cancelled", finished_at=operations.now())

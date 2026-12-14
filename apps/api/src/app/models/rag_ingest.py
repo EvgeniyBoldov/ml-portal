@@ -225,6 +225,7 @@ class RAGIngestStageOutbox(Base):
     payload = Column(JSONB, nullable=False, server_default="{}")
     status = Column(String(20), nullable=False, server_default="pending")
     attempts = Column(Integer, nullable=False, server_default="0")
+    deliveries = Column(Integer, nullable=False, server_default="0")
     celery_task_id = Column(String(64), nullable=True)
     last_error = Column(Text, nullable=True)
     available_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
@@ -236,3 +237,58 @@ class RAGIngestStageOutbox(Base):
         UniqueConstraint("run_id", "stage_key", name="uq_rag_ingest_stage_outbox_run_stage"),
         Index("ix_rag_ingest_stage_outbox_status_available", "status", "available_at"),
     )
+
+
+class RAGArtifactCleanup(Base):
+    """Storage cleanup command that survives deletion of the document."""
+
+    __tablename__ = "rag_artifact_cleanup"
+    __table_args__ = (Index("ix_rag_artifact_cleanup_due", "status", "available_at"),)
+
+    document_id = Column(UUID(as_uuid=True), primary_key=True)
+    payload = Column(JSONB, nullable=False)
+    status = Column(String(16), nullable=False, server_default="pending")
+    attempts = Column(Integer, nullable=False, server_default="0")
+    available_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    last_error = Column(Text, nullable=True)
+
+
+class RAGIndexPublication(Base):
+    """The searchable revision per document and physical Qdrant collection."""
+
+    __tablename__ = "rag_index_publications"
+
+    document_id = Column(UUID(as_uuid=True), ForeignKey("ragdocuments.id", ondelete="CASCADE"), primary_key=True)
+    collection_name = Column(Text, primary_key=True)
+    publication_id = Column(UUID(as_uuid=True), nullable=False)
+    chunks_key = Column(Text, nullable=True)
+
+
+class RAGIndexRetirement(Base):
+    """A superseded publication to remove after readers have switched."""
+
+    __tablename__ = "rag_index_retirements"
+    __table_args__ = (Index("ix_rag_index_retirements_due", "available_at"),)
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    document_id = Column(UUID(as_uuid=True), nullable=False)
+    collection_name = Column(Text, nullable=False)
+    publication_id = Column(UUID(as_uuid=True), nullable=True)
+    attempts = Column(Integer, nullable=False, server_default="0")
+    available_at = Column(DateTime(timezone=True), nullable=False)
+    last_error = Column(Text, nullable=True)
+
+
+class RAGUploadReceipt(Base):
+    """A successful upload scoped to its creator and upload destination."""
+
+    __tablename__ = "rag_upload_receipts"
+
+    tenant_id = Column(UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    user_id = Column(UUID(as_uuid=True), primary_key=True)
+    destination = Column(String(48), primary_key=True)
+    key = Column(String(64), primary_key=True)
+    fingerprint = Column(String(64), nullable=False)
+    document_id = Column(UUID(as_uuid=True), nullable=True)
+    response = Column(JSONB, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())

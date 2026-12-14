@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, AsyncGenerator
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -40,22 +41,6 @@ def _rag_problem(status_code: int, error: str, reason: str, **extra: Any) -> HTT
 
 def _is_retry_supported(stage: str) -> bool:
     return stage == "extract" or stage.startswith("embed.") or stage.startswith("index.")
-
-async def _ensure_worker_ready() -> None:
-    from app.celery_app import app as celery_app
-
-    loop = asyncio.get_event_loop()
-    inspect_result = await loop.run_in_executor(
-        None,
-        lambda: celery_app.control.ping(timeout=2.0),
-    )
-    if not inspect_result:
-        raise _rag_problem(
-            status_code=503,
-            error="RAG worker is not available",
-            reason="worker_unavailable",
-        )
-
 
 @router.get("/events")
 async def stream_rag_status(
@@ -201,7 +186,7 @@ async def get_document_status(
         raise HTTPException(status_code=400, detail="Invalid document ID")
     
     # Получаем документ для проверки прав
-    repo_factory = get_async_repository_factory(session, user)
+    repo_factory = await get_async_repository_factory(session, user)
     rag_repo = repo_factory.get_rag_documents_repository()
     
     document = await rag_repo.get_by_id(repo_factory.tenant_id, doc_uuid)
@@ -247,7 +232,7 @@ async def start_ingest(
         raise HTTPException(status_code=400, detail="Invalid document ID")
     
     # Получаем документ для проверки прав
-    repo_factory = get_async_repository_factory(session, user)
+    repo_factory = await get_async_repository_factory(session, user)
     rag_repo = repo_factory.get_rag_documents_repository()
     
     document = await rag_repo.get_by_id(repo_factory.tenant_id, doc_uuid)
@@ -267,13 +252,16 @@ async def start_ingest(
     event_publisher = RAGEventPublisher(redis)
     
     status_manager = RAGStatusManager(session, repo_factory, event_publisher)
-    await _ensure_worker_ready()
      
     start_lock = redis.lock(f"lock:ingest:start:{doc_uuid}", timeout=30, blocking_timeout=0) if redis else None
     lock_acquired = False
     if start_lock is not None:
-        lock_acquired = bool(await start_lock.acquire(blocking=False))
-        if not lock_acquired:
+        try:
+            lock_acquired = bool(await start_lock.acquire(blocking=False))
+        except RedisError:
+            logger.warning("Ingest Redis lock unavailable document=%s", doc_uuid)
+            start_lock = None
+        if start_lock is not None and not lock_acquired:
             return {
                 "status": "success",
                 "message": "Ingest already running",
@@ -320,20 +308,17 @@ async def start_ingest(
                     reason=reason,
                 )
         
-        # Публикуем событие
-        await event_publisher.publish_ingest_started(
-            doc_id=doc_uuid,
-            tenant_id=document.tenant_id,
-            user_id=user.id
-        )
-        
         # The service writes a durable run/outbox and commits it before the
         # dispatcher is allowed to publish to Celery.
         from app.schemas.rag import IngestRequest
         from app.services.rag_ingest_service import RAGIngestService
-        response = await RAGIngestService(session, repo_factory, status_manager).start_ingest(
+        await RAGIngestService(session, repo_factory, status_manager).start_ingest(
             IngestRequest(document_id=doc_uuid)
         )
+        try:
+            await event_publisher.publish_ingest_started(doc_id=doc_uuid, tenant_id=document.tenant_id, user_id=user.id)
+        except RedisError:
+            logger.warning("Ingest start notification unavailable document=%s", doc_uuid)
         embedding_models = await status_manager._get_target_models(doc_uuid)
         
         return {
@@ -378,7 +363,7 @@ async def stop_ingest(
         raise HTTPException(status_code=400, detail="Invalid document ID")
     
     # Получаем документ для проверки прав
-    repo_factory = get_async_repository_factory(session, user)
+    repo_factory = await get_async_repository_factory(session, user)
     rag_repo = repo_factory.get_rag_documents_repository()
     
     document = await rag_repo.get_by_id(repo_factory.tenant_id, doc_uuid)
@@ -434,16 +419,22 @@ async def stop_ingest(
             status=current_node.status,
         )
     
-    celery_task_id = await status_manager.stop_stage(doc_uuid, stage)
-    
-    # Убиваем Celery задачу, если известен task_id
+    from app.services.rag_status_manager import StatusTransitionError
+
+    try:
+        celery_task_id = await status_manager.stop_stage(doc_uuid, stage)
+    except StatusTransitionError as exc:
+        raise _rag_problem(status_code=409, error=str(exc), reason="stage_not_stoppable", stage=stage) from exc
+
+    # Persist the cancellation before contacting the broker.
+    await session.commit()
     if celery_task_id:
         from app.celery_app import app as celery_app
         try:
             celery_app.control.revoke(celery_task_id, terminate=True, signal="SIGTERM")
-        except Exception as e:
-            logger.warning(f"Failed to revoke celery task {celery_task_id}: {e}")
-    
+        except Exception:
+            logger.warning("Failed to revoke Celery task %s", celery_task_id, exc_info=True)
+
     return {
         'status': 'success',
         'message': f'Stage {stage} stopped',
@@ -480,7 +471,7 @@ async def retry_ingest(
         raise HTTPException(status_code=400, detail="Invalid document ID")
     
     # Получаем документ для проверки прав
-    repo_factory = get_async_repository_factory(session, user)
+    repo_factory = await get_async_repository_factory(session, user)
     rag_repo = repo_factory.get_rag_documents_repository()
     
     document = await rag_repo.get_by_id(repo_factory.tenant_id, doc_uuid)
@@ -495,7 +486,6 @@ async def retry_ingest(
         if user.role == 'editor' and str(document.tenant_id) != user_tenant_id:
             raise HTTPException(status_code=403, detail="Access denied")
     
-    await _ensure_worker_ready()
 
     if not _is_retry_supported(stage):
         raise _rag_problem(
@@ -546,9 +536,9 @@ async def retry_ingest(
     ingest_service = RAGIngestService(session, repo_factory, status_manager)
     if stage == "extract":
         await ingest_service.retry_failed(doc_uuid, Step.EXTRACT)
-    elif stage.startswith(("embed.", "index.")):
-        # Index-only retries can otherwise reuse an unverified old embedding
-        # artifact. Re-embedding provides a fresh versioned input.
+    elif stage.startswith("index."):
+        await ingest_service.retry_index(doc_uuid, stage.split(".", 1)[1])
+    elif stage.startswith("embed."):
         await ingest_service.reindex_document(doc_uuid, stage.split(".", 1)[1])
     else:
         raise _rag_problem(409, "Retry is not supported for stage", "retry_not_supported", stage=stage)

@@ -1,5 +1,6 @@
 """Unit tests for collections documents router (collections/documents.py)."""
 from __future__ import annotations
+from io import BytesIO
 
 from contextlib import ExitStack
 from datetime import datetime, timezone
@@ -72,9 +73,9 @@ def make_membership(**overrides):
 
 
 def make_file(content=b"12345", filename="f.txt", content_type="text/plain"):
-    return SimpleNamespace(
-        read=AsyncMock(return_value=content), filename=filename, content_type=content_type
-    )
+    stream = BytesIO(content)
+    return SimpleNamespace(file=stream, read=AsyncMock(side_effect=stream.read),
+                           seek=AsyncMock(side_effect=stream.seek), filename=filename, content_type=content_type)
 
 
 def settings_mock():
@@ -250,62 +251,6 @@ class TestQueueDocumentMemory:
         assert err.value.status_code == 410
 
 
-class TestCleanupDocumentVectors:
-    def _targets(self, exists=None, resolve=None, build=None):
-        qdrant = MagicMock()
-        qdrant.return_value.collection_exists = AsyncMock(
-            side_effect=exists if exists is not None else []
-        )
-        qdrant.return_value.delete_by_filter = AsyncMock()
-        lifecycle = MagicMock()
-        lifecycle.return_value.resolve_target_vector_models = AsyncMock(
-            return_value=resolve if resolve is not None else []
-        )
-        return {
-            "app.adapters.impl.qdrant.QdrantVectorStore": qdrant,
-            "app.services.collection.vector_lifecycle.CollectionVectorLifecycleService": lifecycle,
-            "app.services.collection.vector_lifecycle.build_model_scoped_qdrant_collections": MagicMock(
-                return_value=build or []
-            ),
-        }
-
-    async def test_noop_without_qdrant_collection(self):
-        targets = self._targets()
-        with apply_patches(targets):
-            await documents_router._cleanup_document_vectors(
-                make_collection(qdrant_collection_name=None), AsyncMock(), DOC_ID
-            )
-        targets["app.adapters.impl.qdrant.QdrantVectorStore"].return_value.assert_not_called()
-
-    async def test_deletes_only_existing_model_scoped_collections(self):
-        targets = self._targets(
-            exists=[True, False],
-            resolve=["m1", "m2"],
-            build=[("m1", "qc_m1"), ("m2", "qc_m2")],
-        )
-        with apply_patches(targets):
-            await documents_router._cleanup_document_vectors(
-                make_collection(qdrant_collection_name="qc"), AsyncMock(), DOC_ID
-            )
-        qdrant = targets["app.adapters.impl.qdrant.QdrantVectorStore"].return_value
-        qdrant.collection_exists.assert_any_await("qc_m1")
-        qdrant.collection_exists.assert_any_await("qc_m2")
-        qdrant.delete_by_filter.assert_awaited_once_with("qc_m1", {"source_id": str(DOC_ID)})
-
-    async def test_cleanup_failure_is_swallowed(self):
-        targets = self._targets()
-        lifecycle = targets[
-            "app.services.collection.vector_lifecycle.CollectionVectorLifecycleService"
-        ]
-        lifecycle.return_value.resolve_target_vector_models = AsyncMock(
-            side_effect=RuntimeError("lifecycle boom")
-        )
-        with apply_patches(targets):
-            await documents_router._cleanup_document_vectors(
-                make_collection(qdrant_collection_name="qc"), AsyncMock(), DOC_ID
-            )
-
-
 class TestUploadCollectionDocument:
     def _targets(self, collection=None, upload_result=None, upload_error=None, redis=None):
         upload = MagicMock()
@@ -347,6 +292,17 @@ class TestUploadCollectionDocument:
         kwargs.update(overrides)
         return documents_router.upload_collection_document(COLLECTION_ID, **kwargs)
 
+    async def test_replay_does_not_upload_or_start_ingest_again(self):
+        targets = self._targets()
+        result = {"doc_id": str(DOC_ID), "artifacts": {}}
+        targets["reserve_upload"] = AsyncMock(return_value=SimpleNamespace(response=result))
+        with apply_patches(targets):
+            replay = await self._call(make_file(), AsyncMock(), auto_ingest=True, idempotency_key="retry")
+        assert replay == result
+        targets["_require_collection_editor"].assert_awaited_once()
+        targets["CollectionDocumentUploadService"].assert_not_called()
+        assert targets["reserve_upload"].await_args.kwargs["request"]["auto_ingest"] is True
+
     async def test_upload_happy_path_without_auto_ingest(self):
         targets = self._targets()
         session = AsyncMock()
@@ -356,7 +312,7 @@ class TestUploadCollectionDocument:
         kwargs = upload.await_args.kwargs
         assert result["doc_id"] == str(DOC_ID)
         assert kwargs["collection_id"] == COLLECTION_ID
-        assert kwargs["file_content"] == b"12345"
+        assert kwargs["file_content"].file.read() == b"12345"
         assert kwargs["filename"].startswith("upload_")
         assert kwargs["user_id"] == USER_ID
         assert kwargs["content_type"] == "text/plain"
@@ -368,17 +324,24 @@ class TestUploadCollectionDocument:
         targets["resolve_memory_scopes"].assert_awaited_once_with(session, ["company"])
         session.commit.assert_awaited_once()
 
-    async def test_auto_ingest_starts_ingest_for_new_document(self):
+    async def test_auto_ingest_commits_the_receipt_with_the_document(self):
         targets = self._targets()
+        receipt = SimpleNamespace(response=None)
+        targets["reserve_upload"] = AsyncMock(return_value=receipt)
         status_manager = MagicMock()
         ingest = MagicMock()
-        ingest.return_value.start_ingest = AsyncMock()
+
+        async def start(request):
+            assert request.document_id == DOC_ID
+            assert receipt.document_id == DOC_ID
+            assert receipt.response["doc_id"] == str(DOC_ID)
+
+        ingest.return_value.start_ingest = AsyncMock(side_effect=start)
         targets["RAGStatusManager"] = status_manager
         targets["RAGIngestService"] = ingest
         with apply_patches(targets):
-            await self._call(make_file(), AsyncMock(), tags='["a"]', auto_ingest=True)
-        request = ingest.return_value.start_ingest.await_args.args[0]
-        assert request.document_id == DOC_ID
+            await self._call(make_file(), AsyncMock(), auto_ingest=True, idempotency_key="resume")
+        ingest.return_value.start_ingest.assert_awaited_once()
 
     async def test_file_over_limit_rejected_413(self):
         with apply_patches(self._targets()):
@@ -758,15 +721,17 @@ class TestListCollectionDocuments:
 
 class TestDeleteCollectionDocuments:
     def _targets(self, collection=None, membership=None):
+        membership = membership or make_membership()
         return {
             "_resolve_collection": AsyncMock(return_value=collection or make_collection()),
             "_require_collection_editor": AsyncMock(),
             "_resolve_document_membership": AsyncMock(
-                return_value=membership or make_membership()
+                return_value=membership
             ),
             "require_document_content_access": AsyncMock(),
-            "_stop_pipeline_and_revoke": AsyncMock(),
-            "RAGStatusManager": MagicMock(),
+            "enqueue_artifact_cleanup": AsyncMock(return_value=membership.source),
+            "_safe_revoke": AsyncMock(),
+            "RAGStatusManager": MagicMock(return_value=MagicMock(stop_ingest=AsyncMock(return_value={}))),
             "LongMemoryDocumentService": long_memory_service(
                 enqueue=AsyncMock(return_value=SimpleNamespace(id=OPERATION_ID, status="pending"))
             ),
@@ -775,18 +740,12 @@ class TestDeleteCollectionDocuments:
             "s3_manager": s3_mock(),
         }
 
-    def _happy_session(self, doc=None, extra_executes=0):
+    def _happy_session(self, doc=None):
         doc = doc or make_doc()
         session = AsyncMock()
-        session.get = AsyncMock(return_value=doc)
-        session.execute = AsyncMock(
-            side_effect=[
-                *([SimpleNamespace()] * extra_executes),
-                SimpleNamespace(),  # delete RAGStatus
-                SimpleNamespace(),  # delete membership
-                SimpleNamespace(scalar_one_or_none=lambda: doc),  # doc select
-            ]
-        )
+        session.begin_nested = MagicMock(return_value=AsyncMock())
+        session.scalar = AsyncMock(return_value=doc)
+        session.execute = AsyncMock()
         return session
 
     async def _run(self, targets, session, doc_ids):
@@ -807,14 +766,14 @@ class TestDeleteCollectionDocuments:
             "skipped_foreign": [],
             "failed": [],
         }
-        targets["s3_manager"].delete_object.assert_awaited_once_with("rag-bucket", "orig")
-        targets["s3_manager"].delete_folder.assert_awaited_once_with(
-            "rag-bucket", f"{TENANT_ID}/{DOC_ID}"
+        targets["enqueue_artifact_cleanup"].assert_awaited_once_with(
+            session, doc, collection_base=targets["_resolve_collection"].return_value.qdrant_collection_name,
         )
+        targets["s3_manager"].delete_object.assert_not_awaited()
         targets["LongMemoryDocumentService"].return_value.enqueue.assert_awaited_once_with(
             DOC_ID, "delete"
         )
-        targets["_stop_pipeline_and_revoke"].assert_awaited_once()
+        targets["RAGStatusManager"].return_value.stop_ingest.assert_awaited_once_with(DOC_ID)
         session.delete.assert_any_await(targets["_resolve_document_membership"].return_value.source)
         session.delete.assert_any_await(doc)
         session.commit.assert_awaited_once()
@@ -827,9 +786,8 @@ class TestDeleteCollectionDocuments:
         session = self._happy_session()
         with apply_patches(targets):
             await self._run(targets, session, [str(DOC_ID)])
-        membership_delete = session.execute.await_args_list[1].args[0]
-        # SQLAlchemy renders the table name, not the ORM class name.
-        assert "document_collection_memberships" in str(membership_delete)
+        source = targets["_resolve_document_membership"].return_value.source
+        session.delete.assert_any_await(source)
 
     async def test_dynamic_table_row_deleted(self):
         collection = make_collection(table_name="tbl_x")
@@ -842,7 +800,7 @@ class TestDeleteCollectionDocuments:
             )
         )
         targets = self._targets(collection=collection, membership=membership)
-        session = self._happy_session(extra_executes=1)
+        session = self._happy_session()
         with apply_patches(targets):
             response = await self._run(targets, session, [str(DOC_ID)])
         assert response["deleted"] == 1
@@ -863,15 +821,6 @@ class TestDeleteCollectionDocuments:
         targets = self._targets(membership=make_membership(in_tenant=False, source=None))
         doc = make_doc()
         session = self._happy_session(doc)
-        # Orphan mode performs one extra select before the delete statements.
-        session.execute = AsyncMock(
-            side_effect=[
-                SimpleNamespace(scalar_one_or_none=lambda: doc),  # orphan lookup
-                SimpleNamespace(),
-                SimpleNamespace(),
-                SimpleNamespace(scalar_one_or_none=lambda: doc),  # final doc select
-            ]
-        )
         with apply_patches(targets):
             response = await self._run(targets, session, [str(DOC_ID)])
         assert response["deleted"] == 1
@@ -879,10 +828,8 @@ class TestDeleteCollectionDocuments:
 
     async def test_orphan_document_missing_reported_not_found(self):
         targets = self._targets(membership=make_membership(in_tenant=False, source=None))
-        session = AsyncMock()
-        session.execute = AsyncMock(
-            side_effect=[SimpleNamespace(scalar_one_or_none=lambda: None)]
-        )
+        session = self._happy_session()
+        session.scalar.return_value = None
         with apply_patches(targets):
             response = await self._run(targets, session, [str(DOC_ID)])
         assert response["not_found"] == [str(DOC_ID)]
@@ -910,8 +857,8 @@ class TestDeleteCollectionDocuments:
 
     async def test_delete_failure_records_failed_id(self):
         targets = self._targets()
-        session = AsyncMock()
-        session.get = AsyncMock(side_effect=RuntimeError("delete boom"))
+        session = self._happy_session()
+        session.scalar.side_effect = RuntimeError("delete boom")
         with apply_patches(targets):
             response = await self._run(targets, session, [str(DOC_ID)])
         assert response["failed"] == [str(DOC_ID)]
@@ -919,53 +866,20 @@ class TestDeleteCollectionDocuments:
         session.commit.assert_awaited_once()
         targets["RAGStatusManager"].return_value.schedule_collection_projection.assert_not_called()
 
-    async def test_pipeline_s3_and_row_failures_are_swallowed(self):
+    async def test_row_failure_rolls_back_document_savepoint(self):
         collection = make_collection(table_name="tbl_x")
-        membership = make_membership(
-            source=SimpleNamespace(
-                meta={
-                    "artifacts": {"original": {"key": "orig"}},
-                    "collection": {"row_id": "row-1"},
-                }
-            )
-        )
+        membership = make_membership(source=SimpleNamespace(meta={"collection": {"row_id": "row-1"}}))
         targets = self._targets(collection=collection, membership=membership)
-        targets["_stop_pipeline_and_revoke"] = AsyncMock(side_effect=RuntimeError("stop boom"))
-        targets["s3_manager"].delete_object = AsyncMock(side_effect=RuntimeError("s3 object boom"))
-        targets["s3_manager"].delete_folder = AsyncMock(side_effect=RuntimeError("s3 folder boom"))
-        doc = make_doc()
-        session = AsyncMock()
-        session.get = AsyncMock(return_value=doc)
-        session.execute = AsyncMock(
-            side_effect=[
-                RuntimeError("dynamic row boom"),
-                SimpleNamespace(),  # delete RAGStatus
-                SimpleNamespace(),  # delete membership
-                SimpleNamespace(scalar_one_or_none=lambda: doc),  # final doc select
-            ]
-        )
+        session = self._happy_session()
+        session.execute.side_effect = RuntimeError("dynamic row failed")
         with apply_patches(targets):
             response = await self._run(targets, session, [str(DOC_ID)])
-        assert response["deleted"] == 1
-        assert response["failed"] == []
-        session.commit.assert_awaited_once()
-
-    async def test_missing_final_document_row_reports_not_found(self):
-        targets = self._targets()
-        doc = make_doc()
-        session = AsyncMock()
-        session.get = AsyncMock(return_value=doc)
-        session.execute = AsyncMock(
-            side_effect=[
-                SimpleNamespace(),  # delete RAGStatus
-                SimpleNamespace(),  # delete membership
-                SimpleNamespace(scalar_one_or_none=lambda: None),  # final doc select
-            ]
-        )
-        with apply_patches(targets):
-            response = await self._run(targets, session, [str(DOC_ID)])
-        assert response["not_found"] == [str(DOC_ID)]
         assert response["deleted"] == 0
+        assert response["failed"] == [str(DOC_ID)]
+        transaction = session.begin_nested.return_value
+        assert transaction.__aexit__.await_args.args[0] is RuntimeError
+        session.delete.assert_not_awaited()
+        session.commit.assert_awaited_once()
 
     async def test_not_a_document_collection_rejected_400(self):
         targets = self._targets(collection=make_collection(collection_type="sql"))

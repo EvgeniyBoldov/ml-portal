@@ -50,7 +50,7 @@ class PortalTests(unittest.TestCase):
             with patch.object(portal, "retrieve", return_value={"backend": "hipporag", "hits": []}) as retrieve:
                 result = portal.search_corpus(portal.CorpusSearchRequest(models=models(), query="source", scope_slug="dcbox"))
                 self.assertEqual(result["document_count"], 1)
-                self.assertEqual([doc.id for doc in retrieve.call_args.args[0].documents], ["dcbox-doc"])
+                self.assertEqual(retrieve.call_args.kwargs["published_identity"], "graph")
                 self.assertEqual(retrieve.call_args.args[0].scope_slug, "dcbox")
                 retrieve.reset_mock()
                 empty = portal.search_corpus(portal.CorpusSearchRequest(models=models(), query="source", scope_slug="empty"))

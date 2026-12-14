@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 from app.api.deps import db_uow, require_admin
+from app.core.exceptions import ConflictError
 from app.schemas.tenant import Tenant, TenantCreate, TenantUpdate, TenantListResponse
 from app.services.tenants_service import AsyncTenantsService
 
@@ -118,6 +119,8 @@ async def update_tenant(
         
         return Tenant(**tenant)
         
+    except ConflictError:
+        raise
     except ValueError as e:
         if str(e) in {"cannot_unset_default_tenant_directly", "tenant_name_already_exists"}:
             raise HTTPException(status_code=409, detail=str(e))

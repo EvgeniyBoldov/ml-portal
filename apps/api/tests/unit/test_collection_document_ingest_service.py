@@ -57,7 +57,7 @@ async def test_upload_document_happy_path(monkeypatch, memory_scope):
         _FakeCollectionService,
     )
     monkeypatch.setattr(service, "_get_document_collection", AsyncMock(return_value=collection))
-    monkeypatch.setattr(service, "_upload_to_s3", AsyncMock(return_value=True))
+    monkeypatch.setattr("app.services.collection_document_ingest_service.upload_document_original", AsyncMock(return_value=True))
     monkeypatch.setattr(service, "_insert_collection_row", AsyncMock(return_value=uuid4()))
     monkeypatch.setattr(
         "app.services.collection_document_ingest_service.get_settings",
@@ -117,7 +117,7 @@ async def test_upload_document_cleans_up_s3_on_failure(monkeypatch, memory_scope
         _FakeCollectionService,
     )
     monkeypatch.setattr(service, "_get_document_collection", AsyncMock(return_value=collection))
-    monkeypatch.setattr(service, "_upload_to_s3", AsyncMock(return_value=True))
+    monkeypatch.setattr("app.services.collection_document_ingest_service.upload_document_original", AsyncMock(return_value=True))
     monkeypatch.setattr(
         service,
         "_insert_collection_row",

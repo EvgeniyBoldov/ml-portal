@@ -38,11 +38,14 @@ class TestAsyncTenantsService:
         return repo
     
     @pytest.fixture
-    def tenants_service(self, mock_session, mock_tenants_repo, mock_model_repo):
+    def tenants_service(self, mock_session, mock_tenants_repo, mock_model_repo, monkeypatch):
         """Create AsyncTenantsService with mock repos"""
         service = AsyncTenantsService(mock_session)
         service.repo = mock_tenants_repo
         service.model_repo = mock_model_repo
+        monkeypatch.setattr(service, "_enqueue_tenant_reconcile", MagicMock())
+        mock_session.execute.return_value = MagicMock()
+        mock_session.scalar.return_value = None
         return service
     
     @pytest.fixture

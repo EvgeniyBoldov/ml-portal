@@ -13,6 +13,7 @@ from sqlalchemy.exc import ProgrammingError
 from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import db_uow, get_current_user, require_admin
+from app.core.exceptions import ConflictError
 from app.core.security import UserCtx
 from app.services.model_service import ModelService
 from app.models.model_registry import Model, HealthStatus
@@ -435,6 +436,8 @@ async def create_model(
         data = await ModelMetadataService.prepare_write(session, payload.model_dump())
         model = await service.create_model(data)
         return serialize_model(model)
+    except ConflictError:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -489,6 +492,8 @@ async def update_model(
         return serialize_model(model)
     except HTTPException:
         raise
+    except ConflictError:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
@@ -513,6 +518,8 @@ async def delete_model(
         
         return None
     except HTTPException:
+        raise
+    except ConflictError:
         raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

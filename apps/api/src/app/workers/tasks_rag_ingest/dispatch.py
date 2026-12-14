@@ -6,13 +6,14 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from celery import Task
-from sqlalchemy import select
+from sqlalchemy import and_, select
 
 from app.celery_app import app as celery_app
-from app.models.rag_ingest import RAGIngestRun
+from app.models.rag_ingest import RAGIngestRun, RAGIngestStageRun
 from app.repositories.factory import AsyncRepositoryFactory
 from app.services.rag_status_manager import RAGStatusManager
 from app.workers.session_factory import get_worker_session
+from app.workers.tasks_rag_ingest.delivery import LEGACY_MEMORY_STAGES, MAX_DELIVERIES, delivery_due
 
 
 async def _dispatch(outbox_id: str) -> str | None:
@@ -54,17 +55,16 @@ async def _dispatch(outbox_id: str) -> str | None:
         payload = dict(outbox.payload or {})
         payload.setdefault("source_id", str(run.doc_id))
         from app.models.rag_ingest import RAGIngestStageOutbox
-        if run.resume_stage == "embed":
-            stage_key = f"embed.{payload['model_alias']}"
+        if run.resume_stage in {"embed", "index"}:
+            stage_keys = [f"{run.resume_stage}.{alias}" for alias in run.target_models]
         else:
-            stage_key = "extract"
-        stage_command = RAGIngestStageOutbox(
-            run_id=run.id,
-            stage_key=stage_key,
-            payload=payload,
-            status="pending",
-        )
-        session.add(stage_command)
+            stage_keys = ["extract"]
+        stage_commands = [
+            RAGIngestStageOutbox(run_id=run.id, stage_key=stage_key, payload=payload, status="pending")
+            for stage_key in stage_keys
+        ]
+        for command in stage_commands:
+            session.add(command)
         now = datetime.now(timezone.utc)
         outbox.status = "dispatched"
         outbox.attempts = int(outbox.attempts or 0) + 1
@@ -74,8 +74,9 @@ async def _dispatch(outbox_id: str) -> str | None:
         await session.commit()
         # This is deliberately after commit. A periodic reconciler covers a
         # broker outage between the commit and this best-effort publication.
-        dispatch_rag_ingest_stage_outbox.delay(str(stage_command.id))
-        return str(stage_command.id)
+        for command in stage_commands:
+            dispatch_rag_ingest_stage_outbox.delay(str(command.id))
+        return str(stage_commands[0].id)
 
 
 @celery_app.task(queue="maintenance.default", bind=True, acks_late=True, reject_on_worker_lost=True)
@@ -108,14 +109,57 @@ async def _dispatch_stage(outbox_id: str) -> str | None:
         if not row:
             return None
         command, run = row
-        if command.status != "pending" or (
-            run.status not in {"queued", "running"} and not (command.stage_key in {"shadow", "hipporag"} and run.status == "completed")
+        now = datetime.now(timezone.utc)
+        if command.status not in {"pending", "dispatched"} or (
+            run.status not in {"queued", "running"} and not (command.stage_key in LEGACY_MEMORY_STAGES and run.status == "completed")
         ):
+            return command.celery_task_id
+        if command.available_at and command.available_at > now:
             return command.celery_task_id
 
         if int(document.ingest_generation or 0) != run.generation:
             command.status = "cancelled"
             run.status = "cancelled"
+            await session.commit()
+            return None
+
+        stage_run = None
+        if command.status == "dispatched":
+            expired = (await session.execute(
+                select(RAGIngestStageOutbox, RAGIngestStageRun)
+                .outerjoin(RAGIngestStageRun, and_(RAGIngestStageRun.run_id == RAGIngestStageOutbox.run_id,
+                    RAGIngestStageRun.stage_key == RAGIngestStageOutbox.stage_key))
+                .where(RAGIngestStageOutbox.id == command.id, delivery_due(now)),
+            )).first()
+            if expired is None:
+                return command.celery_task_id
+            _, stage_run = expired
+
+        node = None
+        if command.stage_key not in LEGACY_MEMORY_STAGES:
+            factory = AsyncRepositoryFactory(session, run.tenant_id)
+            manager = RAGStatusManager(session, factory)
+            node_type, node_key = manager._split_stage_name(command.stage_key)
+            node = await manager.status_repo.get_node(run.doc_id, node_type, node_key)
+            if command.status == "dispatched" and node is not None and node.status == "cancelled":
+                # Older API versions could persist cancellation only in this projection.
+                await manager._cancel_stage_commands(run.doc_id, run.generation, command.stage_key)
+                await session.commit()
+                return None
+
+        if command.deliveries >= MAX_DELIVERIES:
+            reason = "Ingest stage delivery attempts exhausted"
+            if command.stage_key in LEGACY_MEMORY_STAGES:
+                command.status = "failed"
+                command.last_error = reason
+            else:
+                from app.workers.tasks_rag_ingest.stage_context import IngestStageContext
+                context = IngestStageContext(
+                    source_id=run.doc_id, tenant_id=run.tenant_id, stage_name=command.stage_key,
+                    session=session, redis=None, settings=None, repo_factory=factory, event_publisher=None,
+                    status_manager=manager, run_id=run.id, generation=run.generation,
+                )
+                await context.set_failed(reason)
             await session.commit()
             return None
 
@@ -145,20 +189,12 @@ async def _dispatch_stage(outbox_id: str) -> str | None:
             task_args = [[payload], str(run.tenant_id), None, str(run.id)]
         else:
             raise ValueError(f"Unsupported RAG ingest stage command: {stage}")
-        task_id = str(uuid4())
+        # A duplicate delivery of the queued message can still win admission.
+        # After a running attempt expires, only the replacement ID is valid.
+        task_id = command.celery_task_id
+        if not task_id or (stage_run is not None and stage_run.status == "processing"):
+            task_id = str(uuid4())
         command.attempts = int(command.attempts or 0) + 1
-        # Persist the task id while it is queued, so stop/retry controls can
-        # operate before the worker starts the task. The stage itself will
-        # publish processing/completed/failed events with metrics.
-        if stage not in {"shadow", "hipporag"}:
-            manager = RAGStatusManager(session, AsyncRepositoryFactory(session, run.tenant_id))
-            node_type, node_key = manager._split_stage_name(stage)
-            node = await manager.status_repo.get_node(run.doc_id, node_type, node_key)
-            if node:
-                node.status = "queued"
-                node.celery_task_id = task_id
-                node.updated_at = datetime.now(timezone.utc)
-                await session.flush()
         try:
             task_fn.apply_async(args=task_args, task_id=task_id)
         except Exception as exc:
@@ -168,7 +204,19 @@ async def _dispatch_stage(outbox_id: str) -> str | None:
             )
             await session.commit()
             raise
+        # The document lock keeps the worker from claiming the command
+        # before the queued ID and stage projection are committed together.
+        if node is not None:
+            node.status = "queued"
+            node.celery_task_id = task_id
+            node.updated_at = datetime.now(timezone.utc)
+            await session.flush()
+        if stage_run is not None:
+            stage_run.status = "queued"
+            stage_run.celery_task_id = task_id
+            stage_run.started_at = None
         command.status = "dispatched"
+        command.deliveries += 1
         command.celery_task_id = task_id
         command.dispatched_at = datetime.now(timezone.utc)
         command.last_error = None

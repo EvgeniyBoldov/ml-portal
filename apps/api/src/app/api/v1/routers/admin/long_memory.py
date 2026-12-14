@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import db_session, require_admin
 from app.core.security import UserCtx
+from app.repositories.long_memory_config_repository import LongMemoryConfigRepository
 from app.schemas.long_memory_admin import (
     LongMemoryAdminDocumentDetail,
     LongMemoryAdminDocumentPage,
@@ -17,6 +18,14 @@ from app.schemas.long_memory_admin import (
 from app.services.long_memory_admin_service import LongMemoryAdminService
 
 router = APIRouter()
+
+
+@router.get("/encoder/rebuild")
+async def get_long_memory_encoder_rebuild(
+    session: AsyncSession = Depends(db_session),
+    _: UserCtx = Depends(require_admin),
+) -> dict:
+    return {"request": await LongMemoryConfigRepository(session).latest_rebuild()}
 
 
 @router.get("/documents", response_model=LongMemoryAdminDocumentPage)

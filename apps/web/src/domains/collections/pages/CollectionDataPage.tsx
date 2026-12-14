@@ -24,6 +24,7 @@ import { Skeleton } from '@shared/ui/Skeleton';
 import { Icon, MoreVerticalIcon } from '@shared/ui/Icon';
 import { useToast } from '@shared/ui/Toast';
 import { useAppStore } from '@app/store/app.store';
+import { idempotencyKey } from '@shared/lib/idempotency';
 import Alert from '@shared/ui/Alert';
 import {
   collectionsApi,
@@ -897,6 +898,7 @@ function DocumentCollectionView({
   >(null);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [uploadFiles, setUploadFiles] = useState<File[]>([]);
+  const uploadKeys = useRef(new WeakMap<File, Map<string, string>>());
   const [uploadMetaFields, setUploadMetaFields] = useState<
     Record<string, string>
   >({});
@@ -1339,25 +1341,39 @@ function DocumentCollectionView({
     setUploading(true);
     setUploadError(null);
     try {
-      const results = await Promise.allSettled(
-        uploadFiles.map(file =>
-          collectionsApi.uploadDocument(
-            collectionId,
-            {
-              file,
-              meta_fields:
-                Object.keys(typedMeta).length > 0 ? typedMeta : undefined,
-              auto_ingest: true,
-              memory_enabled:
-                uploadMemoryPolicy === 'collection'
-                  ? undefined
-                  : uploadMemoryPolicy === 'enabled',
-              memory_scope_keys: [uploadScope],
-            },
-            tenantId
-          )
-        )
-      );
+      const options = {
+        meta_fields: Object.keys(typedMeta).length > 0 ? typedMeta : undefined,
+        auto_ingest: true,
+        memory_enabled:
+          uploadMemoryPolicy === 'collection'
+            ? undefined
+            : uploadMemoryPolicy === 'enabled',
+        memory_scope_keys: [uploadScope],
+      };
+      const request = JSON.stringify({ collectionId, tenantId, ...options });
+      const results: PromiseSettledResult<
+        Awaited<ReturnType<typeof collectionsApi.uploadDocument>>
+      >[] = [];
+      const uploadFile = (file: File) => {
+        const keys = uploadKeys.current.get(file) ?? new Map<string, string>();
+        const key = keys.get(request) ?? idempotencyKey();
+        keys.set(request, key);
+        uploadKeys.current.set(file, keys);
+        return collectionsApi.uploadDocument(
+          collectionId,
+          { file, ...options, idempotency_key: key },
+          tenantId
+        );
+      };
+      const maxParallelUploads = 3;
+      for (
+        let offset = 0;
+        offset < uploadFiles.length;
+        offset += maxParallelUploads
+      ) {
+        const batch = uploadFiles.slice(offset, offset + maxParallelUploads);
+        results.push(...(await Promise.allSettled(batch.map(uploadFile))));
+      }
       const failedFiles = uploadFiles.filter(
         (_, index) => results[index].status === 'rejected'
       );

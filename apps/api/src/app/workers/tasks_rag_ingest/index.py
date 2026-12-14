@@ -5,6 +5,7 @@ import json
 import os
 import tempfile
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Dict, Any
 
@@ -12,17 +13,20 @@ from celery import Task
 
 from app.celery_app import app as celery_app
 from app.core.logging import get_logger
+from app.adapters.embeddings import validate_embedding_batch
 from app.adapters.s3_client import s3_manager
 from app.repositories.rag_ingest_repos import AsyncChunkRepository, AsyncSourceRepository
 from app.services.document_artifacts import normalize_document_source_meta, get_document_artifact_key
+from app.services.rag_index_publication import PUBLICATION_FIELD, publish_index, schedule_unpublished_cleanup
 from app.storage.paths import get_idempotency_key
+from app.workers.tasks_rag_ingest.jsonl import iter_jsonl, iter_jsonl_batches
 from app.workers.tasks_rag_ingest.stage_context import IngestStageContext, run_stage
 from app.workers.tasks_rag_ingest.stage_results import EmbedResult, IndexResult
 
 logger = get_logger(__name__)
 
 _INDEX_POINT_NAMESPACE = uuid.UUID("4b32c67e-86c7-4efb-8980-1e0570f31d16")
-_DOC_INDEX_VERSION = "doc-v5-generation-fenced"
+_DOC_INDEX_VERSION = "doc-v6-published"
 
 
 def _build_stable_point_id(tenant_id: str, source_id: str, model_alias: str, chunk_id: str,
@@ -34,6 +38,31 @@ def _build_stable_point_id(tenant_id: str, source_id: str, model_alias: str, chu
 def _prefilter_payload_key(field_name: str) -> str:
     safe = "".join(ch if ch.isalnum() else "_" for ch in str(field_name))
     return f"pf_{safe.lower()}"
+
+
+_INDEX_BATCH_SIZE = 100
+
+
+def _validate_artifact(path: str, chunk_ids: Mapping[str, int], chunks_key: str, fingerprint: str, dimensions: int) -> None:
+    seen: set[str] = set()
+    for record in iter_jsonl(path):
+        if not isinstance(record, dict):
+            raise ValueError("Embedding artifact contains a non-object record")
+        chunk_id = record.get("chunk_id")
+        if not isinstance(chunk_id, str) or not chunk_id:
+            raise ValueError("Embedding artifact contains a missing or invalid chunk_id")
+        if chunk_id in seen:
+            raise ValueError(f"Embedding artifact contains duplicate chunk_id {chunk_id}")
+        if chunk_id not in chunk_ids:
+            raise ValueError(f"Embedding artifact references unknown chunk_id {chunk_id}")
+        if record.get("chunks_key") != chunks_key:
+            raise ValueError("Embedding artifact belongs to another canonical input; rerun embedding")
+        if record.get("embedding_fingerprint") != fingerprint:
+            raise ValueError("Embedding artifact belongs to another or unknown vector space; rerun embedding before indexing")
+        validate_embedding_batch([record.get("vector")], 1, dimensions)
+        seen.add(chunk_id)
+    if len(seen) != len(chunk_ids):
+        raise ValueError(f"Embedding artifact is incomplete: expected={len(chunk_ids)} seen={len(seen)}")
 
 
 @celery_app.task(
@@ -121,9 +150,9 @@ def index_model(
                 raise ValueError(f"No embeddings_key provided for {source_id}")
 
             # 4. Fetch Chunks Metadata from DB
-            chunks = await chunk_repo.get_by_source_id(ctx.source_id)
-            chunk_map = {c.chunk_id: c for c in chunks}
-            if not chunk_map:
+            text_sizes = await chunk_repo.get_text_sizes_by_source_id(ctx.source_id)
+            expected_count = len(text_sizes)
+            if not text_sizes:
                 raise ValueError(f"No canonical chunks found for {source_id}; refusing to mark an empty index ready")
             source = await source_repo.get_by_id(ctx.source_id)
             normalized_meta = normalize_document_source_meta((source.meta or {}) if source else {})
@@ -169,16 +198,23 @@ def index_model(
             from app.services.vector_index_service import VectorIndexService
             target = await VectorIndexService(ctx.session).resolve(base_collection_name, model_alias)
             collection_name = target.collection_name
+            from app.models.rag_ingest import RAGIndexPublication
+            active = await ctx.session.get(RAGIndexPublication, (ctx.source_id, collection_name)) if cached else None
+            if cached and (
+                active is None or active.chunks_key != canonical_chunks_key
+                or cached.get(PUBLICATION_FIELD) != str(active.publication_id)
+            ):
+                cached = None
             await ctx.session.commit()
             if await VectorIndexService.cache_is_current(
                 target, cached, current_embeddings_key, vector_store, source_id,
-                ctx.tenant_id_str, expected_count=len(chunk_map),
+                ctx.tenant_id_str, expected_count=expected_count,
             ):
                 await ctx.set_completed(metrics={
                     "status": "already_processed", "cached": True,
                     "embedding_fingerprint": target.fingerprint,
                     "model_version": target.version, "collection": collection_name,
-                    "indexed_count": cached.get("indexed_count", 0),
+                    "indexed_count": cached.get("indexed_count", 0), "chunks_key": canonical_chunks_key,
                 })
                 return IndexResult(source_id=source_id, model_alias=model_alias, indexed_count=cached.get("indexed_count", 0), collection=collection_name)
 
@@ -192,7 +228,19 @@ def index_model(
 
             indexed_count = 0
             upsert_started = False
-            attempt_id = ctx.celery_task_id or str(uuid.uuid4())
+            publication_id = uuid.uuid4()
+            publication_filter = {"source_id": source_id, PUBLICATION_FIELD: str(publication_id)}
+            attempt_id = ctx.celery_task_id or str(publication_id)
+            prefilter_payload = {}
+            for field, value in raw_prefilter.items():
+                key = _prefilter_payload_key(field)
+                if isinstance(value, (str, int, float, bool)):
+                    prefilter_payload[key] = value
+                elif isinstance(value, list):
+                    scalar_values = [item for item in value if isinstance(item, (str, int, float, bool))]
+                    if scalar_values:
+                        prefilter_payload[key] = scalar_values
+            prefilter_bytes = len(json.dumps(prefilter_payload, ensure_ascii=False).encode("utf-8"))
             try:
                 downloaded = await s3_manager.download_file(
                     bucket=ctx.settings.S3_BUCKET_RAG,
@@ -201,12 +249,6 @@ def index_model(
                 )
                 if not downloaded:
                     raise IOError(f"Failed to download embeddings artifact {current_embeddings_key}")
-
-                batch_size = 100
-                vectors = []
-                payloads = []
-                ids = []
-                seen_chunk_ids: set[str] = set()
 
                 async def _upsert_with_retry(batch_vectors, batch_payloads, batch_ids) -> None:
                     attempts = 3
@@ -227,45 +269,35 @@ def index_model(
                             )
                             await asyncio.sleep(0.3 * attempt)
 
-                with open(tmp_path, "r", encoding="utf-8") as f:
-                    for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
+                # Read the same private file twice. Validate the complete artifact
+                # before any writes, then hold only one batch of vectors and payloads.
+                _validate_artifact(tmp_path, text_sizes, canonical_chunks_key, target.fingerprint, target.dimensions)
+                await vector_store.ensure_collection(collection_name, target.dimensions)
+                schedule_unpublished_cleanup(ctx.session, ctx.source_id, collection_name, publication_id)
+                for records in iter_jsonl_batches(
+                    tmp_path, _INDEX_BATCH_SIZE, extra_bytes=lambda record: text_sizes[record["chunk_id"]] + prefilter_bytes,
+                ):
+                    await ctx.lock_current_attempt()
+                    if not await ctx.is_current_generation():
+                        await ctx.session.commit()
+                        raise RuntimeError("Ingest generation changed before vector upsert")
+                    # Read only the canonical text required by this batch.
+                    batch_ids = [record["chunk_id"] for record in records]
+                    chunks = await chunk_repo.get_by_source_id(ctx.source_id, chunk_ids=batch_ids)
+                    chunk_map = {chunk.chunk_id: chunk for chunk in chunks}
+                    if len(chunk_map) != len(batch_ids):
+                        raise ValueError("Canonical chunks changed during indexing")
+                    await ctx.session.commit()
 
-                        record = json.loads(line)
-                        if not isinstance(record, dict):
-                            raise ValueError("Embedding artifact contains a non-object record")
-                        chunk_id = record.get("chunk_id")
-                        if not isinstance(chunk_id, str) or not chunk_id:
-                            raise ValueError("Embedding artifact contains a missing or invalid chunk_id")
-                        if chunk_id in seen_chunk_ids:
-                            raise ValueError(f"Embedding artifact contains duplicate chunk_id {chunk_id}")
-                        seen_chunk_ids.add(chunk_id)
-                        chunk = chunk_map.get(chunk_id)
-                        if not chunk:
-                            raise ValueError(f"Embedding artifact references unknown chunk_id {chunk_id}")
-
-                        vector = record.get("vector")
-                        if record.get("chunks_key") != canonical_chunks_key:
-                            raise ValueError("Embedding artifact belongs to another canonical input; rerun embedding")
-                        if record.get("embedding_fingerprint") != target.fingerprint:
-                            raise ValueError("Embedding artifact belongs to another or unknown vector space; rerun embedding before indexing")
-                        from app.adapters.embeddings import validate_embedding_batch
-                        validate_embedding_batch([vector], 1, target.dimensions)
-                        vectors.append(vector)
-
-                        ids.append(
-                            _build_stable_point_id(
-                                tenant_id=ctx.tenant_id_str,
-                                source_id=source_id,
-                                model_alias=model_alias,
-                                chunk_id=chunk_id,
-                                generation=ctx.generation,
-                                attempt_id=attempt_id,
-                            )
-                        )
-
+                    vectors, payloads, ids = [], [], []
+                    for record in records:
+                        chunk_id = record["chunk_id"]
+                        chunk = chunk_map[chunk_id]
+                        vectors.append(record["vector"])
+                        ids.append(_build_stable_point_id(
+                            ctx.tenant_id_str, source_id, model_alias, chunk_id,
+                            generation=ctx.generation, attempt_id=str(publication_id),
+                        ))
                         payload = {
                             "tenant_id": ctx.tenant_id_str,
                             "source_id": source_id,
@@ -280,66 +312,47 @@ def index_model(
                             "index_revision": _DOC_INDEX_VERSION,
                             "ingest_generation": int(ctx.generation or 0),
                             "ingest_attempt_id": attempt_id,
+                            PUBLICATION_FIELD: str(publication_id),
                             "updated_at": datetime.now(timezone.utc).isoformat(),
                             "tags": [],
                             "text": chunk.meta.get("text", "") if chunk.meta else "",
+                            **prefilter_payload,
                         }
-                        # Add normalized prefilter keys to allow Qdrant-side metadata prefilter.
-                        for field_name, field_value in raw_prefilter.items():
-                            key = _prefilter_payload_key(field_name)
-                            if isinstance(field_value, (str, int, float, bool)):
-                                payload[key] = field_value
-                            elif isinstance(field_value, list):
-                                scalar_values = [
-                                    v for v in field_value if isinstance(v, (str, int, float, bool))
-                                ]
-                                if scalar_values:
-                                    payload[key] = scalar_values
-                        # Enrich with collection context if present
+                        if chunk.meta and chunk.meta.get("locations"):
+                            payload["locations"] = chunk.meta["locations"]
                         if coll_collection_id:
                             payload["collection_id"] = coll_collection_id
                         if coll_row_id:
                             payload["row_id"] = coll_row_id
-
                         payloads.append(payload)
-                if seen_chunk_ids != set(chunk_map):
-                    missing = sorted(set(chunk_map) - seen_chunk_ids)
-                    extra = sorted(seen_chunk_ids - set(chunk_map))
-                    raise ValueError(
-                        f"Embedding artifact is incomplete for {source_id}: "
-                        f"expected={len(chunk_map)} seen={len(seen_chunk_ids)} "
-                        f"missing={missing[:5]} extra={extra[:5]}"
-                    )
-                await vector_store.ensure_collection(collection_name, target.dimensions)
-                # Validate the complete artifact before touching the prior index.
-                # A failed/retried reindex can therefore never leave old points
-                # mixed with a silently truncated new embedding file.
-                for start in range(0, len(vectors), batch_size):
-                    if not await ctx.is_current_generation():
-                        await ctx.session.commit()
-                        raise RuntimeError("Ingest generation changed before vector upsert")
-                    await ctx.session.commit()
-                    end = start + batch_size
+
                     upsert_started = True
-                    await _upsert_with_retry(vectors[start:end], payloads[start:end], ids[start:end])
-                    indexed_count += len(vectors[start:end])
+                    await _upsert_with_retry(vectors, payloads, ids)
+                    indexed_count += len(records)
+                confirmed_count = await vector_store.count_by_filter(collection_name, publication_filter)
+                if indexed_count != expected_count or confirmed_count != expected_count:
+                    raise RuntimeError("Qdrant did not confirm all points for the new publication")
+
+                # set_completed locks the document in PostgreSQL. The generation
+                # check and publication remain in the stage-result transaction.
+                await ctx.set_completed(metrics={
+                    "indexed_count": indexed_count,
+                    "collection": collection_name,
+                    "model_version": target.version,
+                    "embedding_fingerprint": target.fingerprint,
+                    "duration_sec": ctx.elapsed_sec,
+                    "chunks_key": canonical_chunks_key,
+                })
                 if not await ctx.is_current_generation():
-                    await ctx.session.commit()
-                    await vector_store.delete_points(collection_name, ids)
                     raise RuntimeError("Ingest generation changed while vectors were being indexed")
-                await ctx.session.commit()
-                # New generation points are complete before old points are
-                # removed, so a failed reindex keeps the prior index available.
-                await vector_store.delete_document_points_before_generation(
-                    collection_name, source_id, ctx.tenant_id_str,
-                    int(ctx.generation or 0), attempt_id,
-                )
+                await publish_index(ctx.session, ctx.source_id, collection_name, publication_id, chunks_key=canonical_chunks_key)
             except Exception:
                 # Remove only points written by this task attempt. Other runs
                 # may already have published their own points for the source.
-                if upsert_started and await vector_store.collection_exists(collection_name):
+                if upsert_started:
                     try:
-                        await vector_store.delete_points(collection_name, ids)
+                        if await vector_store.collection_exists(collection_name):
+                            await vector_store.delete_by_filter(collection_name, publication_filter)
                     except Exception:
                         logger.exception("Failed to clean partial vector index source=%s model=%s", source_id, model_alias)
                 raise
@@ -347,16 +360,10 @@ def index_model(
                 if os.path.exists(tmp_path):
                     os.unlink(tmp_path)
 
-            # 7. Complete
-            await ctx.set_completed(metrics={
-                "indexed_count": indexed_count,
-                "collection": collection_name,
-                "model_version": target.version,
-                "embedding_fingerprint": target.fingerprint,
-                "duration_sec": ctx.elapsed_sec,
-            })
             await ctx.save_idempotency(
-                {"status": "completed", "indexed_count": indexed_count, "embedding_fingerprint": target.fingerprint, "collection": collection_name, "embeddings_key": current_embeddings_key},
+                {"status": "completed", "indexed_count": indexed_count, "embedding_fingerprint": target.fingerprint,
+                 "collection": collection_name, "embeddings_key": current_embeddings_key,
+                 PUBLICATION_FIELD: str(publication_id)},
                 model_alias=model_alias,
             )
 

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import asdict
+from hashlib import sha256
+import json
 from typing import Any, Dict
 
 from celery import Task
@@ -13,6 +16,7 @@ from app.services.document_artifacts import (
 )
 from app.services.document_source_metadata_service import DocumentSourceMetadataService
 from app.services.document_extraction_service import DocumentExtractionService, ExtractionRequest
+from app.services.extraction_limits import ExtractionLimits
 from app.storage.paths import get_extracted_path, calculate_text_checksum
 from app.workers.tasks_rag_ingest.stage_context import IngestStageContext, run_stage
 from app.workers.tasks_rag_ingest.stage_results import ExtractResult
@@ -55,33 +59,30 @@ def extract_document(
         if not source:
             raise ValueError(f"Source {source_id} not found")
 
-        # 2. Check idempotency
-        cached = await ctx.check_idempotency(s3_key_field="extracted_key")
-        if cached:
-            logger.info(f"Extract cached for {source_id}")
-            await ctx.set_completed(metrics={"status": "already_processed", "cached": True})
-            return ExtractResult(
-                source_id=source_id,
-                extracted_key=cached["extracted_key"],
-                extractor_kind=cached.get("extractor_kind", ""),
-            )
-
-        # 3. Download Original
         source_meta = normalize_document_source_meta(source.meta)
         original_artifact = get_document_artifact(source_meta, "original")
         origin_key = original_artifact.get("key")
         if not origin_key:
             raise ValueError(f"No original artifact key found for source {source_id}")
+        filename = (source_meta.get("document", {}).get("filename")
+                    or original_artifact.get("filename") or origin_key.rsplit("/", 1)[-1])
+        content_type = source_meta.get("document", {}).get("content_type")
+        max_bytes = ctx.settings.UPLOAD_MAX_BYTES
+        input_fingerprint = sha256(json.dumps({
+            "version": "rag-extract-v3", "original_key": origin_key, "filename": filename,
+            "content_type": content_type, "max_bytes": max_bytes,
+            "limits": asdict(ExtractionLimits.from_settings(ctx.settings)),
+        }, sort_keys=True).encode()).hexdigest()
+        cached = await ctx.check_idempotency(s3_key_field="extracted_key")
+        if cached and cached.get("input_fingerprint") == input_fingerprint:
+            logger.info("Extract cached for %s", source_id)
+            await ctx.set_completed(metrics={"status": "already_processed", "cached": True})
+            return ExtractResult(source_id=source_id, extracted_key=cached["extracted_key"],
+                                 extractor_kind=cached.get("extractor_kind", ""))
 
+        # Release the database connection before downloading the original.
         await ctx.session.commit()
-        file_content = await ctx.s3_get(origin_key)
-
-        # 4. Extract text
-        filename = (
-            source_meta.get("document", {}).get("filename")
-            or original_artifact.get("filename")
-            or origin_key.split("/")[-1]
-        )
+        file_content = await ctx.s3_get(origin_key, max_bytes=max_bytes)
         ext = _detect_ext(filename)
         logger.info(
             "Starting extract stage: source_id=%s tenant_id=%s filename=%s ext=%s origin_key=%s size_bytes=%s",
@@ -93,19 +94,16 @@ def extract_document(
             len(file_content),
         )
 
-        # Release the DB connection before the potentially long Docling/local
-        # extraction and subsequent object-storage write.
-        await ctx.session.commit()
         shared = await DocumentExtractionService().extract(
             ExtractionRequest(
                 payload=file_content,
                 filename=filename,
-                content_type=source_meta.get("document", {}).get("content_type"),
+                content_type=content_type,
                 profile="rag_ingest",
-                max_bytes=max(len(file_content), 1),
+                max_bytes=max_bytes,
             )
         )
-        extracted_text = shared.text.strip()
+        extracted_text = shared.text
         extractor_kind = shared.parser
         extraction_warnings = shared.warnings
         extraction_meta = shared.meta
@@ -119,20 +117,26 @@ def extract_document(
                 extraction_warnings,
             )
 
-        if not extracted_text:
+        if not extracted_text.strip():
             warning_suffix = f" Warnings: {' | '.join(extraction_warnings)}" if extraction_warnings else ""
             raise ValueError(f"Failed to extract text from {filename}.{warning_suffix}")
 
         # 5. Upload Artifact
         text_checksum = calculate_text_checksum(extracted_text)
-        extracted_key = get_extracted_path(ctx.tenant_id, ctx.source_id, text_checksum)
+        page_spans = extraction_meta.get("page_spans", [])
+        artifact_checksum = text_checksum
+        if page_spans:
+            artifact_checksum = calculate_text_checksum(json.dumps([text_checksum, page_spans]))
+        extracted_key = get_extracted_path(ctx.tenant_id, ctx.source_id, artifact_checksum)
 
+        extracted_bytes = extracted_text.encode("utf-8")
         await ctx.s3_put(
             key=extracted_key,
-            content=extracted_text.encode("utf-8"),
+            content=extracted_bytes,
             content_type="text/plain",
         )
 
+        await ctx.lock_current_attempt()
         published = await DocumentSourceMetadataService(ctx.session).upsert_artifact(
             ctx.source_id,
             ctx.tenant_id,
@@ -141,8 +145,10 @@ def extract_document(
                 "key": extracted_key,
                 "content_type": "text/plain",
                 "checksum": text_checksum,
-                "size_bytes": len(extracted_text.encode("utf-8")),
+                "size_bytes": len(extracted_bytes),
+                "input_fingerprint": input_fingerprint,
                 "extractor_kind": extractor_kind,
+                "page_spans": page_spans,
             },
         )
         if published is None:
@@ -158,12 +164,13 @@ def extract_document(
             "file_size_bytes": len(file_content),
         }
         if extraction_meta:
-            metrics.update(extraction_meta)
+            metrics.update({key: value for key, value in extraction_meta.items() if key != "page_spans"})
 
         await ctx.set_completed(metrics=metrics)
         await ctx.save_idempotency({
             "status": "completed",
             "extracted_key": extracted_key,
+            "input_fingerprint": input_fingerprint,
             "checksum": text_checksum,
             "extractor_kind": extractor_kind,
         })

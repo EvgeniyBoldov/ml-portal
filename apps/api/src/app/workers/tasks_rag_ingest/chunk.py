@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Dict, Tuple
 
 from celery import Task
@@ -12,9 +14,11 @@ from app.models.tenant import Tenants
 from app.repositories.rag_ingest_repos import AsyncSourceRepository, AsyncChunkRepository
 from app.schemas.common import ChunkProfile
 from app.services.document_artifacts import normalize_document_source_meta
+from app.services.document_locations import chunk_locations
 from app.services.document_source_metadata_service import DocumentSourceMetadataService
-from app.storage.paths import get_chunks_path, calculate_text_checksum
-from app.workers.helpers import chunker, create_chunk_payload, generate_chunk_id
+from app.storage.paths import get_chunks_path
+from app.workers.helpers import iter_chunks, create_chunk_payload, generate_chunk_id
+from app.workers.tasks_rag_ingest.jsonl import JsonlWriter, iter_jsonl_batches
 from app.workers.tasks_rag_ingest.stage_context import IngestStageContext, run_stage
 from app.workers.tasks_rag_ingest.stage_results import NormalizeResult, ChunkResult
 
@@ -107,86 +111,74 @@ def chunk_document(
         await ctx.session.commit()
         canonical_doc = json.loads(await ctx.s3_get(canonical_key))
         text = canonical_doc.get("text", "")
+        locations_by_kind = {}
+        for location in canonical_doc.get("locations", []):
+            locations_by_kind.setdefault(location["kind"], []).append(location)
         collection_meta = normalize_document_source_meta(source.meta).get("collection") or {}
         retrieval_fields = collection_meta.get("retrieval_fields") or {}
         retrieval_prefix = "\n".join(f"{key}: {value}" for key, value in retrieval_fields.items())
 
         if not text:
-            logger.warning(f"Empty text in canonical doc for {source_id}")
-            chunks_data = []
-        else:
-            # 4. Resolve chunk config: source.meta > tenant settings > defaults
-            profile, chunk_size, overlap = await _resolve_chunk_config(ctx, source)
-
-            raw_chunks = chunker(text, profile=profile, chunk_size=chunk_size, overlap=overlap)
-
-            # Format chunks
-            chunks_data = []
-            for i, rc in enumerate(raw_chunks):
-                chunk_id = generate_chunk_id(ctx.source_id, rc["start_pos"], rc["end_pos"])
-                chunk_text = f"{retrieval_prefix}\n\n{rc['text']}" if retrieval_prefix else rc["text"]
-                payload = create_chunk_payload(
-                    tenant_id=ctx.tenant_id,
-                    document_id=ctx.source_id,
-                    chunk_id=chunk_id,
-                    text=chunk_text,
-                    start_pos=rc["start_pos"],
-                    end_pos=rc["end_pos"],
-                    metadata=canonical_doc.get("metadata"),
-                )
-                payload["index"] = i
-                chunks_data.append(payload)
-
-        if not chunks_data:
             raise ValueError(f"No text chunks were produced for {source_id}; refusing to continue to embedding")
 
-        # Upload the immutable artifact before opening the write transaction.
-        chunks_jsonl = "\n".join(json.dumps(c, ensure_ascii=False) for c in chunks_data)
-        chunks_checksum = calculate_text_checksum(chunks_jsonl)
-        chunks_key = get_chunks_path(ctx.tenant_id, ctx.source_id, chunks_checksum)
+        profile, chunk_size, overlap = await _resolve_chunk_config(ctx, source)
         await ctx.session.commit()
-        await ctx.s3_put(
-            key=chunks_key,
-            content=chunks_jsonl.encode("utf-8"),
-            content_type="application/x-ndjson",
-        )
+        total_chars = 0
+        with TemporaryDirectory(prefix="rag-chunk-") as directory:
+            path = str(Path(directory) / "chunks.jsonl")
+            with open(path, "wb") as file:
+                output = JsonlWriter(file)
+                for index, chunk in enumerate(iter_chunks(text, profile=profile, chunk_size=chunk_size, overlap=overlap)):
+                    chunk_id = generate_chunk_id(ctx.source_id, chunk["start_pos"], chunk["end_pos"])
+                    chunk_text = f"{retrieval_prefix}\n\n{chunk['text']}" if retrieval_prefix else chunk["text"]
+                    payload = create_chunk_payload(
+                        tenant_id=ctx.tenant_id, document_id=ctx.source_id, chunk_id=chunk_id, text=chunk_text,
+                        start_pos=chunk["start_pos"], end_pos=chunk["end_pos"], metadata=canonical_doc.get("metadata"),
+                    )
+                    locations = chunk_locations(locations_by_kind, chunk["start_pos"], chunk["end_pos"])
+                    if locations:
+                        payload["locations"] = locations
+                        page = next((item["number"] for item in locations if item["kind"] == "page"), None)
+                        if page is not None:
+                            payload["page"] = page
+                    payload["index"] = index
+                    output.write(payload)
+                    total_chars += len(chunk_text)
+            if not output.count:
+                raise ValueError(f"No text chunks were produced for {source_id}; refusing to continue to embedding")
 
-        # Publish under the shared document -> source lock before replacing
-        # canonical rows. This keeps chunks, artifact metadata and stage state
-        # in one transaction while merging against the latest metadata.
-        published = await DocumentSourceMetadataService(ctx.session).upsert_artifact(
-            ctx.source_id,
-            ctx.tenant_id,
-            "chunks",
-            {
-                "key": chunks_key,
-                "content_type": "application/x-ndjson",
-                "checksum": chunks_checksum,
-                "chunk_count": len(chunks_data),
-            },
-        )
-        if published is None:
-            raise ValueError(f"Source {source_id} disappeared before chunks publication")
+            chunks_key = get_chunks_path(ctx.tenant_id, ctx.source_id, output.checksum)
+            await ctx.s3_put_jsonl(chunks_key, path)
 
-        # 5. Save canonical chunks to DB after all network work has finished.
-        chunk_repo = AsyncChunkRepository(ctx.session, ctx.tenant_id)
-        await chunk_repo.delete_by_document_id(ctx.source_id)
-        await chunk_repo.create_batch(chunks_data)
+            # Publish artifact metadata and replace the canonical rows in one transaction.
+            await ctx.lock_current_attempt()
+            published = await DocumentSourceMetadataService(ctx.session).upsert_artifact(
+                ctx.source_id, ctx.tenant_id, "chunks", {
+                    "key": chunks_key, "content_type": "application/x-ndjson", "checksum": output.checksum,
+                    "chunk_count": output.count,
+                },
+            )
+            if published is None:
+                raise ValueError(f"Source {source_id} disappeared before chunks publication")
 
-        # 7. Complete
+            chunk_repo = AsyncChunkRepository(ctx.session, ctx.tenant_id)
+            await chunk_repo.delete_by_document_id(ctx.source_id)
+            for batch in iter_jsonl_batches(path, 500):
+                await chunk_repo.create_batch(batch)
+
         await ctx.set_completed(metrics={
-            "chunk_count": len(chunks_data),
-            "strategy": str(profile) if text else "empty",
-            "avg_chunk_size": round(sum(len(c["text"]) for c in chunks_data) / len(chunks_data), 1) if chunks_data else 0,
+            "chunk_count": output.count,
+            "strategy": str(profile),
+            "avg_chunk_size": round(total_chars / output.count, 1),
             "duration_sec": ctx.elapsed_sec,
         })
         await ctx.save_idempotency({
             "status": "completed",
             "chunks_key": chunks_key,
-            "chunk_count": len(chunks_data),
+            "chunk_count": output.count,
         })
 
-        return ChunkResult(source_id=source_id, chunks_key=chunks_key, chunk_count=len(chunks_data))
+        return ChunkResult(source_id=source_id, chunks_key=chunks_key, chunk_count=output.count)
 
     return run_stage(
         stage_name="chunk",

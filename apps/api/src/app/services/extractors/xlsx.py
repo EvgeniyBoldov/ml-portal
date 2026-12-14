@@ -4,6 +4,7 @@ from __future__ import annotations
 from io import BytesIO
 from typing import List, Set
 
+from app.services.extraction_limits import ExtractedText, ExtractionLimitError
 from app.services.extractors.base import BaseExtractor, ExtractResult
 
 
@@ -25,15 +26,21 @@ class XlsxExtractor(BaseExtractor):
             from openpyxl import load_workbook  # type: ignore
 
             wb = load_workbook(BytesIO(data), data_only=True, read_only=True)
-            out_lines: List[str] = []
-            for ws in wb.worksheets:
-                out_lines.append(f"# Sheet: {ws.title}")
-                for row in ws.iter_rows(values_only=True):
-                    out_lines.append(
-                        "\t".join("" if v is None else str(v) for v in row)
-                    )
-                out_lines.append("")
-            text = "\n".join(out_lines).strip()
+            output = ExtractedText()
+            try:
+                for ws in wb.worksheets:
+                    output.write(f"# Sheet: {ws.title}\n")
+                    # Some producers declare the entire grid as the used range.
+                    # Read the cells actually present in the sheet XML.
+                    ws.reset_dimensions()
+                    for row in ws.iter_rows(values_only=True):
+                        output.write("\t".join("" if v is None else str(v) for v in row) + "\n")
+                    output.write("\n")
+            finally:
+                wb.close()
+            text = output.getvalue().strip()
+        except ExtractionLimitError:
+            raise
         except Exception as e:
             warnings.append(f"XLSX extraction failed: {e!r}")
             text = ""

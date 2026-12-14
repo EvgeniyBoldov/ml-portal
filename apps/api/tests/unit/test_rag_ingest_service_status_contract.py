@@ -12,7 +12,7 @@ from app.services.rag_ingest_service import RAGIngestService
 
 
 def _service() -> tuple[RAGIngestService, MagicMock]:
-    session = MagicMock()
+    session = MagicMock(execute=AsyncMock())
     factory = MagicMock(tenant_id=uuid4())
     status_manager = MagicMock()
     service = RAGIngestService(session, factory, status_manager)
@@ -63,3 +63,32 @@ async def test_start_ingest_returns_existing_graph_run_without_creating_another(
 
     assert response.status is DocumentStatus.PROCESSING
     status_manager.start_ingest.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored_chunks", ["current", "obsolete"])
+async def test_retry_index_only_uses_artifact_for_current_chunks(monkeypatch, stored_chunks):
+    service, status = _service()
+    document_id = uuid4()
+    service.source_repo.get_by_id = AsyncMock(return_value=SimpleNamespace(meta={
+        "chunks_key": "current", "embedding_artifacts": {
+            "model": {"key": "vectors", "chunks_key": stored_chunks, "embedding_fingerprint": "space"},
+        },
+    }))
+    service._runs.create = AsyncMock(return_value=SimpleNamespace(id=uuid4()))
+    service._commit_and_dispatch = AsyncMock(return_value="outbox-id")
+    service.reindex_document = AsyncMock(return_value={"status": "reindex_started"})
+    status.retry_stage = AsyncMock()
+    monkeypatch.setattr("app.services.vector_index_service.VectorIndexService.resolve",
+                        AsyncMock(return_value=SimpleNamespace(fingerprint="space")))
+    monkeypatch.setattr("app.adapters.s3_client.s3_manager.object_exists", AsyncMock(return_value=True))
+
+    assert (await service.retry_index(document_id, "model"))["status"] == "reindex_started"
+    if stored_chunks == "current":
+        status.retry_stage.assert_awaited_once_with(document_id, "index.model")
+        assert service._runs.create.await_args.kwargs["resume_stage"] == "index"
+        assert service._runs.create.await_args.kwargs["payload"]["embeddings_key"] == "vectors"
+        service.reindex_document.assert_not_awaited()
+    else:
+        service.reindex_document.assert_awaited_once_with(document_id, "model")
+        service._runs.create.assert_not_awaited()

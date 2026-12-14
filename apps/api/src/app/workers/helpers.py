@@ -2,6 +2,8 @@
 Worker helpers and utilities
 """
 import re
+from collections.abc import Iterator
+from itertools import islice
 from app.core.logging import get_logger
 from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
@@ -12,157 +14,125 @@ from app.schemas.common import ChunkProfile
 logger = get_logger(__name__)
 
 
-def chunk_text_by_tokens(text: str, chunk_size: int = 512, overlap: int = 50) -> List[Dict[str, Any]]:
-    """Chunk text by tokens with overlap"""
+def _token_windows(text: str, chunk_size: int, overlap: int):
     if chunk_size < 1:
         raise ValueError("chunk_size must be positive")
     if overlap < 0 or overlap >= chunk_size:
         raise ValueError("overlap must be non-negative and smaller than chunk_size")
-    words = text.split()
-    chunks = []
-    
-    for i in range(0, len(words), chunk_size - overlap):
-        chunk_words = words[i:i + chunk_size]
-        chunk_text = " ".join(chunk_words)
-        
-        chunk = {
-            "text": chunk_text,
-            "start_pos": i,
-            "end_pos": i + len(chunk_words),
-            "word_count": len(chunk_words),
-            "char_count": len(chunk_text)
-        }
-        chunks.append(chunk)
-    
-    return chunks
+    tokens = re.finditer(r"\S+", text)
+    window = list(islice(tokens, chunk_size))
+    stride = chunk_size - overlap
+    offset = 0
+    while window:
+        yield offset, window
+        window = window[stride:]
+        window.extend(islice(tokens, chunk_size - len(window)))
+        offset += stride
 
 
-def chunk_text_by_sentences(text: str, max_chunk_size: int = 512) -> List[Dict[str, Any]]:
-    """Chunk text by sentences"""
-    import re
-    
-    # Simple sentence splitting
-    sentences = re.split(r'[.!?]+', text)
-    chunks = []
+def _chunk(text: str, word_count: int, start: int = 0) -> dict[str, Any]:
+    return {"text": text, "start_pos": start, "end_pos": start + word_count,
+            "word_count": word_count, "char_count": len(text)}
+
+
+def _iter_token_chunks(text: str, chunk_size: int, overlap: int) -> Iterator[dict[str, Any]]:
+    for offset, window in _token_windows(text, chunk_size, overlap):
+        yield _chunk(" ".join(token.group() for token in window), len(window), offset)
+
+
+def _iter_sections(text: str, separator: str) -> Iterator[str]:
+    start = 0
+    for match in re.finditer(separator, text):
+        yield text[start:match.start()]
+        start = match.end()
+    yield text[start:]
+
+
+def _iter_sentence_chunks(text: str, max_chunk_size: int) -> Iterator[dict[str, Any]]:
     current_chunk = []
     current_size = 0
-    
-    for sentence in sentences:
+    for sentence in _iter_sections(text, r"[.!?]+"):
         sentence = sentence.strip()
         if not sentence:
             continue
-            
-        sentence_words = sentence.split()
-        sentence_size = len(sentence_words)
-        
-        if current_size + sentence_size > max_chunk_size and current_chunk:
-            # Create chunk from current sentences
-            chunk_text = " ".join(current_chunk)
-            chunks.append({
-                "text": chunk_text,
-                "start_pos": 0,  # Will be calculated properly
-                "end_pos": len(chunk_text.split()),
-                "word_count": len(chunk_text.split()),
-                "char_count": len(chunk_text)
-            })
-            current_chunk = [sentence]
-            current_size = sentence_size
-        else:
-            current_chunk.append(sentence)
-            current_size += sentence_size
-    
-    # Add remaining chunk
+        size = len(sentence.split())
+        if current_chunk and current_size + size > max_chunk_size:
+            yield _chunk(" ".join(current_chunk), current_size)
+            current_chunk = []
+            current_size = 0
+        current_chunk.append(sentence)
+        current_size += size
     if current_chunk:
-        chunk_text = " ".join(current_chunk)
-        chunks.append({
-            "text": chunk_text,
-            "start_pos": 0,
-            "end_pos": len(chunk_text.split()),
-            "word_count": len(chunk_text.split()),
-            "char_count": len(chunk_text)
-        })
-    
-    return chunks
+        yield _chunk(" ".join(current_chunk), current_size)
 
 
-def chunk_text_by_paragraphs(text: str, max_chunk_size: int = 512) -> List[Dict[str, Any]]:
-    """Chunk text by paragraphs"""
-    paragraphs = text.split('\n\n')
-    chunks = []
-    
-    for paragraph in paragraphs:
+def _iter_paragraph_chunks(text: str, max_chunk_size: int) -> Iterator[dict[str, Any]]:
+    for paragraph in _iter_sections(text, r"\n\n"):
         paragraph = paragraph.strip()
         if not paragraph:
             continue
-            
-        words = paragraph.split()
-        if len(words) > max_chunk_size:
-            # Split long paragraph by tokens
-            sub_chunks = chunk_text_by_tokens(paragraph, max_chunk_size, overlap=0)
-            chunks.extend(sub_chunks)
+        size = len(paragraph.split())
+        if size > max_chunk_size:
+            yield from _iter_token_chunks(paragraph, max_chunk_size, overlap=0)
         else:
-            chunks.append({
-                "text": paragraph,
-                "start_pos": 0,
-                "end_pos": len(words),
-                "word_count": len(words),
-                "char_count": len(paragraph)
-            })
-    
-    return chunks
+            yield _chunk(paragraph, size)
 
 
-def chunk_text_by_markdown(text: str, max_chunk_size: int = 512) -> List[Dict[str, Any]]:
-    """
-    Chunk text by Markdown headers (#, ##, ###).
-    Retains headers in the text for context.
-    """
-    import re
-    
-    # Split by headers (looking for # at start of line)
-    # Using lookahead to keep the delimiter
-    # Regex finds newlines followed by #
-    parts = re.split(r'(?=\n#{1,3} )', text)
-    
-    chunks = []
-    for part in parts:
+def _iter_markdown_chunks(text: str, max_chunk_size: int) -> Iterator[dict[str, Any]]:
+    for part in _iter_sections(text, r"(?=\n#{1,3} )"):
         part = part.strip()
         if not part:
             continue
-            
-        # Check size
-        words = part.split()
-        if len(words) > max_chunk_size:
-            # Fallback to paragraph splitting for large sections
-            sub_chunks = chunk_text_by_paragraphs(part, max_chunk_size)
-            chunks.extend(sub_chunks)
+        size = len(part.split())
+        if size > max_chunk_size:
+            yield from _iter_paragraph_chunks(part, max_chunk_size)
         else:
-             chunks.append({
-                "text": part,
-                "start_pos": 0,
-                "end_pos": len(words),
-                "word_count": len(words),
-                "char_count": len(part)
-            })
-            
-    return chunks
+            yield _chunk(part, size)
 
 
-def chunker(text: str, profile: ChunkProfile = ChunkProfile.BY_TOKENS, **kwargs) -> List[Dict[str, Any]]:
-    """Main chunking function"""
+def chunk_text_by_tokens(text: str, chunk_size: int = 512, overlap: int = 50) -> List[Dict[str, Any]]:
+    return list(_iter_token_chunks(text, chunk_size, overlap))
+
+
+def chunk_text_by_sentences(text: str, max_chunk_size: int = 512) -> List[Dict[str, Any]]:
+    return list(_iter_sentence_chunks(text, max_chunk_size))
+
+
+def chunk_text_by_paragraphs(text: str, max_chunk_size: int = 512) -> List[Dict[str, Any]]:
+    return list(_iter_paragraph_chunks(text, max_chunk_size))
+
+
+def chunk_text_by_markdown(text: str, max_chunk_size: int = 512) -> List[Dict[str, Any]]:
+    return list(_iter_markdown_chunks(text, max_chunk_size))
+
+
+_LINE_MARKER = re.compile(r"[ \t]*(?:#{1,6}|[-*+>]+)[ \t]*")
+
+
+def _line_start_with_marker(text: str, start: int) -> int:
+    line_start = text.rfind("\n", 0, start) + 1
+    if _LINE_MARKER.fullmatch(text, line_start, start):
+        return line_start
+    return start
+
+
+def iter_chunks(text: str, profile: ChunkProfile = ChunkProfile.BY_TOKENS, **kwargs) -> Iterator[dict[str, Any]]:
+    """Generate the existing chunk profiles with canonical source offsets."""
     if profile == ChunkProfile.BY_TOKENS:
-        chunk_size = kwargs.get('chunk_size', 512)
-        overlap = kwargs.get('overlap', 50)
-        chunks = chunk_text_by_tokens(text, chunk_size, overlap)
-    elif profile == ChunkProfile.BY_SENTENCES:
-        chunks = chunk_text_by_sentences(text, kwargs.get('chunk_size', kwargs.get('max_chunk_size', 512)))
+        for _, window in _token_windows(text, kwargs.get("chunk_size", 512), kwargs.get("overlap", 50)):
+            chunk = _chunk(" ".join(token.group() for token in window), len(window))
+            chunk.update(start_pos=_line_start_with_marker(text, window[0].start()), end_pos=window[-1].end())
+            yield chunk
+        return
+
+    size = kwargs.get("chunk_size", kwargs.get("max_chunk_size", 512))
+    if profile == ChunkProfile.BY_SENTENCES:
+        chunks = _iter_sentence_chunks(text, size)
     elif profile == ChunkProfile.BY_PARAGRAPHS:
-        chunks = chunk_text_by_paragraphs(text, kwargs.get('chunk_size', kwargs.get('max_chunk_size', 512)))
+        chunks = _iter_paragraph_chunks(text, size)
     elif profile == ChunkProfile.BY_MARKDOWN:
-        chunks = chunk_text_by_markdown(text, kwargs.get('chunk_size', kwargs.get('max_chunk_size', 512)))
+        chunks = _iter_markdown_chunks(text, size)
     elif profile == ChunkProfile.BY_PAGES:
-        # Page boundaries require a canonical document with page spans.  The
-        # current text-only canonical artifact cannot honestly provide them.
         raise ValueError("by_pages requires page spans and is not supported by text canonical documents")
     else:
         raise ValueError(f"Unknown chunking profile: {profile}")
@@ -170,20 +140,15 @@ def chunker(text: str, profile: ChunkProfile = ChunkProfile.BY_TOKENS, **kwargs)
     # Chunk profiles normalize whitespace and sentence splitting can remove
     # punctuation. Match their word sequence back to source spans instead of
     # searching for the formatted chunk string as a literal substring.
-    token_pattern = r"\S+" if profile == ChunkProfile.BY_TOKENS else r"\w+"
     source_tokens = [
         (match.group(), match.start(), match.end())
-        for match in re.finditer(token_pattern, text, flags=re.UNICODE)
+        for match in re.finditer(r"\w+", text)
     ]
     token_cursor = 0
     char_cursor = 0
     for chunk in chunks:
         value = str(chunk.get("text", ""))
-        words = (
-            value.split()
-            if profile == ChunkProfile.BY_TOKENS
-            else [match.group() for match in re.finditer(r"\w+", value, flags=re.UNICODE)]
-        )
+        words = [match.group() for match in re.finditer(r"\w+", value)]
         if not words:
             literal_start = text.find(value, char_cursor)
             if literal_start < 0:
@@ -195,17 +160,11 @@ def chunker(text: str, profile: ChunkProfile = ChunkProfile.BY_TOKENS, **kwargs)
                 len(source_tokens),
             )
             char_cursor = literal_start + 1
+            yield chunk
             continue
-        token_start_hint = chunk.get("start_pos") if profile == ChunkProfile.BY_TOKENS else None
-        hinted_tokens = source_tokens[
-            token_start_hint : token_start_hint + len(words)
-        ] if isinstance(token_start_hint, int) else []
-        token_start = token_start_hint if [token[0] for token in hinted_tokens] == words else next(
-            (
-                index
-                for index in range(token_cursor, len(source_tokens) - len(words) + 1)
-                if [token[0] for token in source_tokens[index : index + len(words)]] == words
-            ),
+        token_start = next(
+            (index for index in range(token_cursor, len(source_tokens) - len(words) + 1)
+             if [token[0] for token in source_tokens[index : index + len(words)]] == words),
             None,
         )
         if token_start is None:
@@ -217,17 +176,17 @@ def chunker(text: str, profile: ChunkProfile = ChunkProfile.BY_TOKENS, **kwargs)
         while end < len(text) and text[end] in ".!?;:,)]}\"'":
             end += 1
 
-        # Keep Markdown heading/list markers in the span when the chunk starts
-        # at the first word of that line.
-        line_start = text.rfind("\n", 0, start) + 1
-        if re.fullmatch(r"[ \t]*(?:#{1,6}|[-*+>]+)[ \t]*", text[line_start:start]):
-            start = line_start
-
+        start = _line_start_with_marker(text, start)
         chunk["start_pos"] = start
         chunk["end_pos"] = end
-        token_cursor = token_start + (1 if profile == ChunkProfile.BY_TOKENS else len(words))
+        token_cursor = token_start + len(words)
         char_cursor = start + 1
-    return chunks
+        yield chunk
+
+
+def chunker(text: str, profile: ChunkProfile = ChunkProfile.BY_TOKENS, **kwargs) -> List[Dict[str, Any]]:
+    """Materialize chunks for callers that need a list."""
+    return list(iter_chunks(text, profile, **kwargs))
 
 
 def generate_chunk_id(document_id: UUID, start_pos: int, end_pos: int) -> str:

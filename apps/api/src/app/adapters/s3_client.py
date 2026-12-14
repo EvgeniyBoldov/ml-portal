@@ -14,6 +14,10 @@ from app.core.config import get_settings
 logger = get_logger(__name__)
 
 
+class ObjectSizeLimitExceeded(ValueError):
+    """A stored object exceeded the caller's read budget."""
+
+
 class S3Client:
     """S3/MinIO client with proper configuration and error handling"""
     
@@ -48,18 +52,23 @@ class S3Client:
         return self.client
     
     async def upload_file(self, bucket: str, key: str, file_path: str, 
-                          metadata: Optional[Dict[str, str]] = None) -> bool:
+                          metadata: Optional[Dict[str, str]] = None, *,
+                          content_type: str | None = None) -> bool:
         """Upload file to S3/MinIO"""
         try:
             client = self._get_client()
             
+            extra: dict[str, Any] = {"Metadata": metadata} if metadata else {}
+            if content_type is not None:
+                extra["ContentType"] = content_type
+
             # Run in executor to avoid blocking event loop
             loop = asyncio.get_event_loop()
             await loop.run_in_executor(
                 None,
                 lambda: client.upload_file(
                     file_path, bucket, key,
-                    ExtraArgs={'Metadata': metadata} if metadata else None
+                    ExtraArgs=extra or None
                 )
             )
             
@@ -151,8 +160,10 @@ class S3Client:
             logger.error(f"Unexpected error downloading {key}: {e}")
             return False
     
-    async def get_object(self, bucket: str, key: str) -> Optional[bytes]:
-        """Get object from S3/MinIO as bytes"""
+    async def get_object(self, bucket: str, key: str, *, max_bytes: int | None = None) -> Optional[bytes]:
+        """Get object from S3/MinIO as bytes, optionally enforcing a size budget."""
+        if max_bytes is not None and max_bytes < 0:
+            raise ValueError("Object read limit must be nonnegative")
         try:
             client = self._get_client()
             
@@ -166,10 +177,20 @@ class S3Client:
             logger.debug(f"Retrieved object s3://{bucket}/{key}")
             body = response["Body"]
             try:
-                return await asyncio.to_thread(body.read)
+                if max_bytes is None:
+                    return await asyncio.to_thread(body.read)
+                content_length = response.get("ContentLength")
+                if content_length is not None and content_length > max_bytes:
+                    raise ObjectSizeLimitExceeded(f"Stored object exceeds the limit of {max_bytes} bytes")
+                content = await asyncio.to_thread(body.read, max_bytes + 1)
+                if len(content) > max_bytes:
+                    raise ObjectSizeLimitExceeded(f"Stored object exceeds the limit of {max_bytes} bytes")
+                return content
             finally:
                 await asyncio.to_thread(body.close)
             
+        except ObjectSizeLimitExceeded:
+            raise
         except ClientError as e:
             logger.error(f"S3 get object error for {key}: {e}")
             return None
@@ -245,30 +266,24 @@ class S3Client:
             logger.error(f"Unexpected error listing {prefix}: {e}")
             return []
     
-    async def object_exists(self, bucket: str, key: str) -> bool:
-        """Check if object exists in S3/MinIO"""
+    async def probe_object(self, bucket: str, key: str) -> bool:
+        """Check for an object while preserving permission and transport errors."""
         try:
             client = self._get_client()
-            
-            # Run in executor to avoid blocking event loop
-            loop = asyncio.get_event_loop()
-            await loop.run_in_executor(
-                None,
-                lambda: client.head_object(Bucket=bucket, Key=key)
-            )
-            
-            return True
-            
-        except ClientError as e:
-            if e.response['Error']['Code'] == '404':
+            await asyncio.to_thread(client.head_object, Bucket=bucket, Key=key)
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in {"404", "NoSuchKey", "NotFound"}:
                 return False
-            logger.error(f"S3 head object error for {key}: {e}")
+            raise
+        return True
+
+    async def object_exists(self, bucket: str, key: str) -> bool:
+        try:
+            return await self.probe_object(bucket, key)
+        except Exception:
+            logger.warning("S3 head object error for %s", key, exc_info=True)
             return False
-        except Exception as e:
-            logger.error(f"Unexpected error checking {key}: {e}")
-            return False
-    
-    
+
     async def generate_presigned_url(
         self, 
         bucket: str, 
@@ -383,20 +398,23 @@ class S3Client:
                 if objects:
                     keys_to_delete = [{"Key": obj["Key"]} for obj in objects if obj.get("Key")]
                     if keys_to_delete:
-                        await loop.run_in_executor(
+                        deleted_page = await loop.run_in_executor(
                             None,
                             lambda: client.delete_objects(
                                 Bucket=bucket,
                                 Delete={"Objects": keys_to_delete},
                             ),
                         )
+                        if deleted_page.get("Errors"):
+                            logger.error("S3 reported per-object cleanup errors for prefix %s", prefix)
+                            return False
                         deleted_total += len(keys_to_delete)
 
                 if not response.get("IsTruncated"):
                     break
                 continuation_token = response.get("NextContinuationToken")
                 if not continuation_token:
-                    break
+                    return False
 
             if deleted_total == 0:
                 logger.debug(f"No objects found in s3://{bucket}/{prefix}")

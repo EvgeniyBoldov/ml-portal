@@ -27,10 +27,14 @@ class VectorIndexTarget:
     embedding_service: EmbeddingInterface | None = field(default=None, compare=False, repr=False)
 
 
+def physical_index_prefix(base: str) -> str:
+    namespace = hashlib.sha256(base.encode()).hexdigest()[:16]
+    return f"vi_{namespace}_"
+
+
 def physical_index_name(base: str, fingerprint: str) -> str:
     """A default change or alias ordering never changes an encoder's address."""
-    namespace = hashlib.sha256(base.encode()).hexdigest()[:16]
-    return f"vi_{namespace}_{fingerprint}"
+    return f"{physical_index_prefix(base)}{fingerprint}"
 
 
 class VectorIndexService:
@@ -88,8 +92,12 @@ class VectorIndexService:
             return False
         if not await store.collection_exists(target.collection_name):
             return False
-        count = await store.count_by_filter(target.collection_name, {
-            "source_id": source_id, "tenant_id": tenant_id, "embedding_fingerprint": target.fingerprint})
+        from app.services.rag_index_publication import PUBLICATION_FIELD
+
+        point_filter = {"source_id": source_id, "tenant_id": tenant_id, "embedding_fingerprint": target.fingerprint}
+        if cached.get(PUBLICATION_FIELD):
+            point_filter[PUBLICATION_FIELD] = cached[PUBLICATION_FIELD]
+        count = await store.count_by_filter(target.collection_name, point_filter)
         return count == expected_count
 
     @staticmethod

@@ -41,7 +41,7 @@ async def test_tool_preserves_one_group_per_chat_scope_including_empty_and_faile
 @pytest.mark.asyncio
 async def test_scope_queries_run_concurrently_and_keep_order_on_partial_failure():
     service = HippoRAGService(AsyncMock())
-    service._models = AsyncMock(return_value={'test': True})
+    service._corpus_models = AsyncMock(return_value={'test': True})
     entered = set()
     all_entered = asyncio.Event()
 
@@ -60,21 +60,21 @@ async def test_scope_queries_run_concurrently_and_keep_order_on_partial_failure(
     assert [group['success'] for group in result['groups']] == [True, False, True]
     assert 'private provider failure' not in str(result)
     assert all(call.args[1]['top_k'] == 3 for call in service._call.await_args_list)
-    service._models.assert_awaited_once()
+    service._corpus_models.assert_awaited_once()
 
 
 @pytest.mark.asyncio
 async def test_empty_scope_set_does_not_search_entire_corpus():
     service = HippoRAGService(AsyncMock())
-    service._models = AsyncMock(side_effect=AssertionError('No scope means no search'))
+    service._corpus_models = AsyncMock(side_effect=AssertionError('No scope means no search'))
     assert (await service.search_documents('query', scope_keys=[]))['groups'] == []
-    service._models.assert_not_awaited()
+    service._corpus_models.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_model_configuration_failure_still_returns_all_scope_groups():
     service = HippoRAGService(AsyncMock())
-    service._models = AsyncMock(side_effect=ValueError('model unavailable'))
+    service._corpus_models = AsyncMock(side_effect=ValueError('model unavailable'))
     result = await service.search_documents('query', scope_keys=['company', 'nims'])
     assert len(result['groups']) == 2
     assert all(not group['success'] for group in result['groups'])
@@ -83,3 +83,20 @@ async def test_model_configuration_failure_still_returns_all_scope_groups():
 def test_native_search_schema_does_not_let_model_choose_scopes():
     from app.runtime.memory.search_contract import HippoMemorySearchInput
     assert set(HippoMemorySearchInput.model_json_schema()['properties']) == {'query', 'limit'}
+
+
+@pytest.mark.asyncio
+async def test_scope_search_retries_with_new_published_encoder_after_switch():
+    import httpx
+
+    request = httpx.Request('POST', 'http://worker/portal/corpus/search')
+    conflict = httpx.HTTPStatusError('publication changed', request=request,
+                                     response=httpx.Response(409, request=request))
+    service = HippoRAGService(AsyncMock())
+    service._corpus_models = AsyncMock(side_effect=[{'embedding_alias': 'old'}, {'embedding_alias': 'new'}])
+    service._call = AsyncMock(side_effect=[conflict, {'hits': []}])
+
+    result = await service.search_documents('query', scope_keys=['company'])
+
+    assert result['groups'][0]['success']
+    assert [call.kwargs['models']['embedding_alias'] for call in service._call.await_args_list] == ['old', 'new']

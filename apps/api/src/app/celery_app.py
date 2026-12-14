@@ -149,6 +149,16 @@ def build_default_beat_schedule() -> dict:
             "task": "app.workers.tasks_cleanup.cleanup_expired_runtime_tool_results",
             "schedule": 3600.0,  # 1 hour
         },
+        "rag-index-retirement": {
+            "task": "app.workers.tasks_rag_ingest.cleanup.reconcile_rag_index_retirement",
+            "schedule": 60.0,
+            "options": {"queue": "cleanup_low"},
+        },
+        "rag-artifact-cleanup": {
+            "task": "app.workers.tasks_rag_ingest.cleanup.reconcile_rag_artifact_cleanup",
+            "schedule": 15.0,
+            "options": {"queue": "cleanup_low"},
+        },
         "runtime-events-expired-cleanup": {
             "task": "app.workers.tasks_cleanup.cleanup_old_runtime_events",
             "schedule": 3600.0,  # 1 hour

@@ -11,8 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import db_uow, get_current_user, get_redis_client
 from app.core.security import UserCtx
 from app.core.logging import get_logger
+from app.models.long_memory_document import LongMemoryDocumentOperation
 from app.models.rag import DocumentScope
 from app.repositories.factory import get_async_repository_factory, AsyncRepositoryFactory
+from app.services.long_memory_document_service import LongMemoryDocumentService
+from app.services.rag_artifact_cleanup import enqueue_artifact_cleanup
 from app.services.rag_status_manager import RAGStatusManager
 from app.services.rag_event_publisher import RAGEventPublisher
 from .content_access import require_linked_document_content_access
@@ -20,6 +23,17 @@ from .content_access import require_linked_document_content_access
 logger = get_logger(__name__)
 
 router = APIRouter()
+
+
+def _dispatch_long_memory(operation: LongMemoryDocumentOperation | None) -> None:
+    if operation is None:
+        return
+    from app.workers.tasks_long_memory_documents import execute_long_memory_document
+
+    try:
+        execute_long_memory_document.delay(str(operation.id))
+    except Exception:
+        logger.warning("LongMemory dispatch deferred to reconciliation operation=%s", operation.id, exc_info=True)
 
 
 @router.put("/{doc_id}/tags")
@@ -95,8 +109,9 @@ async def archive_rag_document(
         
         document.status = "archived"
         document.updated_at = datetime.now(timezone.utc)
-        # Commit the truth before scheduling a derived-index effect.
+        operation = await LongMemoryDocumentService(session).enqueue(doc_uuid, "delete", automatic=True)
         await session.commit()
+        _dispatch_long_memory(operation)
         stale_ids = [str(item_id) for item_id, state in item_states.items() if state == "stale"]
         active_ids = [str(item_id) for item_id, state in item_states.items() if state in {"active", "uncertain"}]
         if stale_ids:
@@ -142,9 +157,13 @@ async def unarchive_rag_document(
         
         await status_manager.unarchive_document(doc_uuid)
         await status_manager._update_aggregate_status(doc_uuid)
+        operation = None
+        if document.s3_key_processed:
+            operation = await LongMemoryDocumentService(session).enqueue(doc_uuid, "add", automatic=True)
         # Shadow study is rerun from canonical text on restoration. It creates
         # reviewable candidates and never revives legacy published claims.
         await session.commit()
+        _dispatch_long_memory(operation)
         if document.s3_key_processed and document.tenant_id:
             from app.workers.tasks_shadow_document_memory import hipporag_study_rag_document
             hipporag_study_rag_document.delay({"source_id": str(document.id)}, str(document.tenant_id))
@@ -180,8 +199,13 @@ async def delete_rag_document(
         
         from app.runtime.memory.document_retirement import retire_document_memory
         item_states = await retire_document_memory(session, document_id=document.id)
-        await repo_factory.delete_rag_document(uuid.UUID(doc_id))
+        operation = await LongMemoryDocumentService(session).enqueue(document.id, "delete", automatic=True)
+        source = await enqueue_artifact_cleanup(session, document)
+        if source is not None:
+            await session.delete(source)
+        await repo_factory.delete_rag_document(document.id)
         await session.commit()
+        _dispatch_long_memory(operation)
         stale_ids = [str(item_id) for item_id, state in item_states.items() if state == "stale"]
         active_ids = [str(item_id) for item_id, state in item_states.items() if state in {"active", "uncertain"}]
         if stale_ids:
@@ -190,8 +214,6 @@ async def delete_rag_document(
         if active_ids:
             from app.workers.tasks_memory import index_memory_items
             index_memory_items.delay(active_ids)
-        from app.workers.tasks_rag_ingest import cleanup_document_artifacts
-        cleanup_document_artifacts.delay(str(document.tenant_id), str(document.id))
         
         return {"id": doc_id, "deleted": True}
     except ValueError:

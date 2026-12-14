@@ -221,7 +221,7 @@ class TestGetDocumentStatus:
     async def test_document_not_found(self):
         factory = factory_mock(None)
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)):
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)):
             with pytest.raises(HTTPException) as exc:
                 await stream_router.get_document_status(
                     document_id=str(DOC_ID), user=make_user("editor"), session=AsyncMock(),
@@ -233,7 +233,7 @@ class TestGetDocumentStatus:
         other_tenant = str(uuid4())
         factory = factory_mock(document)
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)):
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)):
             with pytest.raises(HTTPException) as exc:
                 await stream_router.get_document_status(
                     document_id=str(DOC_ID),
@@ -246,7 +246,7 @@ class TestGetDocumentStatus:
     async def test_editor_without_tenants_is_denied(self):
         factory = factory_mock(make_document())
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)):
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)):
             with pytest.raises(HTTPException) as exc:
                 await stream_router.get_document_status(
                     document_id=str(DOC_ID),
@@ -265,7 +265,7 @@ class TestGetDocumentStatus:
         )
         session = AsyncMock()
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch("app.services.rag_status_manager.RAGStatusManager", status_cls):
             result = await stream_router.get_document_status(
                 document_id=str(DOC_ID),
@@ -302,7 +302,7 @@ class TestStartIngest:
     async def test_document_not_found(self):
         factory = factory_mock(None)
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)):
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)):
             with pytest.raises(HTTPException) as exc:
                 await stream_router.start_ingest(
                     document_id=str(DOC_ID), user=make_user(), session=AsyncMock(),
@@ -313,7 +313,7 @@ class TestStartIngest:
     async def test_unlinked_reader_is_denied(self):
         factory = factory_mock(make_document())
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=False)):
             with pytest.raises(HTTPException) as exc:
                 await stream_router.start_ingest(
@@ -327,7 +327,7 @@ class TestStartIngest:
         factory = factory_mock(make_document())
         other_tenant = str(uuid4())
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=False)):
             with pytest.raises(HTTPException) as exc:
                 await stream_router.start_ingest(
@@ -346,9 +346,8 @@ class TestStartIngest:
         lock.acquire = AsyncMock(return_value=False)
         redis.lock.return_value = lock
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=True)), \
-                patch(f"{STREAM_MODULE}._ensure_worker_ready", AsyncMock()), \
                 patch("app.services.rag_status_manager.RAGStatusManager", status_cls), \
                 patch("app.services.rag_event_publisher.RAGEventPublisher", publisher_cls):
             result = await stream_router.start_ingest(
@@ -374,9 +373,8 @@ class TestStartIngest:
         lock.acquire = AsyncMock(return_value=True)
         redis.lock.return_value = lock
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=True)), \
-                patch(f"{STREAM_MODULE}._ensure_worker_ready", AsyncMock()), \
                 patch("app.services.rag_status_manager.RAGStatusManager", status_cls), \
                 patch("app.services.rag_event_publisher.RAGEventPublisher", publisher_cls):
             if reason == "ingest_already_running":
@@ -408,9 +406,8 @@ class TestStartIngest:
         lock.acquire = AsyncMock(return_value=True)
         redis.lock.return_value = lock
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=True)), \
-                patch(f"{STREAM_MODULE}._ensure_worker_ready", AsyncMock()), \
                 patch("app.services.rag_status_manager.RAGStatusManager", status_cls), \
                 patch("app.services.rag_event_publisher.RAGEventPublisher", publisher_cls):
             with pytest.raises(HTTPException) as exc:
@@ -432,9 +429,8 @@ class TestStartIngest:
         redis.lock.return_value = lock
         factory, status_cls, publisher_cls, ingest_cls = self._patches(document=document)
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=True)), \
-                patch(f"{STREAM_MODULE}._ensure_worker_ready", AsyncMock()), \
                 patch("app.services.rag_status_manager.RAGStatusManager", status_cls), \
                 patch("app.services.rag_event_publisher.RAGEventPublisher", publisher_cls), \
                 patch("app.services.rag_ingest_service.RAGIngestService", ingest_cls):
@@ -458,9 +454,8 @@ class TestStartIngest:
         document = make_document()
         factory, status_cls, publisher_cls, ingest_cls = self._patches(document=document)
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=True)), \
-                patch(f"{STREAM_MODULE}._ensure_worker_ready", AsyncMock()), \
                 patch("app.services.rag_status_manager.RAGStatusManager", status_cls), \
                 patch("app.services.rag_event_publisher.RAGEventPublisher", publisher_cls), \
                 patch("app.services.rag_ingest_service.RAGIngestService", ingest_cls):
@@ -479,9 +474,8 @@ class TestStartIngest:
         lock.release = AsyncMock(side_effect=RuntimeError("lock lost"))
         redis.lock.return_value = lock
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=True)), \
-                patch(f"{STREAM_MODULE}._ensure_worker_ready", AsyncMock()), \
                 patch("app.services.rag_status_manager.RAGStatusManager", status_cls), \
                 patch("app.services.rag_event_publisher.RAGEventPublisher", publisher_cls), \
                 patch("app.services.rag_ingest_service.RAGIngestService", ingest_cls):
@@ -506,7 +500,7 @@ class TestStopIngest:
         publisher_cls = MagicMock()
         celery = MagicMock()
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=linked)), \
                 patch("app.services.rag_status_manager.RAGStatusManager", status_cls), \
                 patch("app.services.rag_event_publisher.RAGEventPublisher", publisher_cls), \
@@ -528,7 +522,7 @@ class TestStopIngest:
     async def test_document_not_found(self):
         factory = factory_mock(None)
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)):
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)):
             with pytest.raises(HTTPException) as exc:
                 await stream_router.stop_ingest(
                     document_id=str(DOC_ID), stage="extract", user=make_user(),
@@ -539,7 +533,7 @@ class TestStopIngest:
     async def test_unlinked_reader_is_denied(self):
         factory = factory_mock(make_document())
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=False)):
             with pytest.raises(HTTPException) as exc:
                 await stream_router.stop_ingest(
@@ -552,7 +546,7 @@ class TestStopIngest:
         factory = factory_mock(make_document())
         other_tenant = str(uuid4())
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=False)):
             with pytest.raises(HTTPException) as exc:
                 await stream_router.stop_ingest(
@@ -640,7 +634,7 @@ class TestStopIngest:
         status_cls.return_value.status_repo.get_node = AsyncMock(return_value=node)
         status_cls.return_value.stop_stage = AsyncMock(return_value="celery-3")
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=True)), \
                 patch("app.services.rag_status_manager.RAGStatusManager", status_cls), \
                 patch("app.services.rag_event_publisher.RAGEventPublisher", MagicMock()), \
@@ -670,11 +664,11 @@ class TestRetryIngest:
         publisher_cls = MagicMock()
         ingest_cls = MagicMock()
         ingest_cls.return_value.retry_failed = AsyncMock()
+        ingest_cls.return_value.retry_index = AsyncMock()
         ingest_cls.return_value.reindex_document = AsyncMock()
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=linked)), \
-                patch(f"{STREAM_MODULE}._ensure_worker_ready", AsyncMock()), \
                 patch("app.services.rag_status_manager.RAGStatusManager", status_cls), \
                 patch("app.services.rag_event_publisher.RAGEventPublisher", publisher_cls), \
                 patch("app.services.rag_ingest_service.RAGIngestService", ingest_cls):
@@ -695,7 +689,7 @@ class TestRetryIngest:
     async def test_document_not_found(self):
         factory = factory_mock(None)
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)):
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)):
             with pytest.raises(HTTPException) as exc:
                 await stream_router.retry_ingest(
                     document_id=str(DOC_ID), stage="extract", user=make_user(),
@@ -706,7 +700,7 @@ class TestRetryIngest:
     async def test_unlinked_reader_is_denied(self):
         factory = factory_mock(make_document())
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=False)):
             with pytest.raises(HTTPException) as exc:
                 await stream_router.retry_ingest(
@@ -720,7 +714,7 @@ class TestRetryIngest:
         factory = factory_mock(make_document())
         other_tenant = str(uuid4())
 
-        with patch("app.repositories.factory.get_async_repository_factory", MagicMock(return_value=factory)), \
+        with patch("app.repositories.factory.get_async_repository_factory", AsyncMock(return_value=factory)), \
                 patch(f"{STREAM_MODULE}.require_linked_document_content_access", AsyncMock(return_value=False)):
             with pytest.raises(HTTPException) as exc:
                 await stream_router.retry_ingest(
@@ -774,12 +768,12 @@ class TestRetryIngest:
         ingest_cls.return_value.retry_failed.assert_not_awaited()
         assert result["message"] == "Stage restarted"
 
-    async def test_index_stage_uses_reindex_document(self):
+    async def test_index_stage_reuses_verified_artifact_through_retry_index(self):
         _, _, _, ingest_cls = await self._run(
             stage="index.model-c", node=SimpleNamespace(status="cancelled"),
         )
 
-        ingest_cls.return_value.reindex_document.assert_awaited_once_with(DOC_ID, "model-c")
+        ingest_cls.return_value.retry_index.assert_awaited_once_with(DOC_ID, "model-c")
 
 
 class TestHelpers:
@@ -803,62 +797,3 @@ class TestHelpers:
         assert problem.detail == {
             "error": "boom", "reason": "why", "stage": "extract",
         }
-
-    async def test_ensure_worker_ready_passes_when_ping_succeeds(self, monkeypatch):
-        celery = MagicMock()
-        celery.ping.return_value = {"worker-1": {"ok": "pong"}}
-        monkeypatch.setattr("app.celery_app.app.control", celery)
-
-        assert await stream_router._ensure_worker_ready() is None
-
-    async def test_ensure_worker_ready_fails_when_ping_is_empty(self, monkeypatch):
-        celery = MagicMock()
-        celery.ping.return_value = {}
-        monkeypatch.setattr("app.celery_app.app.control", celery)
-
-        with pytest.raises(HTTPException) as exc:
-            await stream_router._ensure_worker_ready()
-        assert exc.value.status_code == 503
-        assert exc.value.detail["reason"] == "worker_unavailable"
-
-
-class TestKnownIssues:
-    """Tests that pin currently broken behavior (see the phase 2 report)."""
-
-    # FIXME(known issue): rag/stream.py calls get_async_repository_factory(...)
-    # without `await`, but the factory is `async def`, so in production
-    # repo_factory is a coroutine and every document endpoint of this router
-    # (GET /{document_id}, POST .../ingest/start|stop|retry) fails with
-    # AttributeError: 'coroutine' object has no attribute
-    # 'get_rag_documents_repository' (plus a "coroutine was never awaited"
-    # warning). The tests above exercise the intended downstream logic through
-    # a sync MagicMock seam; these tests pin the broken behavior itself until
-    # the missing awaits are fixed.
-    @pytest.mark.parametrize("endpoint", ["status", "start", "stop", "retry"])
-    async def test_factory_call_without_await_breaks_document_endpoints(self, endpoint):
-        factory = factory_mock(make_document())
-        user = make_user()
-        redis = MagicMock()
-
-        # Default patch() of an async def target creates an AsyncMock: the
-        # router's synchronous call returns a coroutine, exactly as in prod.
-        with patch("app.repositories.factory.get_async_repository_factory", return_value=factory):
-            with pytest.raises(AttributeError, match="get_rag_documents_repository"):
-                if endpoint == "status":
-                    await stream_router.get_document_status(
-                        document_id=str(DOC_ID), user=user, session=AsyncMock(),
-                    )
-                elif endpoint == "start":
-                    await stream_router.start_ingest(
-                        document_id=str(DOC_ID), user=user, session=AsyncMock(), redis=redis,
-                    )
-                elif endpoint == "stop":
-                    await stream_router.stop_ingest(
-                        document_id=str(DOC_ID), stage="extract", user=user,
-                        session=AsyncMock(), redis=redis,
-                    )
-                else:
-                    await stream_router.retry_ingest(
-                        document_id=str(DOC_ID), stage="extract", user=user,
-                        session=AsyncMock(), redis=redis,
-                    )

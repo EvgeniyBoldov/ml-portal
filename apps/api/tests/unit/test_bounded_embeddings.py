@@ -34,3 +34,22 @@ def test_service_version_change_requires_verification_before_indexing(httpx_mock
     service = LocalEmbeddingServiceProvider('encoder', 'encoder', 'http://encoder', dimensions=2, max_tokens=64, model_version='v1')
     with pytest.raises(ValueError, match='version changed'):
         service.embed_text('text')
+
+
+def test_embedding_merge_preserves_normalization_across_provider_batches(monkeypatch):
+    from app.services import bounded_embeddings as service_module
+
+    monkeypatch.setattr(service_module, 'get_settings', lambda: SimpleNamespace(
+        EMB_INPUT_TOKEN_RESERVE=4, EMB_REQUEST_BATCH_SIZE=2,
+    ))
+    seen = []
+
+    def embed(batch):
+        seen.append(batch)
+        return [[3.0, 0.0] if text.startswith('a') else [0.0, 4.0] for text in batch]
+
+    service = SimpleNamespace(get_model_info=lambda: SimpleNamespace(max_tokens=8, dimensions=2), embed_texts=embed)
+    mixed, single = embed_texts_bounded(service, ['aaaabbbbaaaa', 'b'])
+    assert seen == [['aaaa', 'bbbb'], ['aaaa', 'b']]
+    assert mixed == pytest.approx([6.0 / (52 ** 0.5), 4.0 / (52 ** 0.5)])
+    assert single == [0.0, 4.0]

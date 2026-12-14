@@ -918,6 +918,8 @@ def make_run_ctx(**overrides):
         session=FakeSession(),
         redis=FakeRedis(),
         completed_result=AsyncMock(return_value=None),
+        admit_attempt=AsyncMock(return_value=True),
+        lock_current_attempt=AsyncMock(),
         is_current_generation=AsyncMock(return_value=True),
         record_result=AsyncMock(return_value=[]),
         mark_stale=AsyncMock(),

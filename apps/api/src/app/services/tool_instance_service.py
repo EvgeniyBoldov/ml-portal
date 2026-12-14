@@ -12,6 +12,7 @@ Behavior checks should prefer explicit bindings (for example collection binding 
 from typing import List, Optional, Dict, Any, Tuple
 from uuid import UUID
 from datetime import datetime, timezone
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import (
@@ -23,12 +24,15 @@ from app.core.exceptions import (
 from app.core.logging import get_logger
 from app.models.tool_instance import ConnectorType, ToolInstance, InstancePlacement, InstanceKind
 from app.models.collection import Collection
+from app.models.model_registry import Model, ModelType
+from app.repositories.long_memory_config_repository import LongMemoryConfigRepository
 from app.repositories.tool_instance_repository import ToolInstanceRepository
 from app.services.collection_linking import resolve_bound_collection_by_instance_id
 from app.services.connector_templates import (
     normalize_data_connector_subtype,
     validate_connector_config,
 )
+from app.services.rag_encoder_cutover import lock_encoder_changes, protect_indexed_encoder
 from app.services.tool_instance.types import HealthCheckResult, RescanResult
 from app.services.tool_instance.validation import ToolInstanceValidationService
 from app.services.tool_instance.local_manager import ToolInstanceLocalManager
@@ -384,6 +388,16 @@ class ToolInstanceService:
             url=next_url if instance.placement == InstancePlacement.REMOTE.value else "",
             config=normalized_config,
         )
+
+        if instance.connector_type == ConnectorType.MODEL and next_url != instance.url:
+            await lock_encoder_changes(self.session)
+            models = await self.session.scalars(select(Model).where(
+                Model.instance_id == instance.id, Model.type == ModelType.EMBEDDING,
+                Model.deleted_at.is_(None), or_(Model.base_url.is_(None), Model.base_url == ""),
+            ))
+            for model in models:
+                await protect_indexed_encoder(self.session, model.alias)
+                await LongMemoryConfigRepository(self.session).protect_encoder(model.id)
 
         if name is not None:
             instance.name = name

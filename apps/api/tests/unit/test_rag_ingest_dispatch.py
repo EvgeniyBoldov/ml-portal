@@ -101,6 +101,7 @@ def make_stage_command(run, **over):
         payload={"canonical_key": "k"},
         status="pending",
         attempts=0,
+        deliveries=0,
         celery_task_id=None,
         last_error=None,
         available_at=datetime.now(timezone.utc),
@@ -247,7 +248,7 @@ class TestDispatchOutbox:
 
     def test_dispatches_embed_resume_stage_and_keeps_source_id(self, monkeypatch):
         session = FakeSession()
-        run = make_run(resume_stage="embed")
+        run = make_run(resume_stage="embed", target_models=["m-1", "m-2"])
         outbox = SimpleNamespace(
             run_id=run.id, payload={"model_alias": "m-1", "source_id": "pre-set"},
             status="pending", attempts=0, celery_task_id=None, dispatched_at=None,
@@ -273,7 +274,7 @@ class TestDispatchOutbox:
 
         dispatch_mod.dispatch_rag_ingest_outbox.run(str(uuid.uuid4()))
 
-        assert created[0].stage_key == "embed.m-1"
+        assert [command.stage_key for command in created] == ["embed.m-1", "embed.m-2"]
         # setdefault must not overwrite an existing source_id
         assert created[0].payload["source_id"] == "pre-set"
         assert run.started_at is not None
@@ -444,6 +445,26 @@ class TestDispatchStageOutbox:
         assert command.attempts == 1
         assert command.last_error is None
         assert command.dispatched_at is not None
+        session.commit.assert_awaited_once()
+
+    def test_recovery_preserves_cancellation_from_older_api(self, monkeypatch):
+        run, command = self._run_and_command(status="dispatched", stage_key="index.old")
+        session = self._queue(monkeypatch, run, make_document(run), command)
+        session.queue_select(RAGIngestStageOutbox, [(command, SimpleNamespace(status="processing"))])
+        cancel = AsyncMock()
+        manager = SimpleNamespace(
+            _split_stage_name=lambda _: ("index", "old"),
+            _cancel_stage_commands=cancel,
+            status_repo=SimpleNamespace(get_node=AsyncMock(return_value=SimpleNamespace(status="cancelled"))),
+        )
+        monkeypatch.setattr(dispatch_mod, "RAGStatusManager", lambda *_: manager)
+        publish = Mock()
+        monkeypatch.setattr("app.workers.tasks_rag_ingest.index_model.apply_async", publish)
+
+        assert dispatch_mod.dispatch_rag_ingest_stage_outbox.run(str(command.id)) is None
+
+        cancel.assert_awaited_once_with(run.doc_id, run.generation, "index.old")
+        publish.assert_not_called()
         session.commit.assert_awaited_once()
 
     def test_missing_status_node_skips_flush(self, monkeypatch):

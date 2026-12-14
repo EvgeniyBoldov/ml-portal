@@ -16,7 +16,8 @@ from app.core.logging import get_logger
 from app.repositories.factory import AsyncRepositoryFactory
 from app.schemas.common import DocumentStatus, Step
 from app.schemas.rag import IngestRequest, IngestResponse, IngestProgress
-from app.services.document_artifacts import get_document_artifact_key
+from app.services.document_artifacts import get_document_artifact_key, normalize_document_source_meta
+from app.services.rag_encoder_cutover import lock_encoder_changes
 from app.services.rag_ingest_run_service import RAGIngestRunService
 from app.services.rag_status_manager import RAGStatusManager, StageStatus
 
@@ -80,6 +81,7 @@ class RAGIngestService:
                 progress=await self._get_progress(request.document_id),
             )
 
+        await lock_encoder_changes(self.session, shared=True)
         target_models = await self.status_manager._get_target_models(request.document_id)
         if not target_models:
             raise ValueError("No embedding models configured for this document tenant")
@@ -107,6 +109,7 @@ class RAGIngestService:
         if not document:
             raise ValueError(f"Document {document_id} not found")
 
+        await lock_encoder_changes(self.session, shared=True)
         if step == Step.EXTRACT:
             target_models = await self.status_manager._get_target_models(document_id)
             if not target_models:
@@ -147,9 +150,43 @@ class RAGIngestService:
 
     # ── reindex ──────────────────────────────────────────
 
+    async def retry_index(self, document_id: UUID, model_alias: str) -> Dict[str, Any]:
+        """Resume from a versioned embedding artifact when it matches the current input."""
+        from app.adapters.s3_client import s3_manager
+        from app.core.config import get_settings
+        from app.services.vector_index_service import VectorIndexService
+
+        await lock_encoder_changes(self.session, shared=True)
+        source = await self.source_repo.get_by_id(document_id)
+        meta = normalize_document_source_meta(source.meta if source else None)
+        artifact = (meta.get("embedding_artifacts") or {}).get(model_alias)
+        chunks_key = get_document_artifact_key(meta, "chunks")
+        if not isinstance(artifact, dict) or not chunks_key or artifact.get("chunks_key") != chunks_key:
+            return await self.reindex_document(document_id, model_alias)
+        embeddings_key = artifact.get("key")
+        target = await VectorIndexService(self.session).resolve("embedding", model_alias)
+        if (not embeddings_key or artifact.get("embedding_fingerprint") != target.fingerprint
+                or not await s3_manager.object_exists(get_settings().S3_BUCKET_RAG, embeddings_key)):
+            return await self.reindex_document(document_id, model_alias)
+
+        await self.status_manager.retry_stage(document_id, f"index.{model_alias}")
+        run = await self._runs.create(
+            document_id, trigger="retry", target_models=[model_alias], resume_stage="index",
+            payload={"source_id": str(document_id), "model_alias": model_alias, "embeddings_key": embeddings_key},
+        )
+        return {"document_id": str(document_id), "model_alias": model_alias,
+                "task_id": await self._commit_and_dispatch(run.id), "status": "reindex_started"}
+
     async def reindex_document(self, document_id: UUID, model_alias: str) -> Dict[str, Any]:
-        """Reindex document with a (possibly new) embedding model."""
-        logger.info(f"Reindexing document {document_id} with model {model_alias}")
+        """Reindex a single model, preserving the response used by existing callers."""
+        result = await self.reindex_document_models(document_id, [model_alias])
+        return {**result, "model_alias": model_alias} if result["status"] == "reindex_started" else result
+
+    async def reindex_document_models(self, document_id: UUID, model_aliases: list[str]) -> Dict[str, Any]:
+        """Run all requested embedding models in one document generation."""
+        model_aliases = list(dict.fromkeys(model_aliases))
+        if not model_aliases:
+            raise ValueError("At least one embedding model is required")
 
         document = await self.rag_repo.get_by_id(self.repo_factory.tenant_id, document_id)
         if not document:
@@ -164,30 +201,31 @@ class RAGIngestService:
             logger.warning(f"No chunks_key found for {document_id}, falling back to full ingest")
             return await self.retry_failed(document_id, Step.EXTRACT)
 
-        await self.status_manager.transition_stage(
-            doc_id=document_id,
-            stage=f"embed.{model_alias}",
-            new_status=StageStatus.QUEUED,
-        )
-        await self.status_manager._reset_stage_if_needed(
-            document_id,
-            f"index.{model_alias}",
-            StageStatus.PENDING,
-            force=True,
-        )
+        await lock_encoder_changes(self.session, shared=True)
+        for model_alias in model_aliases:
+            await self.status_manager.transition_stage(
+                doc_id=document_id,
+                stage=f"embed.{model_alias}",
+                new_status=StageStatus.QUEUED,
+            )
+            await self.status_manager._reset_stage_if_needed(
+                document_id,
+                f"index.{model_alias}",
+                StageStatus.PENDING,
+                force=True,
+            )
         await self.status_manager._update_aggregate_status(document_id)
         run = await self._runs.create(
             document_id,
             trigger="reindex",
-            target_models=[model_alias],
+            target_models=model_aliases,
             resume_stage="embed",
-            payload={"model_alias": model_alias, "chunks_key": chunks_key},
+            payload={"chunks_key": chunks_key},
         )
         task_id = await self._commit_and_dispatch(run.id)
 
         return {
             "document_id": str(document_id),
-            "model_alias": model_alias,
             "task_id": task_id,
             "status": "reindex_started",
         }

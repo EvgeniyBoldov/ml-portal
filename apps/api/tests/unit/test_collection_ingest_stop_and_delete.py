@@ -13,7 +13,7 @@ from app.api.v1.routers.collections import stream_lifecycle as lifecycle_router
 @pytest.fixture(autouse=True)
 def memory_cleanup(monkeypatch):
     cleanup = AsyncMock()
-    monkeypatch.setattr(documents_router, "_cleanup_document_vectors", AsyncMock())
+    monkeypatch.setattr(documents_router, "enqueue_artifact_cleanup", AsyncMock(return_value=None))
     monkeypatch.setattr(documents_router.LongMemoryDocumentService, "enqueue", cleanup)
     # These unit tests target stop/delete mechanics; the production routes now
     # apply ACL guards (_require_collection_editor from upload_shared and the
@@ -125,14 +125,10 @@ async def test_delete_documents_stops_ingest_before_delete(monkeypatch, memory_c
     )
     fake_doc = SimpleNamespace(id=doc_id)
 
-    execute_results = [
-        SimpleNamespace(),  # delete table row
-        SimpleNamespace(),  # delete rag status
-        SimpleNamespace(),  # delete membership row
-        _scalar_result(fake_doc),  # doc_q
-    ]
     fake_session = AsyncMock()
-    fake_session.execute = AsyncMock(side_effect=execute_results)
+    fake_session.begin_nested = MagicMock(return_value=AsyncMock())
+    fake_session.scalar.return_value = fake_doc
+    documents_router.enqueue_artifact_cleanup.return_value = fake_source
 
     fake_status_manager = MagicMock()
     fake_status_manager.stop_ingest = AsyncMock(
@@ -143,10 +139,6 @@ async def test_delete_documents_stops_ingest_before_delete(monkeypatch, memory_c
     revoke_mock = MagicMock()
     fake_celery_app = SimpleNamespace(control=SimpleNamespace(revoke=revoke_mock))
     monkeypatch.setattr("app.celery_app.app", fake_celery_app)
-
-    monkeypatch.setattr(documents_router.s3_manager, "delete_object", AsyncMock())
-    monkeypatch.setattr(documents_router.s3_manager, "delete_folder", AsyncMock())
-    monkeypatch.setattr(documents_router, "_cleanup_document_vectors", AsyncMock())
 
     fake_collection_service = MagicMock()
     fake_collection_service.sync_collection_status = AsyncMock(return_value=None)
@@ -163,7 +155,9 @@ async def test_delete_documents_stops_ingest_before_delete(monkeypatch, memory_c
     memory_cleanup.assert_awaited()
     fake_status_manager.stop_ingest.assert_awaited_once_with(doc_id)
     revoke_mock.assert_called_once_with("task-del-1", terminate=True, signal="SIGTERM")
-    documents_router._cleanup_document_vectors.assert_awaited_once_with(fake_collection, fake_session, doc_id)
+    documents_router.enqueue_artifact_cleanup.assert_awaited_once_with(
+        fake_session, fake_doc, collection_base=fake_collection.qdrant_collection_name,
+    )
     assert result["skipped_foreign"] == []
     assert result["failed"] == []
 
@@ -247,12 +241,8 @@ async def test_delete_documents_deletes_orphan_without_source(monkeypatch):
 
     doc_row = SimpleNamespace(id=doc_id, tenant_id=tenant_id)
     fake_session = AsyncMock()
-    fake_session.execute = AsyncMock(side_effect=[
-        _scalar_result(doc_row),  # orphan fallback by tenant+id
-        SimpleNamespace(),  # delete rag status
-        SimpleNamespace(),  # delete membership row
-        _scalar_result(doc_row),  # doc_q
-    ])
+    fake_session.begin_nested = MagicMock(return_value=AsyncMock())
+    fake_session.scalar.return_value = doc_row
 
     fake_status_manager = MagicMock()
     fake_status_manager.stop_ingest = AsyncMock(return_value={"stopped_stages": [], "task_ids": []})

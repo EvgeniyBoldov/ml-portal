@@ -30,10 +30,15 @@ class HippoRAGService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def _models(self) -> dict[str, Any]:
+    async def _models(self, *, model_id: UUID | None = None, alias: str | None = None) -> dict[str, Any]:
         llm = await RegistryLLMConnectionResolver().resolve(None)
+        selected = Model.use_for_long_memory.is_(True)
+        if model_id is not None:
+            selected = Model.id == model_id
+        elif alias is not None:
+            selected = Model.alias == alias
         model = await self.session.scalar(select(Model).where(
-            Model.type == ModelType.EMBEDDING, Model.use_for_long_memory.is_(True),
+            Model.type == ModelType.EMBEDDING, selected,
             Model.enabled.is_(True), Model.status == ModelStatus.AVAILABLE,
             Model.deleted_at.is_(None),
         ).order_by(Model.created_at.asc()).limit(1))
@@ -59,45 +64,64 @@ class HippoRAGService:
                 "qwen": "qwen" in llm.provider_model_name.casefold(),
                 "identity": hashlib.sha256(json.dumps(identity, sort_keys=True, default=str).encode()).hexdigest()}
 
+    async def _corpus_models(self) -> dict[str, Any]:
+        settings = get_settings()
+        async with httpx.AsyncClient(timeout=5) as client:
+            response = await client.get(f"{settings.HIPPO_WORKER_URL.rstrip('/')}/portal/corpus/encoder")
+            response.raise_for_status()
+        alias = response.json().get("alias")
+        return await self._models(alias=alias) if alias else await self._models()
+
     async def _call(self, operation: str, payload: dict[str, Any], *, models: dict[str, Any] | None = None,
                     on_progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None) -> dict[str, Any]:
         settings = get_settings()
         models = models if models is not None else await self._models()
-        # The worker receives a short-lived capability, never registry credentials.
+        document_command = operation.startswith("documents/")
+        durable = document_command or operation == "corpus/reindex"
+        # A durable command can outlive the HTTP caller and its Celery attempt.
         token = secrets.token_urlsafe(32)
         key = f"hipporag:capability:{hashlib.sha256(token.encode()).hexdigest()}"
         # Celery uses asyncio.run per task; a pooled global Redis client would
         # remain bound to the previous task's closed event loop.
         redis = Redis.from_url(settings.REDIS_URL, decode_responses=True)
+        revoke = not durable
+        budget = settings.HIPPO_TIMEOUT_SECONDS
         try:
-            await redis.set(key, json.dumps(models), ex=settings.HIPPO_TIMEOUT_SECONDS + 60)
+            await redis.set(key, json.dumps(models), ex=budget * (2 if durable else 1) + 60)
             async with httpx.AsyncClient(timeout=settings.HIPPO_TIMEOUT_SECONDS) as client:
                 result = await client.post(f"{settings.HIPPO_WORKER_URL.rstrip('/')}/portal/{operation}", json={
                     **payload, "models": {**models, "callback_url": settings.HIPPO_CALLBACK_URL, "token": token},
                 })
                 result.raise_for_status()
                 data = result.json()
-                if operation.startswith("documents/") and data.get("operation_id"):
-                    deadline = monotonic() + settings.HIPPO_TIMEOUT_SECONDS
+                if document_command and data.get("operation_id"):
+                    deadline = monotonic() + budget
+                    running = False
                     while True:
                         if on_progress:
                             await on_progress(data)
-                        if data["status"] == "completed":
+                        status = data["status"]
+                        if status in {"completed", "cancelled", "failed"}:
+                            revoke = True
+                            if status == "failed":
+                                raise RuntimeError(data.get("error") or "LongMemory operation failed")
                             return data
-                        if data["status"] == "cancelled":
-                            return data
-                        if data["status"] == "failed":
-                            raise RuntimeError(data.get("error") or "LongMemory operation failed")
+                        if status == "running" and not running:
+                            running = True
+                            deadline = monotonic() + budget
                         if monotonic() >= deadline:
-                            raise TimeoutError("LongMemory operation did not finish within its time budget")
+                            stage = "execution" if running else "queue"
+                            raise TimeoutError(f"LongMemory operation exceeded its {stage} budget")
                         await asyncio.sleep(settings.HIPPO_PROGRESS_POLL_SECONDS)
                         response = await client.get(f"{settings.HIPPO_WORKER_URL.rstrip('/')}/portal/operations/{data['operation_id']}")
                         response.raise_for_status()
                         data = response.json()
+                revoke = True
                 return data
         finally:
             try:
-                await redis.delete(key)
+                if revoke:
+                    await redis.delete(key)
             finally:
                 await redis.aclose()
 
@@ -112,7 +136,8 @@ class HippoRAGService:
                                  action: str, document: dict[str, Any] | None = None,
                                  on_progress: Callable[[dict[str, Any]], Awaitable[None]] | None = None) -> dict[str, Any]:
         return await self._call(f"documents/{action}", {"operation_id": str(operation_id),
-            "document_id": str(document_id), "generation": generation, "document": document}, on_progress=on_progress)
+            "document_id": str(document_id), "generation": generation, "document": document},
+            models=await self._corpus_models(), on_progress=on_progress)
 
     async def corpus_statistics(self) -> dict[str, Any]:
         settings = get_settings()
@@ -141,7 +166,10 @@ class HippoRAGService:
             return response.json()
 
 
-    async def reindex_embeddings(self) -> dict[str, Any]:
+    async def reindex_embeddings(self, *, model_id: UUID | None = None) -> dict[str, Any]:
+        if model_id is not None:
+            # Keep the worker's current corpus roster during an encoder-only rebuild.
+            return await self._call("corpus/reindex", {}, models=await self._models(model_id=model_id))
         from app.models.rag import RAGDocument
         from app.models.rag_ingest import Source
         from app.models.memory_scope import DocumentMemoryScope, MemoryScope
@@ -172,22 +200,37 @@ class HippoRAGService:
                     "error": "Не удалось выполнить поиск в этом скоупе"}
 
         try:
-            models = await self._models()
+            models = await self._corpus_models()
         except Exception:
             logger.exception("HippoRAG search model configuration is unavailable")
             return {"backend": "hipporag", "groups": [failed(key) for key in keys], "group_count": len(keys)}
 
-        async def search_scope(scope_slug: str) -> dict[str, Any]:
+        async def search_scope(scope_slug: str) -> dict[str, Any] | None:
             try:
                 result = await self._call("corpus/search", {
                     "query": query, "top_k": limit, "scope_slug": scope_slug,
                 }, models=models)
                 return {**result, "scope_slug": scope_slug, "status": "completed", "success": True}
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code == 409:
+                    return None
+                logger.exception("HippoRAG scope search failed scope=%s", scope_slug)
+                return failed(scope_slug)
             except Exception:
                 logger.exception("HippoRAG scope search failed scope=%s", scope_slug)
                 return failed(scope_slug)
 
         groups = await asyncio.gather(*(search_scope(key) for key in keys))
+        stale = [i for i, group in enumerate(groups) if group is None]
+        if stale:
+            try:
+                models = await self._corpus_models()
+                replacements = await asyncio.gather(*(search_scope(keys[i]) for i in stale))
+            except Exception:
+                logger.exception("HippoRAG encoder could not be resolved after publication changed")
+                replacements = [None] * len(stale)
+            for i, replacement in zip(stale, replacements):
+                groups[i] = replacement or failed(keys[i])
         return {"backend": "hipporag", "groups": groups, "group_count": len(groups)}
 
     async def index_items(self, item_ids: list[UUID] | None = None) -> int:

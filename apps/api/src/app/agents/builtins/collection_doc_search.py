@@ -11,11 +11,14 @@ import asyncio
 import uuid
 from typing import Any, ClassVar, Dict, List, Optional
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.agents.context import ToolContext, ToolResult
 from app.agents.handlers.versioned_tool import VersionedTool, register_tool, tool_version
 from app.core.logging import get_logger
 from app.services.chat_artifact_reference_service import ArtifactTarget, ChatArtifactReferenceService
+from app.services.rag_index_publication import visible_index_hits
+from app.models.rag import DocumentStatus, RAGDocument
 from app.models.rag_ingest import DocumentCollectionMembership
 
 logger = get_logger(__name__)
@@ -59,6 +62,7 @@ _OUTPUT_SCHEMA_V1 = {
                     "source_name": {"type": "string"},
                     "score": {"type": "number"},
                     "page": {"type": "integer"},
+                    "locations": {"type": "array", "items": {"type": "object"}},
                     "artifact_id": {"type": ["string", "null"]},
                     "artifact": {"type": ["object", "null"], "description": "Normalized, content-free artifact passport"},
                     "metadata": {"type": "object"},
@@ -66,6 +70,7 @@ _OUTPUT_SCHEMA_V1 = {
             },
         },
         "total": {"type": "integer"},
+        "partial": {"type": "boolean", "description": "Some targets were unavailable or candidate filtering exhausted the search budget"},
         "collection": {"type": "string"},
         "applied_filters": {"type": "object"},
     },
@@ -210,44 +215,79 @@ class CollectionDocSearchTool(VersionedTool):
                 from app.services.vector_index_service import VectorIndexService, VectorIndexTarget
                 indexes = VectorIndexService(session)
                 search_targets: list[tuple[VectorIndexTarget, str, dict | None]] = []
-                for target in await indexes.resolve_many(collection.qdrant_collection_name, target_models):
-                    for name, compatibility_filter in await indexes.search_targets(collection.qdrant_collection_name, target, vector_store):
-                        search_targets.append((target, name, compatibility_filter))
+                partial = False
+                for alias in dict.fromkeys(target_models):
+                    try:
+                        target = await indexes.resolve(collection.qdrant_collection_name, alias)
+                        addresses = await indexes.search_targets(collection.qdrant_collection_name, target, vector_store)
+                    except SQLAlchemyError:
+                        raise
+                    except Exception as exc:
+                        log.warning("Document index unavailable", alias=alias, error_type=type(exc).__name__)
+                        partial = True
+                        continue
+                    partial = partial or not addresses
+                    search_targets.extend((target, name, compatibility_filter) for name, compatibility_filter in addresses)
                 if not search_targets:
                     return ToolResult.fail("Selected embedding indexes are not ready; reindex this collection.", logs=log.entries_dict())
 
                 # 3. Search in all target Qdrant collections with payload-level prefilter
                 qdrant_prefilter = self._build_qdrant_prefilter(filters) if filters else None
-                results: list[dict[str, Any]] = []
+                candidate_groups: list[tuple[str, str, dict]] = []
+                queried = False
                 query_vectors: dict[str, list[float]] = {}
                 for target, candidate_name, compatibility_filter in search_targets:
                     model_alias = target.model_alias
                     from app.services.bounded_embeddings import embed_texts_bounded
-                    embedding_service = target.embedding_service
-                    model_info = await asyncio.to_thread(embedding_service.get_model_info)
-                    log.info(
-                        "Embedding model resolved",
-                        alias=model_alias,
-                        provider=model_info.provider if hasattr(model_info, "provider") else "unknown",
-                        dimensions=model_info.dimensions if hasattr(model_info, "dimensions") else None,
-                        qdrant_collection_name=candidate_name,
-                    )
-                    if target.fingerprint not in query_vectors:
-                        vectors = await asyncio.to_thread(embed_texts_bounded, embedding_service, [query])
-                        query_vectors[target.fingerprint] = vectors[0]
-                    query_embedding = [query_vectors[target.fingerprint]]
-                    log.info("Query embedded", embedding_dim=len(query_embedding[0]), model_alias=model_alias)
-                    model_results = await vector_store.search(
-                        collection=candidate_name,
-                        query=query_embedding[0],
-                        top_k=k * 4,
-                        filter=indexes.merge_filters(qdrant_prefilter, compatibility_filter),
-                    )
+                    try:
+                        if target.fingerprint not in query_vectors:
+                            vectors = await asyncio.to_thread(embed_texts_bounded, target.embedding_service, [query])
+                            query_vectors[target.fingerprint] = vectors[0]
+                    except Exception as exc:
+                        log.warning("Document query embedding failed", alias=model_alias, error_type=type(exc).__name__)
+                        partial = True
+                        continue
+                    excluded_ids = set()
+                    candidate_filter = indexes.merge_filters(qdrant_prefilter, compatibility_filter)
+                    model_results = []
+                    for _ in range(4):
+                        try:
+                            candidates = await vector_store.search(
+                                collection=candidate_name,
+                                query=query_vectors[target.fingerprint],
+                                top_k=k * 4,
+                                filter=candidate_filter,
+                                excluded_point_ids=list(excluded_ids),
+                            )
+                        except Exception as exc:
+                            log.warning("Document vector search failed", alias=model_alias,
+                                        collection=candidate_name, error_type=type(exc).__name__)
+                            partial = True
+                            break
+                        queried = True
+                        model_results = await visible_index_hits(
+                            session, [(candidate_name, target.collection_name, hit) for hit in candidates],
+                        )
+                        visible_ids = {hit["id"] for hit in model_results}
+                        rejected = {hit["id"] for hit in candidates} - visible_ids
+                        if len(candidates) < k * 4 or not rejected:
+                            break
+                        if rejected <= excluded_ids:
+                            partial = True
+                            break
+                        excluded_ids.update(rejected)
+                    else:
+                        partial = True
+
                     for hit in model_results:
                         payload = hit.setdefault("payload", {})
                         payload.setdefault("embed_model_alias", model_alias)
                         payload.setdefault("qdrant_collection_name", candidate_name)
-                    results.extend(model_results)
+                    candidate_groups.extend((candidate_name, target.collection_name, hit) for hit in model_results)
+                if not queried:
+                    return ToolResult.fail("Document search could not query any selected index.", logs=log.entries_dict())
+                results = await visible_index_hits(session, candidate_groups)
+                partial = partial or len(results) != len(candidate_groups)
                 log.info(
                     "Qdrant search completed",
                     qdrant_collection_name=collection.qdrant_collection_name,
@@ -256,10 +296,39 @@ class CollectionDocSearchTool(VersionedTool):
                     filters_applied=bool(filters),
                 )
 
+                candidate_ids = set()
+                candidates = []
+                for hit in results:
+                    payload = hit["payload"]
+                    try:
+                        source_id = uuid.UUID(str(payload.get("source_id")))
+                    except ValueError:
+                        continue
+                    candidate_ids.add(source_id)
+                    payload["source_id"] = str(source_id)
+                    candidates.append(hit)
+
+                membership_map = {}
+                if candidate_ids:
+                    memberships = await session.scalars(
+                        select(DocumentCollectionMembership)
+                        .join(RAGDocument, RAGDocument.id == DocumentCollectionMembership.source_id)
+                        .where(
+                            DocumentCollectionMembership.collection_id == collection.id,
+                            DocumentCollectionMembership.source_id.in_(candidate_ids),
+                            RAGDocument.status != DocumentStatus.ARCHIVED.value,
+                        )
+                    )
+                    membership_map = {str(item.source_id): item for item in memberships.all()}
+
+                # The collection's current membership governs visibility even
+                # when Qdrant still holds points for old memberships.
+                results = [hit for hit in candidates if hit["payload"]["source_id"] in membership_map]
                 if not results:
                     log.info("No results found")
                     return ToolResult.ok(
-                        data={"hits": [], "total": 0, "collection": collection.slug, "applied_filters": filters or {}},
+                        data={"hits": [], "total": 0, "collection": collection.slug, "applied_filters": filters or {},
+                              **({"partial": True} if partial else {})},
                         delivery="direct",
                         logs=log.entries_dict(),
                     )
@@ -296,22 +365,12 @@ class CollectionDocSearchTool(VersionedTool):
                     {h["payload"].get("source_id") for h in sorted_hits if h.get("payload", {}).get("source_id")}
                 )
                 source_names = await self._get_source_names(session, source_ids)
-                membership_map: dict[str, Any] = {}
-                if source_ids and ctx.chat_id:
-                    membership_rows = (
-                        await session.execute(
-                            select(DocumentCollectionMembership).where(
-                                DocumentCollectionMembership.collection_id == collection.id,
-                                DocumentCollectionMembership.source_id.in_([uuid.UUID(sid) for sid in source_ids]),
-                            )
-                        )
-                    ).scalars().all()
-                    membership_map = {str(item.source_id): item for item in membership_rows}
-
-                # 8. Enrich with collection metadata from dynamic table
-                row_ids = list(
-                    {h["payload"].get("row_id") for h in sorted_hits if h.get("payload", {}).get("row_id")}
-                )
+                # Read collection metadata through the current membership.
+                row_ids = list({
+                    str(membership.collection_row_id)
+                    for source_id in source_ids
+                    if (membership := membership_map[source_id]).collection_row_id is not None
+                })
                 row_meta = await self._get_row_metadata(session, collection, row_ids)
 
                 # 9. Format response
@@ -320,7 +379,8 @@ class CollectionDocSearchTool(VersionedTool):
                 for hit in sorted_hits:
                     payload = hit.get("payload", {})
                     source_id = payload.get("source_id", "")
-                    row_id = payload.get("row_id")
+                    membership = membership_map[source_id]
+                    row_id = str(membership.collection_row_id) if membership.collection_row_id else None
 
                     text = payload.get("text", "").strip()
                     if len(text) > 500:
@@ -328,26 +388,22 @@ class CollectionDocSearchTool(VersionedTool):
 
                     source_name = source_names.get(source_id, "Без названия")
                     meta = row_meta.get(row_id, {}) if row_id else {}
-                    membership = membership_map.get(str(source_id))
-                    artifact_id = None
-                    artifact = None
-                    if membership and ctx.chat_id:
-                        artifact_service = ChatArtifactReferenceService(session)
-                        reference = await artifact_service.register(
-                            chat_id=ctx.chat_id,
-                            owner_id=ctx.user_id,
-                            target=ArtifactTarget(
-                                kind="collection_document",
-                                target_id=str(membership.id),
-                                collection_id=collection.id,
-                                display_name=source_name,
-                                metadata={"status": "ready", "description": source_name},
-                                source_id=str(source_id),
-                                source_type="rag_document",
-                            ),
-                        )
-                        artifact_id = str(reference.id)
-                        artifact = artifact_service.manifest(reference)
+                    artifact_service = ChatArtifactReferenceService(session)
+                    reference = await artifact_service.register(
+                        chat_id=ctx.chat_id,
+                        owner_id=ctx.user_id,
+                        target=ArtifactTarget(
+                            kind="collection_document",
+                            target_id=str(membership.id),
+                            collection_id=collection.id,
+                            display_name=source_name,
+                            metadata={"status": "ready", "description": source_name},
+                            source_id=source_id,
+                            source_type="rag_document",
+                        ),
+                    )
+                    artifact_id = str(reference.id)
+                    artifact = artifact_service.manifest(reference)
 
                     hit_entry = {
                         "text": text,
@@ -360,6 +416,9 @@ class CollectionDocSearchTool(VersionedTool):
                     if meta:
                         hit_entry["metadata"] = meta
 
+                    if payload.get("locations"):
+                        hit_entry["locations"] = payload["locations"]
+
                     hits.append(hit_entry)
 
                     sources.append({
@@ -369,6 +428,7 @@ class CollectionDocSearchTool(VersionedTool):
                         "artifact_id": artifact_id,
                         "artifact": artifact,
                         "chunk_id": payload.get("chunk_id"),
+                        **({"locations": payload["locations"]} if payload.get("locations") else {}),
                         "text": text[:200],
                         "page": payload.get("page", 0),
                         "score": round(hit["score"], 3),
@@ -387,6 +447,7 @@ class CollectionDocSearchTool(VersionedTool):
                     data={
                         "hits": hits,
                         "total": len(hits),
+                        **({"partial": True} if partial else {}),
                         "collection": collection.slug,
                         "applied_filters": filters or {},
                     },
@@ -407,7 +468,6 @@ class CollectionDocSearchTool(VersionedTool):
         if not source_ids:
             return {}
         from sqlalchemy import select
-        from app.models.rag import RAGDocument
 
         result = await session.execute(
             select(RAGDocument.id, RAGDocument.name, RAGDocument.title, RAGDocument.filename).where(

@@ -5,9 +5,9 @@ from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Form, Query
+from fastapi import APIRouter, HTTPException, UploadFile, File, Depends, Form, Header, Query
 from sqlalchemy import String, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,13 +21,16 @@ from app.services.collection_service import CollectionService
 from app.services.collection_document_ingest_service import CollectionDocumentUploadService
 from app.services.document_artifacts import normalize_document_source_meta
 from app.services.memory_scope_catalog import resolve_memory_scopes
+from app.services.rag_artifact_cleanup import enqueue_artifact_cleanup
 from app.services.rag_ingest_service import RAGIngestService
 from app.services.rag_status_manager import RAGStatusManager
 from app.services.status_aggregator import calculate_aggregate_status
 from app.adapters.s3_client import s3_manager
 
+from app.services.document_upload_input import read_document_upload
+from app.services.rag_upload_idempotency import reserve_upload
 from .upload_shared import _resolve_collection, _require_collection_editor
-from .stream_shared import _resolve_document_membership, _stop_pipeline_and_revoke
+from .stream_shared import _resolve_document_membership, _safe_revoke
 from app.api.v1.routers.rag.content_access import require_document_content_access
 
 logger = get_logger(__name__)
@@ -103,26 +106,6 @@ async def remove_document_memory(collection_id: uuid.UUID, doc_id: uuid.UUID,
     return await _queue_document_memory(collection_id, doc_id, "delete", session, user)
 
 
-async def _cleanup_document_vectors(collection, session: AsyncSession, doc_id: uuid.UUID) -> None:
-    if not collection.qdrant_collection_name:
-        return
-    try:
-        from app.adapters.impl.qdrant import QdrantVectorStore
-        from app.services.collection.vector_lifecycle import (
-            CollectionVectorLifecycleService,
-            build_model_scoped_qdrant_collections,
-        )
-
-        vector_store = QdrantVectorStore()
-        target_models = await CollectionVectorLifecycleService(session).resolve_target_vector_models(collection.tenant_id)
-        targets = build_model_scoped_qdrant_collections(collection.qdrant_collection_name, target_models)
-        for _, target_name in targets:
-            if await vector_store.collection_exists(target_name):
-                await vector_store.delete_by_filter(target_name, {"source_id": str(doc_id)})
-    except Exception as exc:
-        logger.warning(f"Vector cleanup failed for {doc_id} in {collection.qdrant_collection_name}: {exc}")
-
-
 @router.post("/{collection_id}/upload-document")
 async def upload_collection_document(
     collection_id: uuid.UUID,
@@ -138,6 +121,7 @@ async def upload_collection_document(
     auto_ingest: bool = Form(True),
     session: AsyncSession = Depends(db_uow),
     user: UserCtx = Depends(get_current_user),
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ):
     from app.schemas.rag import IngestRequest
     from app.services.rag_event_publisher import RAGEventPublisher
@@ -145,9 +129,7 @@ async def upload_collection_document(
     collection = await _resolve_collection(collection_id, session, user)
     await _require_collection_editor(session, user, collection)
     settings = get_settings()
-    file_content = await file.read(settings.UPLOAD_MAX_BYTES + 1)
-    if len(file_content) > settings.UPLOAD_MAX_BYTES:
-        raise HTTPException(413, f"Uploaded file exceeds max size of {settings.UPLOAD_MAX_BYTES} bytes")
+    file_content = await read_document_upload(file, settings.UPLOAD_MAX_BYTES)
 
     doc_tags = []
     if tags:
@@ -189,6 +171,16 @@ async def upload_collection_document(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    user_id = uuid.UUID(str(user.id))
+    receipt = await reserve_upload(session, idempotency_key, tenant_id=collection.tenant_id, user_id=user_id,
+        collection_id=collection_id, request={
+            "digest": file_content.digest, "filename": file.filename, "content_type": file.content_type,
+            "title": title, "source": source, "scope": scope, "tags": doc_tags, "meta_fields": extra_meta,
+            "memory_enabled": memory_enabled, "memory_scopes": selected_scopes or ["company"], "auto_ingest": auto_ingest,
+        })
+    if receipt is not None and receipt.response is not None:
+        return receipt.response
+
     redis = get_redis_client()
     event_publisher = RAGEventPublisher(redis) if redis else None
     repo_factory = AsyncRepositoryFactory(session, collection.tenant_id)
@@ -205,7 +197,7 @@ async def upload_collection_document(
             collection_id=collection_id,
             file_content=file_content,
             filename=file.filename or f"upload_{uuid.uuid4()}",
-            user_id=uuid.UUID(str(user.id)),
+            user_id=user_id,
             content_type=file.content_type,
             title=title,
             source=source,
@@ -216,6 +208,10 @@ async def upload_collection_document(
             project_keys=doc_project_keys,
             memory_scope_keys=doc_memory_scope_keys,
         )
+
+        if receipt is not None:
+            receipt.document_id = uuid.UUID(result["doc_id"])
+            receipt.response = result
 
         if auto_ingest:
             status_manager = RAGStatusManager(session, repo_factory, event_publisher)
@@ -442,7 +438,7 @@ async def delete_collection_documents(
 ):
     from sqlalchemy import delete as sa_delete, text
     from app.models.rag import RAGDocument
-    from app.models.rag_ingest import RAGStatus, Source, DocumentCollectionMembership
+    from app.models.rag_ingest import RAGStatus
 
     try:
         collection = await _resolve_collection(collection_id, session, user)
@@ -451,11 +447,11 @@ async def delete_collection_documents(
         if collection.collection_type != "document":
             raise HTTPException(status_code=400, detail="Not a document collection")
 
-        settings = get_settings()
         deleted_count = 0
         not_found_ids: list[str] = []
         skipped_foreign_ids: list[str] = []
         failed_ids: list[str] = []
+        task_ids: list[str] = []
 
         # Lock-taking document mutations must use the same stable order as
         # tenant reassignment, regardless of caller order. Canonical UUID text
@@ -502,91 +498,45 @@ async def delete_collection_documents(
                 collection_id=collection_id,
                 doc_id=did,
             )
-            source: Source | None = membership.source
-
             if membership.in_tenant and not membership.in_collection:
                 skipped_foreign_ids.append(str(did))
                 continue
 
-            if membership.in_tenant:
-                source = membership.source
-            else:
-                # Orphan mode: Source row missing. We still allow delete if the document
-                # belongs to this tenant; cleanup will fallback to tenant/doc prefix.
-                doc_row = (
-                    await session.execute(
+            try:
+                async with session.begin_nested():
+                    doc = await session.scalar(
                         select(RAGDocument).where(
                             RAGDocument.id == did,
                             RAGDocument.tenant_id == collection.tenant_id,
-                        )
+                        ).with_for_update()
                     )
-                ).scalar_one_or_none()
-                if not doc_row:
-                    not_found_ids.append(str(did))
-                    continue
+                    if doc is None:
+                        not_found_ids.append(str(did))
+                        continue
 
-            # Stop active ingest/index tasks before physical deletion.
-            try:
-                repo_factory = AsyncRepositoryFactory(session, collection.tenant_id)
-                status_manager = RAGStatusManager(session, repo_factory, event_publisher=None)
-                await _stop_pipeline_and_revoke(status_manager, did)
-            except Exception as exc:
-                logger.warning(f"Failed to stop ingest before delete for {did}: {exc}")
-
-            try:
-                meta = normalize_document_source_meta((source.meta or {}) if source else {})
-                original_key = meta.get("artifacts", {}).get("original", {}).get("key")
-                if original_key:
-                    try:
-                        await s3_manager.delete_object(settings.S3_BUCKET_RAG, original_key)
-                    except Exception as exc:
-                        logger.warning(f"S3 object delete failed for {original_key}: {exc}")
-
-                doc_prefix = f"{collection.tenant_id}/{did}"
-                try:
-                    await s3_manager.delete_folder(settings.S3_BUCKET_RAG, doc_prefix)
-                except Exception as exc:
-                    logger.warning(f"S3 folder delete failed for {doc_prefix}: {exc}")
-
-                await _cleanup_document_vectors(collection, session, did)
-
-                row_id = meta.get("collection", {}).get("row_id")
-                if row_id and collection.table_name:
-                    try:
+                    repo_factory = AsyncRepositoryFactory(session, collection.tenant_id)
+                    status_manager = RAGStatusManager(session, repo_factory, event_publisher=None)
+                    stopped = await status_manager.stop_ingest(did)
+                    source = await enqueue_artifact_cleanup(
+                        session, doc, collection_base=collection.qdrant_collection_name,
+                    )
+                    meta = normalize_document_source_meta((source.meta or {}) if source else {})
+                    row_id = meta.get("collection", {}).get("row_id")
+                    if row_id and collection.table_name:
                         await session.execute(
                             text(f"DELETE FROM {collection.table_name} WHERE id = :rid"),
                             {"rid": row_id},
                         )
-                    except Exception as exc:
-                        logger.warning(f"Row delete failed for {row_id}: {exc}")
-
-                existing_document = await session.get(RAGDocument, did)
-                if existing_document is not None:
                     await LongMemoryDocumentService(session).enqueue(did, "delete")
-                await session.execute(sa_delete(RAGStatus).where(RAGStatus.doc_id == did))
-                await session.execute(
-                    sa_delete(DocumentCollectionMembership).where(
-                        DocumentCollectionMembership.source_id == did,
-                        DocumentCollectionMembership.collection_id == collection_id,
-                    )
-                )
-                if source:
-                    await session.delete(source)
-
-                doc_q = select(RAGDocument).where(
-                    RAGDocument.id == did,
-                    RAGDocument.tenant_id == collection.tenant_id,
-                )
-                doc = (await session.execute(doc_q)).scalar_one_or_none()
-                if doc:
+                    await session.execute(sa_delete(RAGStatus).where(RAGStatus.doc_id == did))
+                    if source is not None:
+                        await session.delete(source)
                     await session.delete(doc)
-                    deleted_count += 1
-                else:
-                    not_found_ids.append(str(did))
-            except Exception as exc:
-                logger.error(f"Document delete failed for {did}: {exc}", exc_info=True)
+                task_ids.extend(stopped.get("task_ids", []))
+                deleted_count += 1
+            except Exception:
+                logger.exception("Document delete failed for %s", did)
                 failed_ids.append(str(did))
-                continue
 
         failed_ids.extend(invalid_ids)
 
@@ -602,6 +552,8 @@ async def delete_collection_documents(
             status_manager.schedule_collection_projection(collection_id)
 
         await session.commit()
+        for task_id in task_ids:
+            await _safe_revoke(task_id)
         return {
             "deleted": deleted_count,
             "collection_id": str(collection_id),
