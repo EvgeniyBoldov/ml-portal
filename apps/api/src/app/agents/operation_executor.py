@@ -25,6 +25,7 @@ from app.core.config import (
 )
 from app.core.http.tls import outbound_http_verify
 from app.services.mcp_credential_broker_service import MCPCredentialBrokerService
+from app.core import credential_trace
 from app.services.mcp_direct_auth import (
     MCP_CONNECTION_MODE_DIRECT,
     auth_header_secret_values,
@@ -508,6 +509,14 @@ class DirectOperationExecutor:
             credential_access.get("owner_type") or "-",
         )
         await self._notify_runtime_dispatch(ctx)
+        if target.mcp_connection_mode == MCP_CONNECTION_MODE_DIRECT and credential_trace.enabled():
+            credential_trace.trace(
+                "portal_mcp_post", request_id=request_id, method="tools/call",
+                provider_slug=target.provider_instance_slug, operation=target.operation_slug, tool=call.name,
+                argument_fields=sorted(call.arguments), target=_safe_url_origin(provider_url),
+                auth_headers=[(name.lower(), credential_trace.fingerprint(headers[name]))
+                              for name in call.auth_headers],
+            )
         response, attempts = await self._post_with_retry(
             # This is the first point after target resolution, credential
             # merging and MCP initialization where the business operation is
@@ -928,11 +937,22 @@ class DirectOperationExecutor:
                     )
 
         provider_slug = str(target.provider_instance_slug or "").strip()
-        if provider_slug:
-            overrides = ctx.extra.get("run_credential_overrides") or {}
-            override = overrides.get(provider_slug)
-            if override is not None:
-                headers.update(run_credential_headers(override.auth_type, override.payload))
+        overrides = ctx.extra.get("run_credential_overrides") or {}
+        override = overrides.get(provider_slug) if provider_slug else None
+        if credential_trace.enabled():
+            credential_trace.trace(
+                "portal_mcp_override_lookup", operation=target.operation_slug,
+                run_id=ctx.extra.get("run_id") or ctx.extra.get("runtime_run_id")
+                       or ctx.extra.get("runtime_root_run_id"),
+                call_id=ctx.extra.get("runtime_active_tool_call_id"),
+                provider_slug=provider_slug, data_instance_id=target.data_instance_id,
+                available_source_slugs=sorted(overrides), matched=override is not None,
+                static_header_names=sorted(headers),
+                credential=credential_trace.credential_fields(provider_slug, override.auth_type, override.payload)
+                           if override is not None else None,
+            )
+        if override is not None:
+            headers.update(run_credential_headers(override.auth_type, override.payload))
         return headers
 
     @staticmethod
@@ -1091,6 +1111,13 @@ class DirectOperationExecutor:
         if auth_headers:
             # Direct-mode providers require transport auth on initialize too.
             headers.update(auth_headers)
+        if auth_headers and credential_trace.enabled():
+            credential_trace.trace(
+                "portal_mcp_post", request_id=headers["x-portal-request-id"], method="initialize",
+                target=_safe_url_origin(provider_url),
+                auth_headers=[(name.lower(), credential_trace.fingerprint(headers[name]))
+                              for name in auth_headers],
+            )
         timeout = timeout_s or 30
         client = await self._get_client(provider_url, timeout)
         try:

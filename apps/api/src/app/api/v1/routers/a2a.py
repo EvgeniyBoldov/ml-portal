@@ -17,6 +17,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.deps import bearer_security, db_uow, get_bearer_user, get_llm_client
 from app.core.config import get_settings
+from app.core import credential_trace
 from app.core.exceptions import APIError, AgentNotFoundError, AppError, CryptoError
 from app.core.middleware import get_request_id
 from app.models.agent import AgentLaunchMode, agent_launch_modes
@@ -292,6 +293,7 @@ async def _resolve_task_credentials(
     wins over that user's own stored credentials for the matched source.
     """
     if not principal.raw_token:
+        credential_trace.trace("portal_a2a_credential_rejected", task_id=body.task_id, reason="missing_bearer")
         raise HTTPException(422, "Task credentials require a bearer token principal")
     validator = CredentialService(session)
     instance_repo = ToolInstanceRepository(session)
@@ -303,6 +305,10 @@ async def _resolve_task_credentials(
         seen.add(credential.source_slug)
         instance = await instance_repo.get_by_slug(credential.source_slug)
         if instance is None or not instance.is_active:
+            credential_trace.trace(
+                "portal_a2a_credential_rejected", task_id=body.task_id, source_slug=credential.source_slug,
+                reason="source_inactive" if instance is not None else "source_missing",
+            )
             raise HTTPException(422, f"Unknown source_slug {credential.source_slug!r}")
         try:
             payload = decrypt_run_credential(
@@ -311,10 +317,20 @@ async def _resolve_task_credentials(
                 blob=credential.token,
             )
         except CryptoError:
+            credential_trace.trace(
+                "portal_a2a_credential_rejected", task_id=body.task_id, source_slug=credential.source_slug,
+                reason="transit_decrypt_failed",
+            )
             raise HTTPException(
                 422,
                 "Task credential could not be decrypted for this task; "
                 "encrypt it with the request bearer token key for this task_id",
+            )
+        if credential_trace.enabled():
+            credential_trace.trace(
+                "portal_a2a_credential_decrypted", task_id=body.task_id,
+                instance_id=instance.id, direct_mcp=is_direct_mcp_provider(instance),
+                **credential_trace.credential_fields(credential.source_slug, credential.auth_type, payload),
             )
         try:
             validator.validate_credential_payload(credential.auth_type, payload)
@@ -427,6 +443,16 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
         raise HTTPException(422, "Direct agent tasks use polling")
     service = DurableRuntimeIntegrationService(session)
     key = a2a_task_key(principal.namespace, body.task_id)
+    if credential_trace.enabled():
+        credential_trace.trace(
+            "portal_a2a_post", request_id=request_id, task_id=body.task_id, a2a_key=key,
+            principal=principal.namespace, conversation_id=body.conversation_id, agent=body.agent,
+            a2a_bearer_fp=credential_trace.fingerprint(principal.raw_token),
+            data_fields=sorted(body.data), credentials=[{
+                "source_slug": item.source_slug, "auth_type": item.auth_type,
+                "blob_fp": credential_trace.fingerprint(item.token),
+            } for item in (body.credentials or [])],
+        )
     await service.runs.lock_admission_key(key)
     invocation = await ShadowInvocationRepository(session).by_a2a_key(key)
     if launch_slug is not None and interactive:
@@ -498,6 +524,14 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
         # short-lived tokens under the same admission key.
         await RunCredentialService(session).store(a2a_key=key, items=run_credentials)
     await session.commit()
+    if credential_trace.enabled():
+        credential_trace.trace(
+            "portal_a2a_committed", task_id=body.task_id, a2a_key=key, http_status=202,
+            target="planner" if admission is not None else "agent",
+            run_id=accepted.run_id if admission is not None else None,
+            credentials=[credential_trace.credential_fields(item.source_slug, item.auth_type, item.payload)
+                         for item in run_credentials],
+        )
     if admission is not None:
         logger.info("a2a_task_accepted task_id=%r run_id=%s connector=%s", body.task_id, accepted.run_id, principal.namespace)
     return AcceptedTask(task_id=body.task_id)

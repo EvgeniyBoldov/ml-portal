@@ -16,6 +16,7 @@ from app.services.chat_persistence_service import ChatPersistenceService
 from app.services.chat_turn_service import ChatTurnService
 from app.services.chat_turn_state import ChatTurnState, TurnPhase
 from app.services.run_credential_service import RunCredentialService
+from app.core import credential_trace
 from app.services.runtime_hitl_protocol_service import RuntimeHitlProtocolService
 from app.repositories.chat_context_repository import ChatContextRepository
 
@@ -313,6 +314,10 @@ class ChatTurnOrchestrator:
                 # memory only; never journaled or persisted with the turn.
                 overrides = await RunCredentialService(self.turn_service.session).load_overrides(
                     a2a_credential_key
+                )
+                credential_trace.trace(
+                    "portal_credentials_bound", a2a_key=a2a_credential_key, run_id=runtime_run_id,
+                    runtime="durable", source_slugs=sorted(overrides),
                 )
                 if overrides:
                     extra["run_credential_overrides"] = overrides

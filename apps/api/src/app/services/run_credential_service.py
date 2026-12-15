@@ -17,6 +17,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.contracts import OperationCredentialContext
+from app.core import credential_trace
 from app.core.crypto import get_crypto_service
 from app.core.logging import get_logger
 from app.models.run_credential import RunCredential
@@ -103,6 +104,15 @@ class RunCredentialService:
         if expired:
             await self.session.execute(delete(RunCredential).where(RunCredential.id.in_(expired)))
             await self.session.flush()
+        if credential_trace.enabled():
+            credential_trace.trace(
+                "portal_credentials_loaded", a2a_key=a2a_key, row_count=len(rows),
+                expired_count=len(expired), decrypt_failed_count=len(rows) - len(overrides) - len(expired),
+                credentials=[
+                    credential_trace.credential_fields(slug, value.auth_type, value.payload)
+                    for slug, value in overrides.items()
+                ],
+            )
         return overrides
 
     async def purge_expired(self) -> int:

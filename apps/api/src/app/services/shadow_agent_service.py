@@ -27,6 +27,7 @@ from app.schemas.shadow_agents import ShadowAgentRequest, ShadowAgentResponse
 from app.services.agent_service import AgentService
 from app.services.memory_scope_preferences_service import MemoryScopePreferencesService
 from app.services.run_credential_service import RunCredentialService
+from app.core import credential_trace
 from app.services.shadow_execution_guard_service import ShadowExecutionGuardService
 from app.services.runtime_execution_guard_service import RuntimeExecutionGuardError
 from app.runtime.memory.execution_context import memory_execution_context
@@ -101,6 +102,10 @@ class ShadowAgentService:
             # Transient A2A credentials, decrypted in-memory for this run only;
             # the runtime resolves them as overrides for matching source slugs.
             overrides = await RunCredentialService(self.session).load_overrides(a2a_key)
+            credential_trace.trace(
+                "portal_credentials_bound", a2a_key=a2a_key, run_id=run_id,
+                runtime="shadow", source_slugs=sorted(overrides),
+            )
             if overrides:
                 ctx.extra["run_credential_overrides"] = overrides
         ctx.extra["memory_search_scope_keys"] = scope_context.keys
