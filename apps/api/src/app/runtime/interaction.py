@@ -96,5 +96,6 @@ def require_interaction_allowed(ctx: Any, stage: str, agent_slug: str | None = N
     allowed = policy.get(stage, True)
     if isinstance(allowed, dict):
         allowed = allowed.get(agent_slug, allowed.get("default", True))
-    if allowed is False or (getattr(ctx, "extra", {}) or {}).get("shadow_execution"):
+    extra = getattr(ctx, "extra", {}) or {}
+    if allowed is False or (extra.get("shadow_execution") and not extra.get("a2a_direct_interactive")):
         raise ValueError(f"User interactions are disabled for {stage}")

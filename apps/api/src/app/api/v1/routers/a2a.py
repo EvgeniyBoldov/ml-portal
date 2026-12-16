@@ -439,7 +439,8 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
         request_id, body.task_id, principal.namespace, body.agent, "agent" if launch_slug else "planner", route_reason,
     )
     interactive = body.allow_confirmation or body.allow_input
-    if launch_slug is not None and not interactive and body.reply_to is not None:
+    direct_interactive = launch_slug is not None and interactive
+    if launch_slug is not None and body.reply_to is not None:
         raise HTTPException(422, "Direct agent tasks use polling")
     service = DurableRuntimeIntegrationService(session)
     key = a2a_task_key(principal.namespace, body.task_id)
@@ -455,23 +456,26 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
         )
     await service.runs.lock_admission_key(key)
     invocation = await ShadowInvocationRepository(session).by_a2a_key(key)
-    if launch_slug is not None and interactive:
-        if invocation is not None or await service.runs.get_run_by_admission_key(key) is not None:
-            raise HTTPException(409, "Task ID was already used with different content")
-        if body.allow_input:
-            raise APIError(
-                "input_unsupported_for_target",
-                "Direct A2A agent tasks do not support text input",
-                http_status=422,
-            )
-        raise APIError(
-            "confirmation_unsupported_for_target",
-            "Direct A2A agent tasks do not support confirmation",
-            http_status=422,
-        )
-    if launch_slug is None and invocation is not None:
+    if (launch_slug is None or direct_interactive) and invocation is not None:
         raise HTTPException(409, "Task ID was already used with another target")
-    admission = _validate_planner_task(body, principal, request_id) if launch_slug is None else None
+    direct_request = None
+    if direct_interactive:
+        if not get_settings().DURABLE_RUNTIME_ENABLED:
+            raise APIError("a2a_runtime_disabled", "Durable runtime admission is disabled", http_status=503)
+        direct_request = ShadowAgentRequest(agent=launch_slug, data=body.data, scope_keys=body.scope_keys)
+        admission = AdmitRunRequest(
+            event_id=body.task_id,
+            text="Direct A2A agent task",
+            address={
+                "integration_id": principal.namespace,
+                "workspace_id": principal.namespace,
+                "conversation_id": body.conversation_id,
+                "thread_id": body.task_id,
+                "source_message_id": body.task_id,
+            },
+        )
+    else:
+        admission = _validate_planner_task(body, principal, request_id) if launch_slug is None else None
     owner_id, tenant_id, on_behalf = await _execution_owner(
         session, principal, body.user, request_id, body.task_id,
     )
@@ -486,9 +490,11 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
         await _resolve_task_credentials(session, principal, body) if body.credentials else []
     )
     excluded = {"data", "scope_keys", "allow_confirmation", "allow_input"}
-    if admission is not None:
-        # The planner resolves its own agent. Explicit false flags have the same identity as absent flags.
+    if launch_slug is None:
         excluded.add("agent")
+    if direct_interactive:
+        # Credentials refresh independently of the idempotent invocation.
+        excluded.add("credentials")
     context = body.model_dump(mode="json", exclude=excluded)
     if body.allow_confirmation:
         context["allow_confirmation"] = True
@@ -512,9 +518,14 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
                 a2a_key=key, a2a_context=context,
             )
     else:
+        if direct_request is not None:
+            await ShadowAgentService(session, get_llm_client()).validate(
+                direct_request, user_id=owner_id, tenant_id=tenant_id, a2a=True,
+            )
         try:
             accepted = await service.admit(
                 admission, owner_user_id=owner_id, tenant_id=tenant_id, a2a_context=context,
+                direct_agent=direct_request.model_dump(mode="json", by_alias=True) if direct_request is not None else None,
             )
         except DurableRuntimeIntegrationConflict as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -527,7 +538,7 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
     if credential_trace.enabled():
         credential_trace.trace(
             "portal_a2a_committed", task_id=body.task_id, a2a_key=key, http_status=202,
-            target="planner" if admission is not None else "agent",
+            target="agent" if launch_slug is not None else "planner",
             run_id=accepted.run_id if admission is not None else None,
             credentials=[credential_trace.credential_fields(item.source_slug, item.auth_type, item.payload)
                          for item in run_credentials],

@@ -9,6 +9,8 @@ def result_payload(event: DurableRuntimeEvent) -> dict:
         "task_id": task["task_id"],
         "conversation_id": task["conversation_id"],
     }
+    if event.kind == "completed" and task.get("agent") and "direct_result" in event.payload:
+        return {**payload, "status": "succeeded", "result": event.payload["direct_result"]}
     content = event.payload.get("content")
     if event.kind == "completed" and isinstance(content, str) and content.strip():
         return {**payload, "status": "succeeded", "result": {"text": content}}

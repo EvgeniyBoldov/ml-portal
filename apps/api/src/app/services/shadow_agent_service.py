@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import dataclass, field
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError as PydanticValidationError
@@ -28,6 +29,7 @@ from app.services.agent_service import AgentService
 from app.services.memory_scope_preferences_service import MemoryScopePreferencesService
 from app.services.run_credential_service import RunCredentialService
 from app.core import credential_trace
+from app.services.durable_runtime_service import DurableRuntimeClaim
 from app.services.shadow_execution_guard_service import ShadowExecutionGuardService
 from app.services.runtime_execution_guard_service import RuntimeExecutionGuardError
 from app.runtime.memory.execution_context import memory_execution_context
@@ -41,6 +43,16 @@ from app.services.runtime_event_logger import (
 
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class DirectA2AExecution:
+    claim: DurableRuntimeClaim
+    chat_id: UUID
+    checkpoint: dict = field(default_factory=dict)
+    answers: list[dict] = field(default_factory=list)
+    confirmation_tokens: list[str] = field(default_factory=list)
+    confirmed_task_id: str | None = None
 
 
 class ShadowAgentService:
@@ -72,6 +84,7 @@ class ShadowAgentService:
         scopes: list[str], request_id: str,
         invocation_id: UUID | None = None, claim_id: UUID | None = None,
         a2a: bool = False, a2a_context: dict | None = None, a2a_key: str | None = None,
+        direct: DirectA2AExecution | None = None,
     ) -> ShadowAgentResponse:
         launch = {"a2a": True} if a2a else {}
         agent, version = await self.validate(request, user_id=user_id, tenant_id=tenant_id, **launch)
@@ -79,7 +92,7 @@ class ShadowAgentService:
         platform_config = await RuntimeConfigService(self.session).get_pipeline_config()
         # The journal run doubles as the durable invocation identity: admin
         # traces and the external-request read model join on it directly.
-        run_id = invocation_id or uuid4()
+        run_id = direct.claim.run_id if direct is not None else invocation_id or uuid4()
         execution_id = uuid4()
         launch_identity = self._launch_identity(a2a, a2a_context)
         level = RuntimeLoggingLevel.parse(agent.logging_level)
@@ -98,6 +111,14 @@ class ShadowAgentService:
         )
         if a2a:
             ctx.extra["a2a_launch"] = launch_identity
+        if direct is not None:
+            ctx.chat_id = direct.chat_id
+            ctx.extra.update(
+                a2a_direct_interactive=True,
+                interaction_policy=dict(platform_config.get("interaction_policy") or {}),
+                confirmation_tokens=direct.confirmation_tokens,
+                a2a_confirmation_task_id=direct.confirmed_task_id,
+            )
         if a2a_key is not None:
             # Transient A2A credentials, decrypted in-memory for this run only;
             # the runtime resolves them as overrides for matching source slugs.
@@ -111,12 +132,15 @@ class ShadowAgentService:
         ctx.extra["memory_search_scope_keys"] = scope_context.keys
         ctx.extra["memory_execution_context"] = memory_execution_context(scope_context.keys)
         guard = ShadowExecutionGuardService(
-            session_factory, run_id=run_id, claim_id=claim_id or execution_id, invocation_id=invocation_id,
+            session_factory, run_id=run_id,
+            claim_id=direct.claim.claim_id if direct is not None else claim_id or execution_id,
+            invocation_id=invocation_id, durable_claim=direct.claim if direct is not None else None,
         )
         ctx.extra["runtime_execution_guard_service"] = guard
         ctx.set_runtime_deps(RuntimeDependencies(session_factory=session_factory))
         task = TaskRequest(
-            task_id=str(uuid4()), executor=agent.slug, intent="Shadow invocation",
+            task_id=str(run_id if direct is not None else uuid4()), executor=agent.slug,
+            intent="Direct A2A invocation" if direct is not None else "Shadow invocation",
             instructions=("Perform your configured mission using the supplied task inputs. "
                           "Follow the output format defined in your configured mission exactly. "
                           "Put the mission result in structured_response: JSON data stays JSON; "
@@ -128,8 +152,12 @@ class ShadowAgentService:
                           "applying the mission's fallback is a completed task. "
                           "Use unfulfillable only when neither the requested result nor a mission-defined fallback can be produced. "
                           "Use the available tools and sources when needed. No chat history is supplied. "
-                          "User interactions are unavailable in this API; do not bypass operation confirmation requirements."),
+                          + ("Ask a concise question when necessary. Follow the operation confirmation requirements."
+                             if direct is not None
+                             else "User interactions are unavailable in this API; do not bypass operation confirmation requirements.")),
             inputs=request.data, scope_context=scope_context.model_payload(),
+            interaction_history=direct.answers if direct is not None else [],
+            resume_checkpoint=direct.checkpoint if direct is not None else {},
             freshness_policy=(FreshnessPolicy.REQUIRE_RETRIEVAL if version.requires_fresh_retrieval
                               else FreshnessPolicy.ALLOW_MEMORY),
             response_spec=ResponseSpec(mode="structured"),
@@ -204,6 +232,9 @@ class ShadowAgentService:
             error_code = getattr(exc, "code", "shadow_confirmation_required")
             if isinstance(exc, (TaskConfirmationRequired, InteractionRequired)):
                 outcome = "interaction_required"
+                if direct is not None and isinstance(exc, InteractionRequired):
+                    status = "paused"
+                    raise
                 if a2a:
                     needs_confirmation = isinstance(exc, TaskConfirmationRequired) or (
                         isinstance(exc, InteractionRequired) and bool(exc.interaction.operation)

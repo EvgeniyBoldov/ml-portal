@@ -60,6 +60,7 @@ class DurableRuntimeIntegrationService:
         tenant_id: UUID,
         connector_context: dict[str, Any] | None = None,
         a2a_context: dict[str, Any] | None = None,
+        direct_agent: dict[str, Any] | None = None,
     ) -> AcceptedRun:
         admission_key = integration_event_key(
             owner_user_id, body.address.integration_id, body.event_id, body.address.workspace_id,
@@ -78,6 +79,9 @@ class DurableRuntimeIntegrationService:
             if (existing.request_payload.get("content") != body.text
                     or existing.request_payload.get("timezone") != body.timezone
                     or existing.request_payload.get("referenced_context") != body.referenced_context
+                    or json.dumps(existing.request_payload.get("direct_agent"), sort_keys=True)
+                    != json.dumps(direct_agent, sort_keys=True)
+                    or existing.owner_user_id != owner_user_id
                     or existing.recipient != expected_recipient):
                 raise DurableRuntimeIntegrationConflict("Event ID was already used with different content")
             turn = await self.session.get(ChatTurn, existing.chat_turn_id)
@@ -119,6 +123,7 @@ class DurableRuntimeIntegrationService:
                 "timezone": body.timezone,
                 "referenced_context": body.referenced_context,
                 "source_message_id": body.address.source_message_id,
+                **({"direct_agent": direct_agent} if direct_agent is not None else {}),
                 "event_id": body.event_id,
                 "integration_id": body.address.integration_id,
             },

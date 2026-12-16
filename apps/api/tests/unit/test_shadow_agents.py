@@ -248,7 +248,7 @@ async def test_shadow_executor_enables_operation_discovery():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("repair", [False, True, "exhausted"])
+@pytest.mark.parametrize("repair", [False, True, "exhausted", "interaction"])
 async def test_full_executor_runs_one_llm_call_and_returns_json(invocation, monkeypatch, repair):
     """Exercise real executor + agent runtime, replacing only IO boundaries."""
     from app.agents.execution_preflight import ExecutionRequest
@@ -272,7 +272,7 @@ async def test_full_executor_runs_one_llm_call_and_returns_json(invocation, monk
     invocation.service.session.scalar.return_value = "full"
     client = SimpleNamespace(chat=AsyncMock(return_value={"choices": [{"message": {"content":
         '{"completion":"fulfilled","structured_response":{"summary":"ok"},"needs":[]}'}}]}))
-    if repair:
+    if repair is True:
         client.chat.side_effect = [
             {"choices": [{"message": {"content": '{"completion":"fulfilled","interaction":null}'}}]},
             client.chat.return_value,
@@ -289,6 +289,32 @@ async def test_full_executor_runs_one_llm_call_and_returns_json(invocation, monk
         tenant_id=invocation.tenant_id, prompt=invocation.version.compiled_prompt))
     executor._tool_runtime.config_resolver.resolve = AsyncMock(return_value=(
         PolicyLimits(), GenerationParams(model="test"), {}, SimpleNamespace(sources={})))
+
+    if repair == "interaction":
+        from dataclasses import replace
+        from app.runtime.interaction import InteractionRequired
+        from app.services.durable_runtime_service import DurableRuntimeClaim
+
+        invocation.agent.execution_modes = ["a2a"]
+        question = '{"completion":"interaction","structured_response":null,"needs":[],"interaction":{"question":"Which project?","response_type":"text"}}'
+        client.chat.side_effect = [{"choices": [{"message": {"content": question}}]}, client.chat.return_value]
+        claim = DurableRuntimeClaim(uuid4(), uuid4(), uuid4(), uuid4(), 1, "accepted", None)
+        direct = module.DirectA2AExecution(claim=claim, chat_id=uuid4())
+        request = ShadowAgentRequest(agent="shadow-a", data={"text": "Create a report"})
+        with pytest.raises(InteractionRequired) as paused:
+            await invocation.service.invoke(request, a2a=True, direct=direct, **invocation.kwargs)
+        interaction = paused.value.interaction
+        assert interaction.requester.task_id == str(claim.run_id)
+        assert interaction.checkpoint["agent_version_id"] == str(invocation.version.id)
+        assert interaction.question == "Which project?"
+        resumed = replace(direct, checkpoint=interaction.checkpoint, answers=[{
+            "id": interaction.id, "question": interaction.question, "response": "Project Alpha",
+        }])
+        result = await invocation.service.invoke(request, a2a=True, direct=resumed, **invocation.kwargs)
+        assert result.result == {"summary": "ok"}
+        assert any("Project Alpha" in message.get("content", "")
+                   for message in client.chat.call_args.kwargs["messages"])
+        return
 
     if repair == "exhausted":
         with pytest.raises(ExternalServiceError):

@@ -70,6 +70,7 @@ def database():
         async with admin_engine.begin() as connection:
             await connection.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
         async with scoped_engine.begin() as connection:
+            await connection.exec_driver_sql("CREATE TYPE chat_role_enum AS ENUM ('system', 'user', 'assistant', 'tool')")
             await connection.exec_driver_sql("""
                 CREATE TABLE users (
                     id uuid PRIMARY KEY,
@@ -675,6 +676,9 @@ def test_a2a_agent_slug_routes_between_planner_and_single_agent(database, monkey
     from app.api.v1.routers import a2a
     from app.core.config import Settings
     from app.core.exceptions import install_exception_handlers
+    from app.runtime.interaction import InteractionQuestion, InteractionRequired
+    from app.services import durable_runtime_execution as execution
+    from app.services.durable_runtime_integration_service import a2a_task_key
     from app.workers import tasks_shadow_invocations
 
     sessions, _engine = database
@@ -740,53 +744,96 @@ def test_a2a_agent_slug_routes_between_planner_and_single_agent(database, monkey
             body["agent"] = agent
         return body
 
+    async def execute_direct():
+        async with sessions() as session:
+            service = DurableRuntimeService(session)
+            run = await service.get_run_by_admission_key(a2a_task_key(f"user:{owner_id}", "route-direct-interactive"))
+            segment_id = await session.scalar(select(DurableRuntimeSegment.id).where(
+                DurableRuntimeSegment.run_id == run.id, DurableRuntimeSegment.status == "queued",
+            ))
+            claim = await service.claim_segment(segment_id, worker_id="test")
+            await session.commit()
+            await execution.execute_claimed_segment(claim, session=session, llm_client=None, redis_client=None)
+
+    async def invoke_direct(request, *, direct, **_):
+        assert request.agent == "data-agent"
+        assert request.data == {"record": {"number": 184}}
+        if len(direct.answers) < 2:
+            boolean = bool(direct.answers)
+            requester = InteractionRequester(stage="agent", entity_id="agent", task_id=str(direct.claim.run_id),
+                                             agent_slug=request.agent)
+            raise InteractionRequired(RuntimeInteraction.create(
+                InteractionQuestion(question="Continue?" if boolean else "Which project?",
+                                    response_type="boolean" if boolean else "text"),
+                requester, checkpoint={"agent_version_id": str(owner_id)},
+                operation={"a2a_target_bound": True, "operation_fingerprint": "bound"} if boolean else None,
+            ))
+        assert [answer["response"] for answer in direct.answers] == ["NIMS", True]
+        assert len(direct.confirmation_tokens) == 1
+        return SimpleNamespace(result={"total": 42})
+
+    monkeypatch.setattr(execution, "ShadowAgentService", lambda *_: SimpleNamespace(invoke=invoke_direct))
+    monkeypatch.setattr(execution, "get_session_factory", lambda: sessions)
+
     with TestClient(api) as client:
         headers = {"X-Test-Source": "express"}
-        # Unknown, blank and runtime-only slugs fall back to the whole planner.
-        planner_cases = (
-            ("route-missing", None), ("route-ghost", "ghost-agent"),
-            ("route-blank", " "), ("route-runtime", "runtime-only"),
-        )
-        for task_id, agent in planner_cases:
-            response = client.post("/api/v1/a2a/tasks", json=task(task_id, agent), headers=headers)
-            assert response.status_code == 202, response.text
-        # A slug matching an A2A-enabled agent launches exactly that agent.
+        for slug, expected in (("ghost-agent", 404), (" ", 422), ("runtime-only", 422)):
+            rejected = client.post("/api/v1/a2a/tasks", json=task("bad-route", slug), headers=headers)
+            assert rejected.status_code == expected, rejected.text
+        planner = client.post("/api/v1/a2a/tasks", json=task("route-missing", None), headers=headers)
+        assert planner.status_code == 202, planner.text
         direct = client.post("/api/v1/a2a/tasks", json=task("route-direct", "data-agent"), headers=headers)
         assert direct.status_code == 202, direct.text
-        direct_confirmation = client.post("/api/v1/a2a/tasks", json={
-            **task("route-direct-confirmation", "data-agent"), "allow_confirmation": True,
-        }, headers=headers)
-        assert direct_confirmation.status_code == 422, direct_confirmation.text
-        assert direct_confirmation.json()["code"] == "confirmation_unsupported_for_target"
-        direct_input = client.post("/api/v1/a2a/tasks", json={
-            **task("route-direct-input", "data-agent"), "allow_input": True,
-        }, headers=headers)
-        assert direct_input.status_code == 422, direct_input.text
-        assert direct_input.json()["code"] == "input_unsupported_for_target"
+        body = {
+            **task("route-direct-interactive", "data-agent"),
+            "data": {"record": {"number": 184}},
+            "allow_confirmation": True, "allow_input": True,
+        }
+        for _ in range(2):
+            interactive = client.post("/api/v1/a2a/tasks", json=body, headers=headers)
+            assert interactive.status_code == 202, interactive.text
+        conflict = client.post("/api/v1/a2a/tasks", json={**body, "allow_input": False}, headers=headers)
+        assert conflict.status_code == 409, conflict.text
+
+        task_url = "/api/v1/a2a/tasks/route-direct-interactive"
+        for field, value in (("input", "NIMS"), ("confirmation", True)):
+            asyncio.run(execute_direct())
+            polling = client.get(task_url, headers=headers)
+            assert polling.status_code == 200, polling.text
+            assert polling.json()["status"] == f"waiting_{field}"
+            response = {
+                "pause_id": polling.json()[field]["pause_id"], "event_id": f"answer-{field}", "value": value,
+            }
+            for _ in range(2):
+                accepted = client.post(f"{task_url}/responses", headers=headers, json=response)
+                assert accepted.status_code == 202, accepted.text
+        asyncio.run(execute_direct())
+        terminal = client.get(task_url, headers=headers)
+        assert terminal.json()["status"] == "succeeded"
+        assert terminal.json()["result"] == {"total": 42}
 
         settings.DURABLE_RUNTIME_ENABLED = False
-        for slug in (None, "ghost-agent"):
-            invalid = task("route-invalid", slug)
-            invalid["data"] = {"text": "   "}
-            rejected = client.post("/api/v1/a2a/tasks", json=invalid, headers=headers)
-            assert rejected.status_code == 422, rejected.text
+        invalid = {**task("route-invalid", None), "data": {"text": "   "}}
+        rejected = client.post("/api/v1/a2a/tasks", json=invalid, headers=headers)
+        assert rejected.status_code == 422, rejected.text
         disabled = client.post("/api/v1/a2a/tasks", json=task("route-disabled", None), headers=headers)
         assert disabled.status_code == 503, disabled.text
         assert disabled.json()["code"] == "a2a_runtime_disabled"
         assert "task_id='route-disabled' http_status=503 code='a2a_runtime_disabled'" in caplog.text
 
-    validator.assert_awaited_once()
-    assert validator.await_args.args[0].agent == "data-agent"
-    assert validator.await_args.kwargs == {"user_id": owner_id, "tenant_id": tenant_id, "a2a": True}
+    assert all(call.args[0].agent == "data-agent" for call in validator.await_args_list)
+    assert validator.await_count == 4
 
     async def verify_routing():
         async with sessions() as session:
             invocations = (await session.scalars(select(ShadowInvocation))).all()
             assert [row.agent for row in invocations] == ["data-agent"]
-            runs = (await session.scalars(select(DurableRuntimeRun))).all()
-            assert {row.request_payload["event_id"] for row in runs} == {
-                case[0] for case in planner_cases
-            }
+            runs = {row.request_payload["event_id"]: row for row in
+                    (await session.scalars(select(DurableRuntimeRun))).all()}
+            assert set(runs) == {"route-missing", "route-direct-interactive"}
+            interactive = runs["route-direct-interactive"]
+            assert interactive.request_payload["direct_agent"]["data"] == body["data"]
+            assert interactive.recipient["a2a"]["agent"] == "data-agent"
 
     asyncio.run(verify_routing())
 

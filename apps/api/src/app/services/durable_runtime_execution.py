@@ -8,6 +8,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import AppError
 from app.core.http.clients import LLMClientProtocol
 from app.core.config import get_settings
 from app.agents.runtime.confirmation import get_confirmation_service
@@ -18,8 +19,10 @@ from app.models.durable_runtime import DurableRuntimeRun
 from app.models.user import Users
 from app.repositories.api_tokens_repo import ApiTokensRepository
 from app.repositories.factory import AsyncRepositoryFactory
-from app.runtime.interaction import interaction_from_context
-from app.runtime.a2a_confirmation import CONFIRMATION_NOT_ALLOWED, INPUT_REQUIRED, confirmation_failure
+from app.runtime.interaction import InteractionRequired, interaction_from_context
+from app.schemas.shadow_agents import ShadowAgentRequest
+from app.services.shadow_agent_service import DirectA2AExecution, ShadowAgentService
+from app.runtime.a2a_confirmation import CONFIRMATION_ERRORS, CONFIRMATION_NOT_ALLOWED, INPUT_REQUIRED, confirmation_failure
 from app.schemas.runtime_continuation import RuntimeResumeRequest
 from app.services.chat_stream_service import ChatStreamService
 from app.services.durable_runtime_service import (
@@ -178,6 +181,75 @@ async def _build_execution_input(
     return content, meta, tokens
 
 
+async def _execute_direct_agent(
+    segment: DurableExecutionSegment, *, session: AsyncSession, llm_client: LLMClientProtocol,
+    run: DurableRuntimeRun, chat_id: UUID, user_id: UUID, tenant_id: UUID, recipient: dict,
+) -> None:
+    claim = segment.claim
+    request = ShadowAgentRequest.model_validate(run.request_payload["direct_agent"])
+    if request.agent != recipient.get("agent"):
+        raise ValueError("Direct A2A agent does not match the admitted target")
+    saved = claim.context or {}
+    answers, checkpoint, tokens = [], {}, []
+    confirmed_task_id = None
+    if resume := saved.get("resume"):
+        context = saved.get("context") or {}
+        interaction = interaction_from_context(context)
+        if (saved.get("version") != DURABLE_CHECKPOINT_VERSION or interaction is None
+                or resume["pause_id"] != interaction.id or interaction.requester.task_id != str(run.id)
+                or interaction.requester.agent_slug != request.agent):
+            raise ValueError("Direct A2A response does not match the saved interaction")
+        value = interaction.validate_response(resume["payload"]["response"])
+        if resume["signal_type"] == "a2a_confirmation":
+            operation = interaction.operation or {}
+            if (value is not True or interaction.reason != "waiting_confirmation"
+                    or operation.get("a2a_target_bound") is not True or not operation.get("operation_fingerprint")):
+                raise ValueError("Direct A2A confirmation is missing a bound operation")
+            token, _ = get_confirmation_service().issue(
+                fingerprint=operation["operation_fingerprint"], user_id=user_id, chat_id=chat_id,
+            )
+            tokens.append(token)
+            confirmed_task_id = interaction.requester.task_id
+        elif resume["signal_type"] != "a2a_input" or interaction.reason != "waiting_input":
+            raise ValueError("Invalid direct A2A response type")
+        checkpoint = interaction.checkpoint
+        answers = [*context.get("answers", []), {
+            "id": interaction.id, "question": interaction.question, "response": value,
+        }]
+
+    a2a_key = run.admission_key
+    direct = DirectA2AExecution(
+        claim=claim, chat_id=chat_id, checkpoint=checkpoint, answers=answers,
+        confirmation_tokens=tokens, confirmed_task_id=confirmed_task_id,
+    )
+    await session.commit()
+    await segment.fence_effect()
+    try:
+        response = await ShadowAgentService(session, llm_client).invoke(
+            request, user_id=user_id, tenant_id=tenant_id, scopes=[], request_id=a2a_key,
+            a2a=True, a2a_context=recipient, a2a_key=a2a_key, direct=direct,
+        )
+    except InteractionRequired as exc:
+        interaction = exc.interaction
+        context = {"pause_id": interaction.id, "interaction": interaction.model_dump(mode="json"), "answers": answers}
+        if failure := segment.a2a_pause_failure(context):
+            await segment.finish("failed", public_payload=failure)
+        else:
+            await segment.finish(interaction.reason, context=context)
+    except AppError as exc:
+        # A revoked grant, disabled agent or terminal executor error should
+        # end the run. SQL/lease failures are handled by the durable worker.
+        await session.rollback()
+        code = exc.details.get("error_code")
+        failure = confirmation_failure(code) if isinstance(code, str) and code in CONFIRMATION_ERRORS else {
+            "code": "execution_failed", "content": "Не удалось выполнить поручение A2A.",
+        }
+        await segment.finish("failed", public_payload=failure)
+    else:
+        await segment.finish("completed", public_payload={"direct_result": response.result})
+    await session.commit()
+
+
 async def execute_claimed_segment(
     claim: DurableRuntimeClaim,
     *,
@@ -204,6 +276,13 @@ async def execute_claimed_segment(
     if user is None or not user.is_enabled or chat is None or chat.owner_id != turn.user_id or str(tenant_id) not in memberships:
         await segment.finish("failed", public_payload={"content": "Доступ к поручению больше недоступен."})
         await session.commit()
+        return
+
+    if isinstance(a2a_recipient, dict) and run.request_payload.get("direct_agent") is not None:
+        await _execute_direct_agent(
+            segment, session=session, llm_client=llm_client, run=run, chat_id=turn.chat_id,
+            user_id=turn.user_id, tenant_id=tenant_id, recipient=a2a_recipient,
+        )
         return
 
     content, meta, tokens = await _build_execution_input(
