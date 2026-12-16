@@ -490,8 +490,12 @@ async def admit_task(body: TaskRequest, session: Session, principal: Principal, 
     )
     identity = "on_behalf_of" if on_behalf else "integration" if principal.integration else "user"
     logger.info(
-        "a2a_task_execution_owner request_id=%r task_id=%r identity=%s user_id=%s tenant_id=%s",
+        "a2a_task_execution_owner request_id=%r task_id=%r identity=%s user_id=%s tenant_id=%s "
+        "huid_present=%s mail_present=%s credential_source_slugs=%r",
         request_id, body.task_id, identity, owner_id, tenant_id,
+        body.user is not None and body.user.clouds is not None,
+        bool(body.user and (body.user.mail or "").strip()),
+        [item.source_slug for item in (body.credentials or [])],
     )
     # Validate task credentials before anything is written: a bad credential
     # must reject the whole admission, not leave an accepted task behind.
