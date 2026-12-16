@@ -48,6 +48,9 @@ from app.services.durable_runtime_service import DurableRuntimeConflict, Durable
 from app.services.assignment_integrations import (
     AssignmentIntegrationsService, IntegrationRuntimeOwnerUnavailable, TOKEN_PREFIX,
 )
+from app.services.external_assignment_identity_service import (
+    AssignmentIdentityNotLinked, ExternalAssignmentIdentityService,
+)
 from app.services.shadow_agent_service import ShadowAgentService
 from app.services.shadow_invocation_service import ShadowInvocationService
 
@@ -262,14 +265,20 @@ async def _route_agent(session: Session, body: TaskRequest) -> tuple[str | None,
     return agent.slug, "a2a_agent"
 
 
-async def _match_on_behalf_user(session: Session, user: TaskUser | None) -> Users | None:
-    """Match the asserted initiator mail with exactly one enabled account.
-
-    On-behalf-of execution trusts the integration to assert the initiator's
-    mail; ambiguous or unknown mails deliberately fall back to the
-    integration runtime owner instead of guessing an identity.
-    """
-    mail = (user.mail or "").strip().lower() if user is not None else ""
+async def _match_on_behalf_user(
+    session: Session, integration: AssignmentIntegration, user: TaskUser | None,
+) -> Users | None:
+    """Use an existing connector identity link, then try the asserted email."""
+    if user is None:
+        return None
+    if user.clouds is not None:
+        kind, separator, connector_id = integration.source.partition(":")
+        source = Connector(type=kind, id=connector_id) if separator else Connector(id=kind)
+        try:
+            return await ExternalAssignmentIdentityService(session).resolve(source, user)
+        except AssignmentIdentityNotLinked:
+            pass
+    mail = (user.mail or "").strip().lower()
     if not mail:
         return None
     matches = (await session.scalars(select(Users).where(
@@ -408,7 +417,7 @@ async def _execution_owner(
     owner_id = principal.owner_id
     on_behalf: Users | None = None
     if principal.integration is not None:
-        on_behalf = await _match_on_behalf_user(session, user)
+        on_behalf = await _match_on_behalf_user(session, principal.integration, user)
         if on_behalf is not None:
             owner_id = on_behalf.id
         else:
