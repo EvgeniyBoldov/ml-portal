@@ -21,6 +21,7 @@ from app.schemas.collections import (
     VectorConfigSchema,
 )
 from app.services.collection_service import _UNSET
+from app.services.mcp_jsonrpc_client import MCPInitialization
 
 MODULE = "app.api.v1.routers.admin.collections_core"
 TENANT_ID = uuid.uuid4()
@@ -368,7 +369,7 @@ class TestDiscoverSqlTablesViaConnector:
         )
         collection = make_collection(collection_type="sql", data_instance_id=INSTANCE_ID)
 
-        with patch(f"{MODULE}.mcp_initialize", AsyncMock(return_value="sess-1")) as init_mock, \
+        with patch(f"{MODULE}.mcp_initialize", AsyncMock(return_value=MCPInitialization("sess-1", "2024-11-05"))) as init_mock, \
                 patch(f"{MODULE}.mcp_call_tool", AsyncMock(return_value={"structuredContent": {"rows": connector_rows()}})) as call_mock, \
                 patch(f"{MODULE}.mcp_result_error_message", MagicMock(return_value=None)) as error_mock, \
                 patch(f"{MODULE}.CredentialService") as cred_cls:
@@ -423,7 +424,7 @@ class TestDiscoverSqlTablesViaConnector:
         )
         collection = make_collection(collection_type="sql", data_instance_id=INSTANCE_ID)
 
-        with patch(f"{MODULE}.mcp_initialize", AsyncMock(return_value="sess-1")) as init_mock, \
+        with patch(f"{MODULE}.mcp_initialize", AsyncMock(return_value=MCPInitialization("sess-1", "2024-11-05"))) as init_mock, \
                 patch(f"{MODULE}.mcp_call_tool", AsyncMock(return_value={"structuredContent": {"rows": []}})) as call_mock, \
                 patch(f"{MODULE}.mcp_result_error_message", MagicMock(return_value=None)), \
                 patch(f"{MODULE}.CredentialService") as cred_cls:
@@ -454,7 +455,7 @@ class TestDiscoverSqlTablesViaConnector:
         )
         collection = make_collection(collection_type="sql", data_instance_id=INSTANCE_ID)
 
-        with patch(f"{MODULE}.mcp_initialize", AsyncMock(return_value="sess-1")), \
+        with patch(f"{MODULE}.mcp_initialize", AsyncMock(return_value=MCPInitialization("sess-1", "2024-11-05"))), \
                 patch(f"{MODULE}.mcp_call_tool", AsyncMock(return_value={"structuredContent": {"rows": []}})) as call_mock, \
                 patch(f"{MODULE}.mcp_result_error_message", MagicMock(return_value=None)), \
                 patch(f"{MODULE}.CredentialService") as cred_cls:
@@ -471,7 +472,7 @@ class TestDiscoverSqlTablesViaConnector:
         )
         collection = make_collection(collection_type="sql", data_instance_id=INSTANCE_ID)
 
-        with patch(f"{MODULE}.mcp_initialize", AsyncMock(return_value="sess-1")), \
+        with patch(f"{MODULE}.mcp_initialize", AsyncMock(return_value=MCPInitialization("sess-1", "2024-11-05"))), \
                 patch(f"{MODULE}.mcp_call_tool", AsyncMock(return_value={"isError": True})), \
                 patch(f"{MODULE}.mcp_result_error_message", MagicMock(return_value="connection refused")), \
                 patch(f"{MODULE}.CredentialService") as cred_cls:

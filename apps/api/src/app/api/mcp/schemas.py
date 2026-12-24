@@ -5,7 +5,7 @@ Based on: https://modelcontextprotocol.io/specification/2025-06-18
 """
 from __future__ import annotations
 from typing import Any, Dict, List, Optional, Union
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from enum import Enum
 
 
@@ -13,12 +13,21 @@ from enum import Enum
 # JSON-RPC 2.0 Base Types
 # =============================================================================
 
+MCP_INITIALIZED_METHODS = frozenset({"initialized", "notifications/initialized"})
+
+
 class JSONRPCRequest(BaseModel):
-    """JSON-RPC 2.0 request."""
+    """JSON-RPC 2.0 request or an initialization notification."""
     jsonrpc: str = "2.0"
-    id: Union[str, int]
+    id: Union[str, int, None] = None
     method: str
     params: Optional[Dict[str, Any]] = None
+
+    @model_validator(mode="after")
+    def require_request_id(self) -> JSONRPCRequest:
+        if self.id is None and self.method not in MCP_INITIALIZED_METHODS:
+            raise ValueError("JSON-RPC requests require an id")
+        return self
 
 
 class JSONRPCError(BaseModel):

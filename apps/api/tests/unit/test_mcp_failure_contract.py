@@ -4,12 +4,14 @@ import json
 from types import SimpleNamespace
 from uuid import uuid4
 
+import httpx
 import pytest
 
 from app.agents.context import ToolContext, ToolResult
 from app.agents.runtime.agent import AgentLoopState, AgentToolRuntime
 from app.agents.operation_executor import DirectOperationExecutor
-from app.agents.operation_executor import MCPFailureError
+from app.agents.contracts import ProviderExecutionTarget
+from app.agents.operation_executor import MCPFailureError, _UnifiedToolCall
 from app.agents.runtime.tools import OperationExecutionFacade
 from app.runtime.redactor import RuntimeRedactor
 from portal_mcp_contract import MCPFailure, MCPFailureCategory, MCPFailureKind, normalize_failure
@@ -269,3 +271,79 @@ def test_confluence_search_unwraps_the_native_hit_list():
     assert result.data == hits
     assert result.metadata["mcp_content"]["items"] == []
     assert DirectOperationExecutor._tool_result_from_payload(payload).data == wrapper
+
+
+@pytest.mark.parametrize("expiry", [None, "http", "rpc"])
+async def test_runtime_mcp_auto_mode_and_session_expiry(expiry):
+    methods = []
+    session_id = "server-session" if expiry else None
+    call_ids = set()
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        payload = json.loads(request.content)
+        method = payload["method"]
+        methods.append(method)
+        assert request.headers["Authorization"] == "Bearer test-token"
+        if method == "initialize":
+            assert "mcp-session-id" not in request.headers
+            return httpx.Response(
+                200,
+                headers={"mcp-session-id": session_id} if session_id else {},
+                json={"jsonrpc": "2.0", "id": payload["id"], "result": {"protocolVersion": "2025-03-26"}},
+            )
+        assert request.headers.get("mcp-session-id") == session_id
+        assert request.headers["MCP-Protocol-Version"] == "2025-03-26"
+        if method == "notifications/initialized":
+            return httpx.Response(202)
+        assert method == "tools/call"
+        assert payload["id"] not in call_ids
+        call_ids.add(payload["id"])
+        if len(call_ids) == 1:
+            if expiry == "http":
+                return httpx.Response(404)
+            if expiry == "rpc":
+                return httpx.Response(200, json={
+                    "jsonrpc": "2.0",
+                    "id": payload["id"],
+                    "error": {"code": -32002, "message": "Session not initialized"},
+                })
+        return httpx.Response(
+            200, json={"jsonrpc": "2.0", "id": payload["id"], "result": {"structuredContent": {"ok": True}}},
+        )
+
+    executor = DirectOperationExecutor()
+    url = "https://mcp.example"
+    executor._clients[url] = httpx.AsyncClient(transport=httpx.MockTransport(handle))
+    call = _UnifiedToolCall(
+        name="search",
+        arguments={},
+        target=ProviderExecutionTarget(
+            operation_slug="search",
+            provider_type="mcp",
+            provider_instance_slug="test-provider",
+            provider_url=url,
+            data_instance_id="data-id",
+            data_instance_slug="test-data",
+        ),
+        auth_headers={"Authorization": "Bearer test-token"},
+    )
+    ctx = ToolContext(tenant_id=uuid4(), user_id=uuid4())
+    try:
+        if expiry == "http":
+            with pytest.raises(ValueError) as raised:
+                await executor._invoke_remote_mcp(call, ctx)
+            assert raised.value.mcp_failure["http_status"] == 404
+        elif expiry == "rpc":
+            result = await executor._invoke_remote_mcp(call, ctx)
+            assert result["isError"]
+            assert result["_meta"]["portal.failure"]["rpc_code"] == -32002
+        else:
+            assert await executor._invoke_remote_mcp(call, ctx) == {"structuredContent": {"ok": True}}
+        handshake = ["initialize", "notifications/initialized"]
+        assert methods == handshake + ["tools/call"]
+
+        assert await executor._invoke_remote_mcp(call, ctx) == {"structuredContent": {"ok": True}}
+    finally:
+        await executor.aclose()
+    expected = handshake + ["tools/call"] + (handshake if expiry else []) + ["tools/call"]
+    assert methods == expected

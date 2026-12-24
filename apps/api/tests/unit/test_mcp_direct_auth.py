@@ -115,6 +115,12 @@ def test_run_credential_headers_rejects_invalid_header_name():
         run_credential_headers("token", {"token": "v", "header": "not a header"})
 
 
+@pytest.mark.parametrize("header", ["Mcp-Session-Id", "MCP-Protocol-Version"])
+def test_run_credential_headers_rejects_transport_metadata(header):
+    with pytest.raises(ValueError, match="MCP session or protocol headers"):
+        run_credential_headers("token", {"token": "v", "header": header})
+
+
 def test_run_credential_headers_rejects_missing_or_empty_token():
     with pytest.raises(ValueError) as exc:
         run_credential_headers("token", {"header": "X-Action-Token"})

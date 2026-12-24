@@ -116,14 +116,17 @@ class ToolInstanceHealthService:
             )
         try:
             auth_headers = await self._provider_auth_headers(instance)
-            session_id = await mcp_initialize(
+            initialization = await mcp_initialize(
                 provider_url=provider_url, timeout_s=10,
                 auth_headers=auth_headers or None,
             )
             return HealthCheckResult(
                 status="healthy",
-                message="MCP session initialized",
-                details={"mcp_session_id_prefix": session_id[:8]},
+                message="MCP connection initialized",
+                details=(
+                    {"mcp_session_id_prefix": initialization.session_id[:8]}
+                    if initialization.session_id else {}
+                ),
             )
         except Exception as exc:
             return HealthCheckResult(
@@ -156,7 +159,7 @@ class ToolInstanceHealthService:
 
         try:
             auth_headers = await self._provider_auth_headers(provider)
-            session_id = await mcp_initialize(
+            initialization = await mcp_initialize(
                 provider_url=provider_url, timeout_s=10,
                 auth_headers=auth_headers or None,
             )
@@ -194,7 +197,8 @@ class ToolInstanceHealthService:
         try:
             result = await mcp_call_tool(
                 provider_url=provider_url,
-                session_id=session_id,
+                session_id=initialization.session_id,
+                protocol_version=initialization.protocol_version,
                 tool_name="execute_sql",
                 arguments=arguments,
                 timeout_s=15,

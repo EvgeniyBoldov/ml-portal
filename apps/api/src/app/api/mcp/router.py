@@ -9,7 +9,7 @@ from app.core.logging import get_logger
 import uuid
 from typing import Any, Union
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import ValidationError
 
@@ -19,6 +19,7 @@ from app.api.mcp.schemas import (
     JSONRPCResponse,
     JSONRPCError,
     MCPErrorCode,
+    MCP_INITIALIZED_METHODS,
 )
 from app.api.mcp.handlers import MCPHandlers, MCPError
 from app.core.security import UserCtx
@@ -31,7 +32,6 @@ router = APIRouter(prefix="/mcp", tags=["mcp"])
 # Method dispatch table
 MCP_METHODS = {
     "initialize": "handle_initialize",
-    "initialized": None,  # Notification, no response
     "ping": "handle_ping",
     "tools/list": "handle_tools_list",
     "tools/call": "handle_tools_call",
@@ -68,7 +68,7 @@ async def mcp_endpoint(
     request: Request,
     session: AsyncSession = Depends(db_session),
     current_user: UserCtx = Depends(get_bearer_user),
-) -> JSONResponse:
+) -> Response:
     """
     MCP JSON-RPC 2.0 endpoint.
     
@@ -92,7 +92,7 @@ async def mcp_endpoint(
     
     # Validate JSON-RPC structure
     try:
-        rpc_request = JSONRPCRequest(**body)
+        rpc_request = JSONRPCRequest.model_validate(body)
     except ValidationError as e:
         logger.warning(f"Invalid JSON-RPC request: {e}")
         response = make_error_response(
@@ -106,6 +106,9 @@ async def mcp_endpoint(
             status_code=200,
         )
     
+    if rpc_request.method in MCP_INITIALIZED_METHODS:
+        return Response(status_code=204 if rpc_request.method == "initialized" else 202)
+
     # Check if method exists
     if rpc_request.method not in MCP_METHODS:
         logger.warning(f"Unknown method: {rpc_request.method}")
@@ -120,10 +123,6 @@ async def mcp_endpoint(
         )
     
     handler_name = MCP_METHODS[rpc_request.method]
-    
-    # Handle notifications (no response expected)
-    if handler_name is None:
-        return JSONResponse(content={}, status_code=204)
     
     tenant_ids = await resolve_active_user_tenant_ids(session, current_user)
     if not tenant_ids:
@@ -193,14 +192,6 @@ async def mcp_endpoint(
 
 
 @router.get("")
-async def mcp_sse_endpoint(request: Request) -> JSONResponse:
-    """
-    MCP SSE endpoint for server-initiated messages.
-    
-    Currently returns 501 Not Implemented as we don't support
-    server-initiated notifications yet.
-    """
-    return JSONResponse(
-        content={"error": "SSE not implemented"},
-        status_code=501,
-    )
+async def mcp_sse_endpoint() -> Response:
+    """This stateless endpoint accepts MCP messages over POST."""
+    return Response(status_code=405, headers={"Allow": "POST"})

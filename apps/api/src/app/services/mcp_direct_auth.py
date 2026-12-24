@@ -92,6 +92,8 @@ def run_credential_headers(auth_type: str, payload: Mapping[str, Any]) -> Dict[s
         )
     if not _HTTP_HEADER_NAME_RE.fullmatch(header):
         raise ValueError("Run credential 'header' is not a valid HTTP header name")
+    if header.lower() in {"mcp-session-id", "mcp-protocol-version"}:
+        raise ValueError("Run credentials cannot use MCP session or protocol headers")
     value = payload.get("token") or payload.get("access_token") or payload.get("api_key")
     value = str(value or "").strip()
     if not value:

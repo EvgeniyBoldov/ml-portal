@@ -136,7 +136,7 @@ async def _discover_sql_tables_via_connector(
         if provider_creds is not None:
             auth_headers = transport_auth_headers(provider_creds.auth_type, provider_creds.payload)
 
-    session_id = await mcp_initialize(
+    initialization = await mcp_initialize(
         provider_url=provider_url, timeout_s=10,
         auth_headers=auth_headers or None,
     )
@@ -165,7 +165,8 @@ async def _discover_sql_tables_via_connector(
 
     result = await mcp_call_tool(
         provider_url=provider_url,
-        session_id=session_id,
+        session_id=initialization.session_id,
+        protocol_version=initialization.protocol_version,
         tool_name="execute_sql",
         arguments=arguments,
         timeout_s=30,

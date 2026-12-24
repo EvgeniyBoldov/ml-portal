@@ -32,7 +32,12 @@ from app.services.mcp_direct_auth import (
     run_credential_headers,
     transport_auth_headers,
 )
-from app.services.mcp_jsonrpc_client import parse_mcp_response as _parse_mcp_response_body
+from app.services.mcp_jsonrpc_client import (
+    MCP_INITIALIZED_NOTIFICATION,
+    MCP_PROTOCOL_VERSION,
+    MCPInitialization,
+    parse_mcp_response as _parse_mcp_response_body,
+)
 from portal_mcp_contract import MCPFailure, MCPFailureCategory, MCPFailureKind, is_sensitive_key, normalize_failure, public_user_message, safe_diagnostic
 from app.runtime.events import OrchestrationPhase, RuntimeEvent, RuntimeEventType
 
@@ -140,7 +145,7 @@ class DirectOperationExecutor:
     def __init__(self, *, tool_registry: Optional["ToolRegistry"] = None) -> None:
         self._tool_registry = tool_registry or ToolRegistry.get_instance()
         self._clients: Dict[str, httpx.AsyncClient] = {}
-        self._mcp_sessions: Dict[str, tuple[str, float]] = {}
+        self._mcp_sessions: Dict[str, tuple[MCPInitialization, float]] = {}
         self._client_lock = asyncio.Lock()
         self._mcp_session_lock = asyncio.Lock()
         settings = get_settings()
@@ -462,14 +467,15 @@ class DirectOperationExecutor:
             if re.fullmatch(r"[A-Za-z0-9._:-]{1,100}", active_call_id)
             else uuid.uuid4().hex
         )
-        session_id = await self._mcp_initialize(
+        initialization = await self._mcp_initialize(
             provider_url, timeout_s=timeout, request_id=request_id,
             secrets=_unified_call_secrets(call),
             auth_headers=call.auth_headers or None,
         )
+        rpc_id = uuid.uuid4().hex
         payload = {
             "jsonrpc": "2.0",
-            "id": 2,
+            "id": rpc_id,
             "method": "tools/call",
             "params": {
                 "name": call.name,
@@ -480,7 +486,7 @@ class DirectOperationExecutor:
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
-            "mcp-session-id": session_id,
+            **initialization.headers(),
         }
         if call.auth_headers:
             # Direct-mode transport auth (Authorization + per-run headers)
@@ -529,13 +535,10 @@ class DirectOperationExecutor:
             ctx=ctx,
             allow_retries=False,
         )
-        if response.status_code in {400, 401, 403, 410}:
-            # The result of a tools/call request must never be replayed
-            # implicitly. Reinitialize only before a future operation.
-            self._mcp_sessions.pop(
-                self._mcp_session_cache_key(provider_url, call.auth_headers or None),
-                None,
-            )
+        if response.status_code in {400, 401, 403, 410} or (
+            response.status_code == 404 and initialization.session_id
+        ):
+            self._invalidate_mcp_initialization(provider_url, call.auth_headers, initialization)
         if response.status_code >= 400:
             logger.warning(
                 "runtime_mcp_http_response_error request_id=%s stage=tools_call provider=%s target=%s "
@@ -577,7 +580,7 @@ class DirectOperationExecutor:
             ).bounded_dump()
             raise error
         try:
-            data = _parse_mcp_response_body(response.text)
+            data = _parse_mcp_response_body(response.text, request_id=rpc_id)
         except Exception as exc:
             raise MCPFailureError(MCPFailure(
                 kind=MCPFailureKind.PROTOCOL,
@@ -590,6 +593,12 @@ class DirectOperationExecutor:
                 user_message=_mcp_user_message(MCPFailureCategory.UNKNOWN),
             ).bounded_dump()) from exc
         rpc_error = data.get("error") if isinstance(data.get("error"), dict) else {}
+        if (
+            initialization.session_id
+            and rpc_error.get("code") == -32002
+            and rpc_error.get("message") == "Session not initialized"
+        ):
+            self._invalidate_mcp_initialization(provider_url, call.auth_headers, initialization)
         logger.info(
             "runtime_mcp_http_response_received request_id=%s stage=tools_call provider=%s target=%s "
             "http_status=%s attempts=%s rpc_code=%s",
@@ -1041,9 +1050,8 @@ class DirectOperationExecutor:
         - Equal auth headers may share a session, and that is the correct
           mapping: the token IS the chat identity upstream, so same-token
           chats are indistinguishable to the provider even with separate
-          sessions. The cache holds only (session_id, expiry) — no per-chat
-          state — and 400/401/403/410 evicts the key so each chat
-          re-initializes on its own.
+          sessions. The cache holds initialization metadata and expiry.
+          If the provider invalidates the session, the next call initializes again.
 
         Deliberately not key inputs:
 
@@ -1065,11 +1073,23 @@ class DirectOperationExecutor:
         ).hexdigest()[:16]
         return f"{provider_url}#auth={digest}"
 
+    def _invalidate_mcp_initialization(
+        self,
+        provider_url: str,
+        auth_headers: Dict[str, str],
+        initialization: MCPInitialization,
+    ) -> None:
+        # Refresh on the next operation without replaying the current call.
+        cache_key = self._mcp_session_cache_key(provider_url, auth_headers)
+        cached = self._mcp_sessions.get(cache_key)
+        if cached and cached[0] is initialization:
+            self._mcp_sessions.pop(cache_key)
+
     async def _mcp_initialize(
         self, provider_url: str, timeout_s: Optional[int], request_id: str = "",
         secrets: tuple[str, ...] = (),
         auth_headers: Optional[Dict[str, str]] = None,
-    ) -> str:
+    ) -> MCPInitialization:
         cache_key = self._mcp_session_cache_key(provider_url, auth_headers)
         now = time.monotonic()
         cached = self._mcp_sessions.get(cache_key)
@@ -1081,24 +1101,24 @@ class DirectOperationExecutor:
             if cached and cached[1] > time.monotonic():
                 return cached[0]
 
-            session_id = await self._mcp_initialize_fresh(
+            initialization = await self._mcp_initialize_fresh(
                 provider_url, timeout_s, request_id=request_id, secrets=secrets,
                 auth_headers=auth_headers,
             )
-            self._mcp_sessions[cache_key] = (session_id, time.monotonic() + self._mcp_session_ttl_s)
-            return session_id
+            self._mcp_sessions[cache_key] = (initialization, time.monotonic() + self._mcp_session_ttl_s)
+            return initialization
 
     async def _mcp_initialize_fresh(
         self, provider_url: str, timeout_s: Optional[int], request_id: str = "",
         secrets: tuple[str, ...] = (),
         auth_headers: Optional[Dict[str, str]] = None,
-    ) -> str:
+    ) -> MCPInitialization:
         payload = {
             "jsonrpc": "2.0",
             "id": 1,
             "method": "initialize",
             "params": {
-                "protocolVersion": "2024-11-05",
+                "protocolVersion": MCP_PROTOCOL_VERSION,
                 "capabilities": {},
                 "clientInfo": {"name": "ml-portal", "version": "1.0"},
             },
@@ -1178,7 +1198,7 @@ class DirectOperationExecutor:
                 user_message=_mcp_user_message(category),
             ).bounded_dump())
         try:
-            initialize_payload = _parse_mcp_response_body(response.text)
+            initialize_payload = _parse_mcp_response_body(response.text, request_id=1)
         except Exception as exc:
             raise MCPFailureError(MCPFailure(
                 kind=MCPFailureKind.PROTOCOL,
@@ -1208,7 +1228,8 @@ class DirectOperationExecutor:
                     user_message=_mcp_user_message(category),
                 ).bounded_dump()
             raise MCPFailureError(failure)
-        if not isinstance(initialize_payload.get("result"), dict):
+        result = initialize_payload.get("result")
+        if not isinstance(result, dict):
             raise MCPFailureError(MCPFailure(
                 kind=MCPFailureKind.PROTOCOL,
                 category=MCPFailureCategory.UNKNOWN,
@@ -1219,26 +1240,46 @@ class DirectOperationExecutor:
                 stage="initialize",
                 user_message=_mcp_user_message(MCPFailureCategory.UNKNOWN),
             ).bounded_dump())
-        session_id = response.headers.get("mcp-session-id")
-        if not session_id:
+        initialization = MCPInitialization(response.headers.get("mcp-session-id"), result.get("protocolVersion"))
+        try:
+            notification, _ = await self._post_with_retry(
+                client=client,
+                provider_url=provider_url,
+                headers={**headers, **initialization.headers()},
+                payload=MCP_INITIALIZED_NOTIFICATION,
+                timeout_s=timeout,
+                allow_retries=False,
+            )
+            notification.raise_for_status()
+        except httpx.HTTPError as exc:
+            status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+            default_category = (
+                MCPFailureCategory.AVAILABILITY
+                if status is None or status >= 500 else MCPFailureCategory.UNKNOWN
+            )
+            category = {
+                401: MCPFailureCategory.AUTH,
+                403: MCPFailureCategory.ACCESS,
+                429: MCPFailureCategory.RATE_LIMIT,
+            }.get(status, default_category)
             raise MCPFailureError(MCPFailure(
-                kind=MCPFailureKind.PROTOCOL,
-                category=MCPFailureCategory.UNKNOWN,
-                code="missing_session_id",
-                message="MCP initialize response has no session identifier",
-                details={"http_status": response.status_code},
+                kind=MCPFailureKind.HTTP if status is not None else MCPFailureKind.TRANSPORT,
+                category=category,
+                code=f"http_{status}" if status is not None else type(exc).__name__,
+                message="MCP server rejected or did not receive the initialized notification",
                 request_id=headers["x-portal-request-id"],
-                stage="initialize",
-                http_status=response.status_code,
-                user_message=_mcp_user_message(MCPFailureCategory.UNKNOWN),
-            ).bounded_dump())
+                stage="notifications_initialized",
+                http_status=status,
+                user_message=_mcp_user_message(category),
+            ).bounded_dump()) from exc
         logger.info(
-            "runtime_mcp_http_response_received request_id=%s stage=initialize target=%s http_status=%s session_received=true",
+            "runtime_mcp_http_response_received request_id=%s stage=initialize target=%s http_status=%s session_received=%s",
             headers["x-portal-request-id"],
             _safe_url_origin(provider_url),
             response.status_code,
+            bool(initialization.session_id),
         )
-        return session_id
+        return initialization
 
     async def _get_client(self, provider_url: str, timeout_s: int) -> httpx.AsyncClient:
         existing = self._clients.get(provider_url)

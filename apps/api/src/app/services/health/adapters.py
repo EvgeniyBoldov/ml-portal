@@ -61,7 +61,7 @@ class MCPHealthAdapter(HealthCheckAdapter):
             # Use MCP initialize to check connectivity. Direct-mode providers
             # require transport auth (Authorization) on initialize as well.
             auth_headers = await self._direct_auth_headers(target)
-            session_id = await mcp_initialize(
+            initialization = await mcp_initialize(
                 provider_url=target.url,
                 timeout_s=10,
                 auth_headers=auth_headers or None,
@@ -69,21 +69,15 @@ class MCPHealthAdapter(HealthCheckAdapter):
             
             latency_ms = int((time.time() - start_time) * 1000)
             
-            if session_id:
-                return HealthProbeResult(
-                    status=HealthStatus.HEALTHY,
-                    latency_ms=latency_ms,
-                    details={
-                        "mcp_session_id_prefix": str(session_id)[:8],
-                    }
-                )
-            else:
-                return HealthProbeResult(
-                    status=HealthStatus.UNHEALTHY,
-                    latency_ms=latency_ms,
-                    error="Invalid response from MCP server"
-                )
-                
+            return HealthProbeResult(
+                status=HealthStatus.HEALTHY,
+                latency_ms=latency_ms,
+                details=(
+                    {"mcp_session_id_prefix": initialization.session_id[:8]}
+                    if initialization.session_id else {}
+                ),
+            )
+
         except Exception as e:
             latency_ms = int((time.time() - start_time) * 1000)
             logger.warning(f"MCP health check failed for {target.slug}: {e}")

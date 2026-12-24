@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from app.models.model_registry import Model
 from app.models.tool_instance import ToolInstance
 from app.services.health.base import HealthStatus
+from app.services.mcp_jsonrpc_client import MCPInitialization
 from app.services.health.adapters import (
     MCPHealthAdapter,
     EmbeddingHealthAdapter,
@@ -36,8 +37,7 @@ class TestMCPHealthAdapter:
     async def test_probe_success(self, adapter, mcp_instance):
         """Test successful MCP probe."""
         with patch('app.services.health.adapters.mcp_initialize') as mock_init:
-            # mcp_initialize returns the MCP session id on success.
-            mock_init.return_value = "sess-abc123"
+            mock_init.return_value = MCPInitialization("sess-abc123", "2024-11-05")
 
             result = await adapter.probe(mcp_instance)
 
@@ -61,16 +61,15 @@ class TestMCPHealthAdapter:
         assert "no URL configured" in result.error
     
     @pytest.mark.asyncio
-    async def test_probe_invalid_response(self, adapter, mcp_instance):
-        """Test MCP probe with an empty/invalid session response."""
+    async def test_probe_stateless_success(self, adapter, mcp_instance):
+        """A successful stateless initialization is healthy."""
         with patch('app.services.health.adapters.mcp_initialize') as mock_init:
-            # A falsy session id means the server did not establish a session.
-            mock_init.return_value = ""
+            mock_init.return_value = MCPInitialization(None, "2025-03-26")
 
             result = await adapter.probe(mcp_instance)
 
-            assert result.status == HealthStatus.UNHEALTHY
-            assert "Invalid response" in result.error
+            assert result.status == HealthStatus.HEALTHY
+            assert result.details == {}
     
     @pytest.mark.asyncio
     async def test_probe_exception(self, adapter, mcp_instance):
@@ -108,7 +107,7 @@ class TestMCPHealthAdapter:
                     owner_type="platform",
                 )
             )
-            mock_init.return_value = "sess-1"
+            mock_init.return_value = MCPInitialization("sess-1", "2024-11-05")
 
             result = await adapter.probe(direct_mcp_instance)
 
@@ -124,7 +123,7 @@ class TestMCPHealthAdapter:
         """Without a session the adapter cannot resolve credentials → no auth header."""
         adapter = MCPHealthAdapter()  # no session
         with patch('app.services.health.adapters.mcp_initialize') as mock_init:
-            mock_init.return_value = "sess-1"
+            mock_init.return_value = MCPInitialization("sess-1", "2024-11-05")
 
             result = await adapter.probe(direct_mcp_instance)
 
@@ -141,7 +140,7 @@ class TestMCPHealthAdapter:
         mcp_instance.mcp_connection_mode = "adapter"
         adapter = MCPHealthAdapter(session=MagicMock())
         with patch('app.services.health.adapters.mcp_initialize') as mock_init:
-            mock_init.return_value = "sess-1"
+            mock_init.return_value = MCPInitialization("sess-1", "2024-11-05")
 
             result = await adapter.probe(mcp_instance)
 

@@ -318,3 +318,26 @@ def test_normalize_policy_risk_maps_annotation_labels_to_binary_enum():
     assert _normalize_policy_risk(None) is None
     assert _normalize_policy_risk("") is None
     assert _normalize_policy_risk("banana") is None
+
+
+async def test_full_rescan_excludes_failed_provider_from_stale_update():
+    session = MagicMock()
+    session.execute = AsyncMock(side_effect=[
+        SimpleNamespace(scalar=lambda: True),
+        SimpleNamespace(rowcount=1),
+    ])
+    session.flush = AsyncMock()
+    service = ToolDiscoveryService(session=session)
+    failed_provider = SimpleNamespace(id=uuid4(), slug="offline", url="https://offline.example")
+    healthy_provider = SimpleNamespace(id=uuid4(), slug="healthy", url="https://healthy.example")
+    service._load_mcp_providers = AsyncMock(return_value=[failed_provider, healthy_provider])
+    service._fetch_mcp_tools = AsyncMock(side_effect=[RuntimeError("offline"), []])
+    service._delete_inactive_tools = AsyncMock(return_value=0)
+
+    stats = await service.rescan(include_local=False, provider_instance_id=None)
+
+    assert stats["mcp_scanned_providers"] == [str(healthy_provider.id)]
+    assert [failure["provider_instance_id"] for failure in stats["mcp_failed_providers"]] == [str(failed_provider.id)]
+    update_stmt = session.execute.await_args_list[1].args[0]
+    assert "provider_instance_id NOT IN" in str(update_stmt)
+    assert [failed_provider.id] in update_stmt.compile().params.values()

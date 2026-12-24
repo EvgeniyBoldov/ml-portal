@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import json
+from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 import httpx
@@ -10,6 +12,7 @@ from portal_mcp_contract import MCPFailure, MCPFailureCategory, MCPFailureKind, 
 
 MCP_ACCEPT_HEADER = "application/json, text/event-stream"
 MCP_PROTOCOL_VERSION = "2024-11-05"
+MCP_INITIALIZED_NOTIFICATION = {"jsonrpc": "2.0", "method": "notifications/initialized"}
 
 
 class MCPCallFailure(ValueError):
@@ -54,7 +57,7 @@ def _mcp_request_headers(
     return headers
 
 
-def parse_mcp_response(body: str) -> Dict[str, Any]:
+def parse_mcp_response(body: str, *, request_id: int | str) -> Dict[str, Any]:
     payload = (body or "").strip()
     if not payload:
         raise ValueError("Empty MCP response body")
@@ -66,17 +69,26 @@ def parse_mcp_response(body: str) -> Dict[str, Any]:
     except json.JSONDecodeError:
         pass
 
-    data_lines = []
-    for line in payload.splitlines():
+    data_lines: list[str] = []
+    saw_sse_data = False
+    for line in [*payload.splitlines(), ""]:
         if line.startswith("data:"):
-            data_lines.append(line[len("data:"):].strip())
-    if data_lines:
-        joined = "\n".join(data_lines).strip()
-        if joined:
-            parsed = json.loads(joined)
-            if not isinstance(parsed, dict):
-                raise ValueError("MCP response root must be an object")
-            return parsed
+            saw_sse_data = True
+            data_lines.append(line[len("data:"):].lstrip(" "))
+        elif not line and data_lines:
+            message = "\n".join(data_lines).strip()
+            data_lines.clear()
+            if not message:
+                continue
+            parsed = json.loads(message)
+            if (
+                isinstance(parsed, dict)
+                and parsed.get("id") == request_id
+                and ("result" in parsed or "error" in parsed)
+            ):
+                return parsed
+    if saw_sse_data:
+        raise ValueError("MCP event stream does not contain a response for the request")
 
     start = payload.find("{")
     if start >= 0:
@@ -87,32 +99,67 @@ def parse_mcp_response(body: str) -> Dict[str, Any]:
     raise ValueError("Unable to parse MCP response body")
 
 
+@dataclass(frozen=True, slots=True)
+class MCPInitialization:
+    session_id: str | None
+    protocol_version: str | None
+
+    def headers(self) -> Dict[str, str]:
+        headers: Dict[str, str] = {}
+        if self.session_id:
+            headers["mcp-session-id"] = self.session_id
+        if self.protocol_version:
+            headers["MCP-Protocol-Version"] = self.protocol_version
+        return headers
+
+
+async def _initialize_mcp_client(
+    client: httpx.AsyncClient,
+    provider_url: str,
+    auth_headers: Optional[Dict[str, str]],
+) -> MCPInitialization:
+    response = await client.post(
+        provider_url,
+        headers=_mcp_request_headers(auth_headers),
+        json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "ml-portal", "version": "1.0"},
+            },
+        },
+    )
+    response.raise_for_status()
+    payload = parse_mcp_response(response.text, request_id=1)
+    if isinstance(payload.get("error"), dict):
+        code = payload["error"].get("code")
+        suffix = f" (code {code})" if isinstance(code, int) else ""
+        raise ValueError(f"MCP initialize failed{suffix}")
+    result = payload.get("result")
+    if not isinstance(result, dict):
+        raise ValueError("MCP initialize response does not contain a result object")
+    initialization = MCPInitialization(response.headers.get("mcp-session-id"), result.get("protocolVersion"))
+    notification = await client.post(
+        provider_url,
+        headers=_mcp_request_headers(auth_headers, **initialization.headers()),
+        json=MCP_INITIALIZED_NOTIFICATION,
+    )
+    # Some older shims return a JSON-RPC body even though this is a notification.
+    notification.raise_for_status()
+    return initialization
+
+
 async def mcp_initialize(
     *,
     provider_url: str,
     timeout_s: int = 20,
     auth_headers: Optional[Dict[str, str]] = None,
-) -> str:
+) -> MCPInitialization:
     async with httpx.AsyncClient(timeout=timeout_s, verify=_mcp_http_verify()) as client:
-        response = await client.post(
-            provider_url,
-            headers=_mcp_request_headers(auth_headers),
-            json={
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": MCP_PROTOCOL_VERSION,
-                    "capabilities": {},
-                    "clientInfo": {"name": "ml-portal", "version": "1.0"},
-                },
-            },
-        )
-        response.raise_for_status()
-        session_id = response.headers.get("mcp-session-id")
-        if not session_id:
-            raise ValueError("MCP initialize response missing mcp-session-id")
-        return session_id
+        return await _initialize_mcp_client(client, provider_url, auth_headers)
 
 
 async def mcp_list_tools(
@@ -121,57 +168,56 @@ async def mcp_list_tools(
     timeout_s: int = 30,
     auth_headers: Optional[Dict[str, str]] = None,
 ) -> list[Dict[str, Any]]:
-    """Initialize an MCP session and return the full tools list."""
-    async with httpx.AsyncClient(timeout=timeout_s, verify=_mcp_http_verify()) as client:
-        init_response = await client.post(
-            provider_url,
-            headers=_mcp_request_headers(auth_headers),
-            json={
-                "jsonrpc": "2.0",
-                "id": 1,
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": MCP_PROTOCOL_VERSION,
-                    "capabilities": {},
-                    "clientInfo": {"name": "ml-portal", "version": "1.0"},
+    """Initialize the MCP connection and collect all pages of tools."""
+    async with (
+        asyncio.timeout(timeout_s),
+        httpx.AsyncClient(timeout=timeout_s, verify=_mcp_http_verify()) as client,
+    ):
+        initialization = await _initialize_mcp_client(client, provider_url, auth_headers)
+        headers = _mcp_request_headers(auth_headers, **initialization.headers())
+        tools: list[Dict[str, Any]] = []
+        seen_cursors: set[str] = set()
+        params: Dict[str, str] = {}
+        while True:
+            request_id = 2 + len(seen_cursors)
+            response = await client.post(
+                provider_url,
+                headers=headers,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "method": "tools/list",
+                    "params": params,
                 },
-            },
-        )
-        init_response.raise_for_status()
-        session_id = init_response.headers.get("mcp-session-id")
-        if not session_id:
-            raise ValueError(f"MCP initialize missing session id for {provider_url}")
-
-        tools_response = await client.post(
-            provider_url,
-            headers=_mcp_request_headers(auth_headers, **{"mcp-session-id": session_id}),
-            json={
-                "jsonrpc": "2.0",
-                "id": 2,
-                "method": "tools/list",
-                "params": {},
-            },
-        )
-        tools_response.raise_for_status()
-        payload = parse_mcp_response(tools_response.text)
-        if isinstance(payload.get("error"), dict):
-            code = payload["error"].get("code")
-            suffix = f" (code {code})" if isinstance(code, int) else ""
-            raise ValueError(f"MCP tools/list failed{suffix}")
-        result = payload.get("result")
-        if not isinstance(result, dict):
-            raise ValueError("MCP tools/list response does not contain a result object")
-        tools = result.get("tools", [])
-        if not isinstance(tools, list):
-            raise ValueError("MCP tools/list response does not contain a tools array")
-        return tools
+            )
+            response.raise_for_status()
+            payload = parse_mcp_response(response.text, request_id=request_id)
+            if isinstance(payload.get("error"), dict):
+                code = payload["error"].get("code")
+                suffix = f" (code {code})" if isinstance(code, int) else ""
+                raise ValueError(f"MCP tools/list failed{suffix}")
+            result = payload.get("result")
+            if not isinstance(result, dict):
+                raise ValueError("MCP tools/list response does not contain a result object")
+            page = result.get("tools")
+            if not isinstance(page, list) or not all(isinstance(tool, dict) for tool in page):
+                raise ValueError("MCP tools/list response does not contain a valid tools array")
+            tools.extend(page)
+            cursor = result.get("nextCursor")
+            if cursor is None:
+                return tools
+            if not isinstance(cursor, str) or cursor in seen_cursors:
+                raise ValueError("MCP tools/list returned an invalid or repeated cursor")
+            seen_cursors.add(cursor)
+            params = {"cursor": cursor}
 
 
 async def mcp_call_tool(
     *,
     provider_url: str,
-    session_id: str,
+    session_id: str | None,
     tool_name: str,
+    protocol_version: str | None = None,
     arguments: Optional[Dict[str, Any]] = None,
     timeout_s: int = 30,
     auth_headers: Optional[Dict[str, str]] = None,
@@ -185,7 +231,7 @@ async def mcp_call_tool(
         try:
             response = await client.post(
                 provider_url,
-                headers=_mcp_request_headers(auth_headers, **{"mcp-session-id": session_id}),
+                headers=_mcp_request_headers(auth_headers, **MCPInitialization(session_id, protocol_version).headers()),
                 json={
                     "jsonrpc": "2.0",
                     "id": 2,
@@ -237,7 +283,7 @@ async def mcp_call_tool(
             ).bounded_dump()
             raise MCPCallFailure(failure)
         try:
-            payload = parse_mcp_response(response.text)
+            payload = parse_mcp_response(response.text, request_id=2)
         except Exception as exc:
             failure = MCPFailure(
                 kind=MCPFailureKind.PROTOCOL,

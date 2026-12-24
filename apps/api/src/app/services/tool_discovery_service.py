@@ -131,6 +131,7 @@ class ToolDiscoveryService:
             include_local=include_local,
             full_mcp_scan=provider_instance_id is None,
             scanned_provider_ids=scanned_provider_ids,
+            failed_provider_ids=[UUID(failure["provider_instance_id"]) for failure in self._last_mcp_scan_failures],
         )
         deleted_inactive = await self._delete_inactive_tools()
 
@@ -392,12 +393,11 @@ class ToolDiscoveryService:
         scanned_provider_ids: List[UUID] = []
         failed_providers: List[Dict[str, str]] = []
         for provider in providers:
-            if not provider.url:
-                continue
             try:
+                if not provider.url:
+                    raise ValueError("MCP provider has no URL configured")
                 auth_headers = await self._direct_auth_headers(provider)
                 tools = await self._fetch_mcp_tools(provider.url, auth_headers)
-                scanned_provider_ids.append(provider.id)
                 for tool in tools:
                     tool_name = tool.get("name", "")
                     if not tool_name:
@@ -429,6 +429,7 @@ class ToolDiscoveryService:
                         now=now,
                     )
                     total += 1
+                scanned_provider_ids.append(provider.id)
             except Exception as e:
                 logger.exception("MCP scan failed for provider %s (%s)", provider.slug, provider.url)
                 failed_providers.append(
@@ -611,6 +612,7 @@ class ToolDiscoveryService:
         include_local: bool,
         full_mcp_scan: bool,
         scanned_provider_ids: List[UUID],
+        failed_provider_ids: List[UUID],
     ) -> int:
         """Mark tools not seen in current scan scope as inactive."""
         predicates = []
@@ -621,7 +623,13 @@ class ToolDiscoveryService:
             # and leak into runtime prompts as fake system tools.
             predicates.append(DiscoveredTool.source == "local")
         if full_mcp_scan:
-            predicates.append(DiscoveredTool.source == "mcp")
+            mcp_scope = DiscoveredTool.source == "mcp"
+            if failed_provider_ids:
+                mcp_scope = mcp_scope & or_(
+                    DiscoveredTool.provider_instance_id.is_(None),
+                    DiscoveredTool.provider_instance_id.not_in(failed_provider_ids),
+                )
+            predicates.append(mcp_scope)
         elif scanned_provider_ids:
             predicates.append(
                 (DiscoveredTool.source == "mcp")
