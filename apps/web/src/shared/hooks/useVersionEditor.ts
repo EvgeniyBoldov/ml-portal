@@ -10,7 +10,7 @@
  * - Mode detection
  * - Navigation
  */
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useErrorToast, useSuccessToast } from '@/shared/ui/Toast';
@@ -89,17 +89,27 @@ export function useVersionEditor<
 
   const isCreate = !versionParam || versionParam === 'new';
   const versionNumber = isCreate ? 0 : parseInt(versionParam!, 10);
-  const fromVersionNumber = fromVersionParam
-    ? parseInt(fromVersionParam, 10)
-    : 0;
+  const isClone = isCreate && fromVersionParam != null;
+  const fromVersionNumber = Number(fromVersionParam || 0);
+  const hasValidSource =
+    isClone && Number.isSafeInteger(fromVersionNumber) && fromVersionNumber > 0;
   const modeParam = searchParams.get('mode');
   const mode: EntityPageMode = isCreate
     ? 'create'
     : (modeParam as EntityPageMode) || 'view';
 
-  const [formData, setFormData] = useState<Partial<TForm>>(
-    config.getInitialFormData()
-  );
+  const formTarget = JSON.stringify([
+    slug,
+    versionParam,
+    isClone ? fromVersionParam : null,
+  ]);
+  const [draft, setDraft] = useState<{
+    target: string;
+    data: Partial<TForm> | null;
+  }>({ target: formTarget, data: null });
+  if (draft.target !== formTarget) {
+    setDraft({ target: formTarget, data: null });
+  }
   const [saving, setSaving] = useState(false);
 
   // ─── Queries ───
@@ -110,29 +120,36 @@ export function useVersionEditor<
     enabled: !!slug,
   });
 
-  const { data: existingVersion, isLoading } = useQuery({
+  const { data: existingVersion, isLoading: isVersionLoading } = useQuery({
     queryKey: config.queryKeys.versionDetail(slug, versionNumber),
     queryFn: () => config.api.getVersion(slug, versionNumber),
     enabled: !isCreate && !!slug && versionNumber > 0,
   });
 
-  const { data: sourceVersion } = useQuery({
+  const sourceQuery = useQuery({
     queryKey: config.queryKeys.versionDetail(slug, fromVersionNumber),
     queryFn: () => config.api.getVersion(slug, fromVersionNumber),
-    enabled: isCreate && !!slug && fromVersionNumber > 0,
+    enabled: hasValidSource && !!slug,
   });
+  const sourceVersion = hasValidSource ? sourceQuery.data : undefined;
+  const isSourceLoading =
+    hasValidSource && !sourceVersion && sourceQuery.isPending;
+  const sourceError =
+    isClone && !sourceVersion && !isSourceLoading
+      ? 'Не удалось загрузить исходную версию'
+      : undefined;
+  const canSave = !isClone || Boolean(sourceVersion);
+  const isLoading = isVersionLoading || isSourceLoading;
 
-  // ─── Sync form ───
-
-  useEffect(() => {
-    if (isCreate && sourceVersion) {
-      setFormData(config.getInitialFormData(sourceVersion));
-    } else if (isCreate) {
-      setFormData(config.getInitialFormData());
-    } else if (existingVersion) {
-      setFormData(config.getInitialFormData(existingVersion));
-    }
-  }, [existingVersion, isCreate, sourceVersion]);
+  const formData =
+    (draft.target === formTarget ? draft.data : null) ??
+    config.getInitialFormData(isCreate ? sourceVersion : existingVersion);
+  const clearDraft = () =>
+    setDraft(current =>
+      current.target === formTarget
+        ? { target: formTarget, data: null }
+        : current
+    );
 
   // ─── Mutations ───
 
@@ -175,7 +192,7 @@ export function useVersionEditor<
         config.queryKeys.versionDetail(slug, versionNumber),
         updated
       );
-      setFormData(config.getInitialFormData(updated));
+      clearDraft();
       invalidateParent();
       invalidateVersionsList();
       invalidateVersion();
@@ -192,7 +209,7 @@ export function useVersionEditor<
         config.queryKeys.versionDetail(slug, versionNumber),
         updated
       );
-      setFormData(config.getInitialFormData(updated));
+      clearDraft();
       invalidateParent();
       invalidateVersionsList();
       invalidateVersion();
@@ -208,7 +225,7 @@ export function useVersionEditor<
         config.queryKeys.versionDetail(slug, versionNumber),
         updated
       );
-      setFormData(config.getInitialFormData(updated));
+      clearDraft();
       invalidateParent();
       invalidateVersionsList();
       invalidateVersion();
@@ -249,10 +266,20 @@ export function useVersionEditor<
 
   // ─── Handlers ───
 
-  const handleFieldChange = (key: string, value: unknown) =>
-    setFormData(prev => ({ ...prev, [key]: value }) as Partial<TForm>);
+  const handleFieldChange = (key: string, value: unknown) => {
+    if (!canSave) return;
+    setDraft(current =>
+      current.target === formTarget
+        ? {
+            target: formTarget,
+            data: { ...(current.data ?? formData), [key]: value },
+          }
+        : current
+    );
+  };
 
   const handleSave = async () => {
+    if (!canSave) return;
     setSaving(true);
     try {
       const payload = config.buildCreatePayload(formData, sourceVersion);
@@ -274,8 +301,7 @@ export function useVersionEditor<
     if (isCreate) {
       navigate(`${config.basePath}/${slug}`);
     } else {
-      if (existingVersion)
-        setFormData(config.getInitialFormData(existingVersion));
+      clearDraft();
       setSearchParams({});
     }
   };
@@ -288,6 +314,8 @@ export function useVersionEditor<
     formData,
     saving,
     isLoading,
+    canSave,
+    sourceError,
 
     // Data
     parent,

@@ -18,6 +18,7 @@ from app.workers.session_factory import get_worker_session
 from app.workers.a2a_delivery import deliver_pending_results
 
 logger = logging.getLogger(__name__)
+DISPATCH_LEASE_SECONDS = 120
 
 
 def _lease_seconds() -> int:
@@ -118,8 +119,9 @@ async def _dispatch_batch(limit: int = 25) -> int:
         service = DurableRuntimeService(session)
         await service.accept_due_timers(limit=limit)
         await service.expire_due_a2a_interactions(limit=limit)
-        ready_ids = await service.list_ready_segment_ids(limit=limit)
+        ready_ids = await service.reserve_segment_dispatches(limit=limit, lease_seconds=DISPATCH_LEASE_SECONDS)
         await session.commit()
+    # If publication fails or the dispatcher exits here, the reservation expires.
     for segment_id in ready_ids:
         execute_durable_runtime_segment.delay(str(segment_id))
         sent += 1

@@ -11,6 +11,10 @@ class AssignmentIdentityNotLinked(ValueError):
     """The supplied identity cannot be resolved safely."""
 
 
+class AssignmentIdentityDisabled(AssignmentIdentityNotLinked):
+    """The existing identity link points to a disabled account."""
+
+
 class ExternalAssignmentIdentityService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -26,7 +30,9 @@ class ExternalAssignmentIdentityService:
         link = await self.session.get(ExternalAssignmentIdentity, key)
         if link is not None:
             user = await self.session.get(Users, link.user_id)
-            if user is not None and user.is_enabled and user.auth_provider == "ldap" and user.last_login_at is not None:
+            if user is not None and not user.is_enabled:
+                raise AssignmentIdentityDisabled
+            if user is not None and user.auth_provider == "ldap" and user.last_login_at is not None:
                 return user
             raise AssignmentIdentityNotLinked
 

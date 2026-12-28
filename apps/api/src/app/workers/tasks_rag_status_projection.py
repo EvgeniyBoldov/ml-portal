@@ -5,12 +5,12 @@ import asyncio
 from uuid import UUID
 
 from redis.asyncio import Redis
-from sqlalchemy import select
+from sqlalchemy import delete, func, select
 
 from app.celery_app import app as celery_app
 from app.core.config import get_settings
 from app.core.logging import get_logger
-from app.models.collection import Collection
+from app.models.collection import Collection, RAGProjectionRequest
 from app.services.collection.status_snapshot_service import CollectionStatusSnapshotService
 from app.services.rag_event_publisher import RAGEventPublisher
 from app.workers.session_factory import get_worker_session
@@ -63,7 +63,13 @@ async def _refresh_collections(collection_ids: list[str]) -> None:
                     .with_for_update()
                     .execution_options(populate_existing=True)
                 )
+                # Consume only requests visible BEFORE taking the readiness
+                # snapshot. Later inserts survive, and failure rolls back deletion.
+                await session.execute(delete(RAGProjectionRequest).where(
+                    RAGProjectionRequest.collection_id == UUID(collection_id)
+                ))
                 if collection is None:
+                    await session.commit()
                     continue
                 await CollectionStatusSnapshotService(session).sync_collection_status(
                     collection,
@@ -75,6 +81,25 @@ async def _refresh_collections(collection_ids: list[str]) -> None:
             failures.append(collection_id)
     if failures:
         raise RuntimeError(f"Collection status refresh failed for {len(failures)} collection(s)")
+
+
+async def _recover_pending() -> int:
+    async with get_worker_session() as session:
+        # Sample distinct collections so a permanently failing item cannot
+        # block recovery of the rest of the backlog.
+        ids = await session.scalars(
+            select(RAGProjectionRequest.collection_id)
+            .group_by(RAGProjectionRequest.collection_id)
+            .order_by(func.random()).limit(50)
+        )
+        pending = [str(value) for value in ids]
+    await _refresh_collections(pending)
+    return len(pending)
+
+
+@celery_app.task(queue="maintenance.default")
+def recover_rag_status_projections() -> int:
+    return asyncio.run(_recover_pending())
 
 
 @celery_app.task(

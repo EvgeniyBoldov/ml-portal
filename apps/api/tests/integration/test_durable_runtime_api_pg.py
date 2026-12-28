@@ -344,6 +344,14 @@ def test_a2a_admission_and_result_retry(database, monkeypatch):
                 await session.execute(text("INSERT INTO users (id, login) VALUES (:id, :login)"), {
                     "id": user_id, "login": str(user_id),
                 })
+                await session.execute(text(
+                    "UPDATE users SET auth_provider = 'ldap', last_login_at = now() WHERE id = :id"
+                ), {"id": user_id})
+                session.add(ExternalAssignmentIdentity(
+                    source="clouds:express",
+                    external_id=str(external_id if user_id == owner_id else other_owner_id),
+                    user_id=user_id,
+                ))
             await session.execute(text(
                 "INSERT INTO agents (id, slug, name, execution_modes) "
                 "VALUES (:id, 'data-agent', 'Data Agent', ARRAY['a2a'])"
@@ -382,7 +390,7 @@ def test_a2a_admission_and_result_retry(database, monkeypatch):
         for response in executor.map(submit, [body, {**body, "source": legacy_source}]):
             assert response.status_code == 202, response.text
             assert response.json() == {"task_id": "task-184"}
-    assert submit({**body, "user": {"clouds": str(uuid4())}}).status_code == 409
+    assert submit({**body, "user": {"clouds": str(other_owner_id)}}).status_code == 409
     assert submit({**body, "source": {"type": "clouds"}}).status_code == 422
     assert poll("task-184").json()["status"] == "queued"
     assert poll("task-184", source="other").status_code == 404
@@ -469,7 +477,8 @@ def test_a2a_admission_and_result_retry(database, monkeypatch):
     assert submit(agent_body).status_code == 202
     assert submit(agent_body).status_code == 202
     assert submit({**agent_body, "data": {"keys": []}}).status_code == 409
-    assert submit({**agent_body, "agent": None}).status_code == 409
+    assert submit({**agent_body, "agent": None}).status_code == 422
+    assert submit({key: value for key, value in agent_body.items() if key != "agent"}).status_code == 409
     assert submit({**agent_body, "task_id": "task-184"}).status_code == 409
     assert poll("direct/1").json()["status"] == "queued"
     assert poll("direct/1", source="other").status_code == 404
@@ -1183,10 +1192,8 @@ def test_run_credential_ttl_expiry_and_lazy_purge(database):
     asyncio.run(reload())
 
 
-def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
-    """An integration token may assert the initiator by mail; a matched
-    portal user owns the task (their RBAC, their credentials), otherwise the
-    integration runtime owner keeps the current behaviour."""
+def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch, caplog):
+    """Use the asserted user's RBAC and fall back only when configured."""
     from unittest.mock import AsyncMock
 
     from app.api.v1.routers import a2a
@@ -1201,6 +1208,7 @@ def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
     person_id, tenant_id, agent_id = uuid4(), uuid4(), uuid4()
     old_tenant_id = uuid4()
     dupe_a, dupe_b = uuid4(), uuid4()
+    disabled_id, disabled_huid = uuid4(), uuid4()
     settings = Settings(DURABLE_RUNTIME_ENABLED=True)
     monkeypatch.setattr(a2a, "get_settings", lambda: settings)
     monkeypatch.setattr(bearer_authentication_service, "get_settings", lambda: settings)
@@ -1225,7 +1233,7 @@ def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
                 "(:disabled, 'onbehalf-disabled', 'petrov@example.org'), "
                 "(:dupe_a, 'onbehalf-dupe-a', 'dupe@example.org'), "
                 "(:dupe_b, 'onbehalf-dupe-b', 'dupe@example.org')"
-            ), {"person": person_id, "disabled": uuid4(), "dupe_a": dupe_a, "dupe_b": dupe_b})
+            ), {"person": person_id, "disabled": disabled_id, "dupe_a": dupe_a, "dupe_b": dupe_b})
             session.add(UserTenants(user_id=person_id, tenant_id=tenant_id, is_default=True))
             await session.execute(text(
                 "INSERT INTO agents (id, slug, name, execution_modes) "
@@ -1238,6 +1246,9 @@ def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
             integration, _, token = await AssignmentIntegrationsService(session).issue_for_name(
                 "OnBehalf", "Mail bot", "Operator", 1,
             )
+            session.add(ExternalAssignmentIdentity(
+                source=integration.source, external_id=str(disabled_huid), user_id=disabled_id,
+            ))
             session.add(RbacRule(level="integration", owner_integration_id=integration.id,
                                  resource_type="agent", resource_id=agent_id, effect="allow"))
             await session.execute(text(
@@ -1280,12 +1291,46 @@ def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
         path = "/api/v1/a2a/tasks"
         # Matched mail (case-insensitive): the task belongs to the portal user.
         assert client.post(path, json=body("known", "IVANOV@example.org"), headers=headers).status_code == 202
-        # Unknown mail: the integration runtime owner keeps the task.
-        assert client.post(path, json=body("unknown", "ghost@example.org"), headers=headers).status_code == 202
-        # Ambiguous mail (two accounts): refuse to guess, keep the owner.
-        assert client.post(path, json=body("ambiguous", "dupe@example.org"), headers=headers).status_code == 202
-        # Disabled account: keep the owner.
-        assert client.post(path, json=body("disabled", "petrov@example.org"), headers=headers).status_code == 202
+        for payload, code in (
+            (body("unknown", "ghost@example.org"), "a2a_user_unresolved"),
+            (body("ambiguous", "dupe@example.org"), "a2a_user_unresolved"),
+            ({**body("empty-user"), "user": {}}, "a2a_user_unresolved"),
+            (body("disabled", "petrov@example.org"), "a2a_user_disabled"),
+            ({
+                **body("disabled-huid"),
+                "user": {"clouds": str(disabled_huid), "mail": "ivanov@example.org"},
+            }, "a2a_user_disabled"),
+        ):
+            rejected = client.post(path, json=payload, headers=headers)
+            assert rejected.status_code == 403, rejected.text
+            assert rejected.json()["code"] == code
+        assert any(
+            "a2a_initiator_unresolved" in message and "result=no_match decision=reject" in message
+            and "user_fields=['mail']" in message and "user_mail='ghost@example.org'" in message
+            for message in caplog.messages
+        )
+        monkeypatch.setattr(settings, "A2A_ALLOW_UNMATCHED_USER_FALLBACK", True)
+        missing_huid = str(uuid4())
+        for payload in (
+            body("fallback-mail", "ghost@example.org"),
+            {**body("fallback-huid"), "user": {"clouds": missing_huid, "name": "Extra metadata"}},
+        ):
+            accepted = client.post(path, json=payload, headers=headers)
+            assert accepted.status_code == 202, accepted.text
+        assert any(
+            "result=missing_mail decision=use_integration" in message
+            and "user_fields=['clouds', 'name']" in message and f"user_clouds='{missing_huid}'" in message
+            and "Extra metadata" not in message
+            for message in caplog.messages
+        )
+        for payload, code in (
+            (body("ambiguous-fallback", "dupe@example.org"), "a2a_user_unresolved"),
+            (body("disabled-fallback", "petrov@example.org"), "a2a_user_disabled"),
+        ):
+            rejected = client.post(path, json=payload, headers=headers)
+            assert rejected.status_code == 403, rejected.text
+            assert rejected.json()["code"] == code
+        assert client.post(path, json=body("integration-owner"), headers=headers).status_code == 202
         asyncio.run(move_runtime_owner_to_old_tenant())
         planner = {"task_id": "no-user", "conversation_id": "conv", "data": {"text": "Проверь статус заявки"}}
         accepted = client.post(path, json=planner, headers=headers)
@@ -1309,10 +1354,11 @@ def test_a2a_on_behalf_user_runs_as_matched_portal_user(database, monkeypatch):
             }
             assert invocations["known"].user_id == person_id
             assert invocations["known"].a2a_context["on_behalf_of"] == str(person_id)
-            assert invocations["unknown"].user_id == integration.runtime_user_id
-            assert "on_behalf_of" not in invocations["unknown"].a2a_context
-            assert invocations["ambiguous"].user_id == integration.runtime_user_id
-            assert invocations["disabled"].user_id == integration.runtime_user_id
+            integration_tasks = {"integration-owner", "fallback-mail", "fallback-huid"}
+            assert set(invocations) == {"known"} | integration_tasks
+            for task_id in integration_tasks:
+                assert invocations[task_id].user_id == integration.runtime_user_id
+                assert "on_behalf_of" not in invocations[task_id].a2a_context
             membership = await session.scalar(select(UserTenants).where(
                 UserTenants.user_id == integration.runtime_user_id,
             ))
@@ -1403,6 +1449,7 @@ def test_a2a_user_token_credentials_are_accepted_and_stored(database, monkeypatc
         path = "/api/v1/a2a/tasks"
         body = {
             "task_id": task_id, "conversation_id": "conv", "agent": "data-agent", "data": {},
+            "user": {"mail": "unmatched@example.org"},
             "credentials": [{"source_slug": "external-system", "auth_type": "bearer", "token": blob}],
         }
         assert client.post(path, json=body, headers=headers).status_code == 202

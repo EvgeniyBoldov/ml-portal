@@ -12,7 +12,14 @@ A replay subscription is scoped to that portal user and run.
 
 ## Lifecycle
 
-The active segment is queued in PostgreSQL. A worker acquires a leased claim
+The active segment is queued in PostgreSQL. Before sending a batch to Celery,
+the dispatcher locks available rows with `SKIP LOCKED` and commits a 120-second
+publication reservation (`dispatch_lease_until`, migration 0231). Other dispatchers
+skip reserved segments. If delivery fails or a worker never claims the segment,
+the dispatcher can publish it again after expiry. Duplicate deliveries remain
+possible, so the worker still verifies ownership when claiming the segment.
+
+A worker acquires a leased claim
 and enters the normal chat pipeline. TurnPreflight handles initial routing and
 may ask a question. A human answer returns to the saved requester. The planner
 may propose `wait_until` for a durable run. The runtime validates an absolute

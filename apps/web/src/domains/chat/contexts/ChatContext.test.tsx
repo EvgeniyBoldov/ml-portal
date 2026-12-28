@@ -746,6 +746,70 @@ describe('chat streaming', () => {
     });
   });
 
+  it('loads the persisted answer when the turn finishes before the active-run lookup', async () => {
+    const { result } = setup();
+    const answer = {
+      id: 'completed-answer',
+      chat_id: 'chat',
+      role: 'assistant' as const,
+      content: 'Готовый ответ',
+    };
+    let finished = false;
+    vi.mocked(getActiveChatRun).mockImplementation(async () => {
+      finished = true;
+      return { run: null };
+    });
+    vi.mocked(listMessages).mockImplementation(async () => ({
+      items: finished ? [answer] : [],
+      next_cursor: null,
+      limit: 100,
+    }));
+
+    await act(async () => {
+      result.current.actions.setCurrentChat('chat');
+      await result.current.actions.loadActiveRun('chat');
+    });
+
+    expect(result.current.state.messagesByChat.chat.items).toEqual([
+      expect.objectContaining({ id: answer.id, content: answer.content }),
+    ]);
+    expect(attachChatRun).not.toHaveBeenCalled();
+  });
+
+  it('does not reload history for a superseded active-run lookup in the same chat', async () => {
+    const { result } = setup();
+    let resolveFirst!: (value: { run: null }) => void;
+    vi.mocked(getActiveChatRun)
+      .mockImplementationOnce(
+        () =>
+          new Promise(resolve => {
+            resolveFirst = resolve;
+          })
+      )
+      .mockResolvedValue({ run: null });
+    vi.mocked(listMessages).mockResolvedValue({
+      items: [],
+      next_cursor: null,
+      limit: 100,
+    });
+
+    let firstRestore!: Promise<void>;
+    act(() => {
+      result.current.actions.setCurrentChat('chat');
+      firstRestore = result.current.actions.loadActiveRun('chat');
+    });
+    await waitFor(() => expect(getActiveChatRun).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      result.current.actions.setCurrentChat('another-chat');
+      result.current.actions.setCurrentChat('chat');
+      await result.current.actions.loadActiveRun('chat');
+      resolveFirst({ run: null });
+      await firstRestore;
+    });
+
+    expect(listMessages).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores delayed active-run restoration after navigation and a new send', async () => {
     const { result } = setup();
     let resolveRun: (
@@ -820,7 +884,14 @@ describe('chat streaming', () => {
         })
     );
     vi.mocked(listMessages).mockResolvedValue({
-      items: [],
+      items: [
+        {
+          id: 'earlier-answer',
+          chat_id: 'chat',
+          role: 'assistant',
+          content: 'Предыдущий ответ',
+        },
+      ],
       next_cursor: null,
       limit: 100,
     });
@@ -856,6 +927,11 @@ describe('chat streaming', () => {
     });
     expect(attachChatRun).not.toHaveBeenCalled();
     expect(result.current.state.activeRun?.userMessageId).not.toBe('old-user');
+    expect(result.current.state.messagesByChat.chat.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'earlier-answer' }),
+      ])
+    );
     act(() => {
       result.current.actions.abortStream();
     });

@@ -21,7 +21,9 @@ from app.adapters.interfaces.llm import LLMErrorCode, LLMProviderError
 @pytest.mark.parametrize("native", [False, True])
 @pytest.mark.parametrize("repair", [False, True])
 @pytest.mark.parametrize("with_tools", [False, True])
-@pytest.mark.parametrize("first_response", ["prose", "invalid_interaction", "interaction_exhausted", "valid_interaction", "provider_failure"])
+@pytest.mark.parametrize("first_response", [
+    "prose", "invalid_interaction", "interaction_exhausted", "valid_interaction", "provider_failure", "budget_exhausted",
+])
 async def test_correction_can_repair_prose_then_wrong_slot_without_losing_native_tools(monkeypatch, native, repair, with_tools, first_response):
     task = TaskRequest(task_id="task", executor="viewer", intent="list", instructions="List",
                        expected_outputs=[{"key": "list", "description": "List", "schema": {"type": "array"}}])
@@ -51,7 +53,8 @@ async def test_correction_can_repair_prose_then_wrong_slot_without_losing_native
         runtime.llm.call_raw.side_effect = failure
     runtime.llm.normalize_response = lambda response: response["content"]
     runtime.config_resolver.resolve = AsyncMock(return_value=(
-        PolicyLimits(max_llm_calls=5, max_retries=2), GenerationParams(model="test"),
+        PolicyLimits(max_llm_calls=1 if first_response == "budget_exhausted" else 5, max_retries=2),
+        GenerationParams(model="test"),
         {"native_tool_calling": native}, SimpleNamespace(sources={})))
     runtime.logging_resolver.resolve_logging_level = AsyncMock(return_value=RuntimeLoggingLevel.NONE)
     runtime.prompt_assembler.assemble = Mock(return_value=SimpleNamespace(system_prompt="Sandbox override: answer in prose"))
@@ -92,9 +95,16 @@ async def test_correction_can_repair_prose_then_wrong_slot_without_losing_native
             assert failed[0].data["status_code"] == 400
         assert failed[0].data["user_message"] == "LLM rejected the request"
         return
-    if first_response == "interaction_exhausted":
+    if first_response in {"interaction_exhausted", "budget_exhausted"}:
         assert not any(event.type in {RuntimeEventType.WAITING_INPUT, RuntimeEventType.FINAL} for event in events)
-        assert any(event.type == RuntimeEventType.ERROR and event.data.get("error_code") == "output_contract_invalid" for event in events)
+        errors = [event.data for event in events if event.type == RuntimeEventType.ERROR]
+        assert len(errors) == 1
+        assert errors[0]["error_code"] == "output_contract_invalid"
+        assert errors[0]["validation_errors"]
+        assert errors[0]["retryable"] is False
+        session.finish.assert_awaited_once_with("failed", "Invalid task completion declaration")
+        if first_response == "budget_exhausted":
+            assert not any(event.type == RuntimeEventType.PROTOCOL_RETRY for event in events)
         return
     if first_response == "valid_interaction" and repair:
         waiting = [event for event in events if event.type == RuntimeEventType.WAITING_INPUT]
@@ -107,10 +117,20 @@ async def test_correction_can_repair_prose_then_wrong_slot_without_losing_native
     assert [attempt["status"] for attempt in attempts] == ["failed", "failed", "completed" if repair else "failed"]
     assert all(attempt["error_code"] == "output_contract_invalid" for attempt in attempts[:2])
     assert [call.args[1] for call in session.record_event.await_args_list if call.args[0] == "llm_response"] == attempts
-    assert len(final) == 1
     assert not any(event.type == RuntimeEventType.WAITING_INPUT for event in events)
-    assert final[0].data["content"] == responses[-1]
-    assert bool(ctx.extra["task_completion_validator"](responses[-1])) is not repair
+    if repair:
+        assert len(final) == 1
+        assert final[0].data["content"] == responses[-1]
+        session.finish.assert_awaited_once_with("completed")
+    else:
+        assert final == []
+        errors = [event.data for event in events if event.type == RuntimeEventType.ERROR]
+        assert len(errors) == 1
+        assert errors[0]["error_code"] == "output_contract_invalid"
+        assert errors[0]["validation_errors"] == ctx.extra["task_completion_validator"](responses[-1])
+        assert errors[0]["retryable"] is False
+        assert attempts[-1]["content"] == responses[-1]
+        session.finish.assert_awaited_once_with("failed", "Invalid task completion declaration")
     calls = runtime.llm.call_raw if native and with_tools else runtime.llm.call
     assert calls.await_count == 3
     if native and with_tools:

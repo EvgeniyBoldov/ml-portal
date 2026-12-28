@@ -747,13 +747,19 @@ class AgentExecutor:
                     final_diagnostics = {
                         key: runtime_event.data[key] for key in (
                             "status_code", "provider_type", "provider_code", "provider_message", "provider_param",
-                            "user_message", "operator_message",
+                            "user_message", "operator_message", "retry_scope", "validation_stage", "validation_errors",
                         ) if runtime_event.data.get(key) is not None
                     }
                     final_error = str(runtime_event.data.get("error", "") or "sub_agent_error")
                     raw_code = runtime_event.data.get("error_code")
                     if raw_code is not None:
                         final_error_code = str(raw_code)
+                    if (
+                        final_error_code == "output_contract_invalid"
+                        and final_diagnostics.get("validation_stage") == "agent_terminal_response"
+                        and not ctx.extra.get("shadow_execution")
+                    ):
+                        final_error_code = "agent_task_completion_invalid"
                     if "retryable" in runtime_event.data:
                         final_retryable = bool(runtime_event.data.get("retryable"))
                     elif "recoverable" in runtime_event.data:

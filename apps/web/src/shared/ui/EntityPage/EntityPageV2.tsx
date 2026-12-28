@@ -68,6 +68,7 @@ export interface EntityPageV2Props {
   mode: EntityPageMode;
   /** Loading state */
   loading?: boolean;
+  loadError?: string;
   /** Saving state */
   saving?: boolean;
   /** Breadcrumbs */
@@ -100,6 +101,7 @@ export function EntityPageV2({
   subtitle,
   mode,
   loading = false,
+  loadError,
   saving = false,
   breadcrumbs,
   backPath,
@@ -164,7 +166,12 @@ export function EntityPageV2({
         >
           Отмена
         </Button>,
-        <Button key="save" variant="primary" onClick={onSave} disabled={saving}>
+        <Button
+          key="save"
+          variant="primary"
+          onClick={onSave}
+          disabled={saving || !onSave}
+        >
           {saving ? 'Создание...' : 'Создать'}
         </Button>
       );
@@ -178,7 +185,12 @@ export function EntityPageV2({
         >
           Отмена
         </Button>,
-        <Button key="save" variant="primary" onClick={onSave} disabled={saving}>
+        <Button
+          key="save"
+          variant="primary"
+          onClick={onSave}
+          disabled={saving || !onSave}
+        >
           {saving ? 'Сохранение...' : 'Сохранить'}
         </Button>
       );
@@ -309,6 +321,10 @@ export function EntityPageV2({
       <div className={pageStyles.tabContent}>
         {loading ? (
           <div className={pageStyles.loading}>Загрузка...</div>
+        ) : loadError ? (
+          <div className={pageStyles.loading} role="alert">
+            {loadError}
+          </div>
         ) : (
           renderTabContent()
         )}

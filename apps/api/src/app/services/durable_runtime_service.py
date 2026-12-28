@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import Select, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat_turn import ChatTurn
@@ -142,8 +142,9 @@ class DurableRuntimeService:
         await self.session.flush()
         return run
 
-    async def list_ready_segment_ids(self, limit: int = 100) -> list[uuid.UUID]:
-        rows = await self.session.scalars(
+    @staticmethod
+    def _ready_segments(limit: int) -> Select[tuple[DurableRuntimeSegment]]:
+        return (
             select(DurableRuntimeSegment)
             .where(
                 or_(
@@ -151,10 +152,31 @@ class DurableRuntimeService:
                     (DurableRuntimeSegment.status == "running") & (DurableRuntimeSegment.lease_until <= func.clock_timestamp()),
                 )
             )
-            .order_by(DurableRuntimeSegment.available_at, DurableRuntimeSegment.created_at)
+            .order_by(DurableRuntimeSegment.available_at, DurableRuntimeSegment.created_at, DurableRuntimeSegment.id)
             .limit(max(1, min(limit, 1000)))
         )
+
+    async def list_ready_segment_ids(self, limit: int = 100) -> list[uuid.UUID]:
+        rows = await self.session.scalars(self._ready_segments(limit))
         return [row.id for row in rows.all()]
+
+    async def reserve_segment_dispatches(self, *, limit: int, lease_seconds: int) -> list[uuid.UUID]:
+        """Reserve publish attempts in PostgreSQL before sending work to the broker."""
+        rows = await self.session.scalars(
+            self._ready_segments(limit)
+            .where(or_(
+                DurableRuntimeSegment.dispatch_lease_until.is_(None),
+                DurableRuntimeSegment.dispatch_lease_until <= func.clock_timestamp(),
+            ))
+            .with_for_update(skip_locked=True)
+        )
+        segments = rows.all()
+        if segments:
+            lease_until = await self._db_now() + timedelta(seconds=lease_seconds)
+            for segment in segments:
+                segment.dispatch_lease_until = lease_until
+            await self.session.flush()
+        return [segment.id for segment in segments]
 
     async def claim_segment(self, segment_id: uuid.UUID, *, worker_id: str, lease_seconds: int = 60) -> DurableRuntimeClaim | None:
         run_id = await self.session.scalar(select(DurableRuntimeSegment.run_id).where(DurableRuntimeSegment.id == segment_id))
@@ -168,6 +190,7 @@ class DurableRuntimeService:
         ).execution_options(populate_existing=True).with_for_update(skip_locked=True))
         if segment is None or run is None:
             return None
+        segment.dispatch_lease_until = None
         if run is None or run.status in {"completed", "failed", "cancelled"}:
             now = await self._db_now()
             segment.status = "cancelled"
@@ -471,6 +494,7 @@ class DurableRuntimeService:
                     segment.status = "cancelled"
                     segment.claim_id = None
                     segment.lease_until = None
+                    segment.dispatch_lease_until = None
                     segment.finished_at = now
             timer_pause_id = None
             for pause in (await self.session.scalars(select(DurableRuntimePause).where(DurableRuntimePause.run_id == run_id, DurableRuntimePause.status == "active").with_for_update())).all():

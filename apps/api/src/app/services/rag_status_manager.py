@@ -22,6 +22,7 @@ from app.services.rag_status_policy import (
     is_retry_supported,
     split_stage_name,
 )
+from app.models.collection import RAGProjectionRequest
 from app.models.rag import RAGDocument
 from app.models.tenant import Tenants
 from app.models.model_registry import ModelRegistry, ModelType, ModelStatus, HealthStatus
@@ -81,6 +82,10 @@ class RAGStatusManager:
         if events:
             payload["events"].extend(events)
         if collection_ids:
+            # Keep a durable request even if the process dies before after_commit.
+            # Separate inserts also respect rollback of individual savepoints.
+            for collection_id in set(collection_ids):
+                self.session.add(RAGProjectionRequest(collection_id=collection_id))
             existing = set(payload["collection_ids"])
             payload["collection_ids"] = sorted(existing | {str(item) for item in collection_ids})
         if not event.contains(sync_session, "after_commit", _dispatch_rag_status_queue):

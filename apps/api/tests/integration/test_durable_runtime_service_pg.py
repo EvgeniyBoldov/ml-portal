@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
+from kombu.exceptions import OperationalError
 from sqlalchemy import select, text
 from sqlalchemy.schema import CreateTable
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -27,6 +28,7 @@ from app.models.user import Users
 from app.models.shadow_invocation import ShadowInvocation
 from app.models.runtime_observability import RuntimeExecutionEvent
 from app.services.durable_runtime_service import DurableRuntimeConflict, DurableRuntimeService
+from app.workers import tasks_durable_runtime
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.skipif(os.getenv("DURABLE_RUNTIME_PG") != "1", reason="requires local PostgreSQL")]
 
@@ -50,9 +52,11 @@ async def database():
     try:
         async with scoped.begin() as connection:
             await connection.run_sync(lambda sync: sync.execute(CreateTable(Users.__table__)))
+            await connection.run_sync(lambda sync: ChatMessages.__table__.c.role.type.create(sync, checkfirst=True))
             await connection.exec_driver_sql(
                 "CREATE TABLE tenants (id uuid primary key, is_active boolean, lifecycle_status text, created_at timestamptz)"
             )
+            await connection.exec_driver_sql("CREATE TABLE agents (slug varchar primary key, name varchar not null)")
             await connection.run_sync(lambda sync: Base.metadata.create_all(sync, tables=tables))
         yield scoped
     finally:
@@ -71,6 +75,71 @@ async def _fixture(session):
     session.add(ChatTurn(id=turn_id, chat_id=chat_id, user_id=user_id, status="running"))
     await session.flush()
     return user_id, turn_id
+
+
+async def _queue_segments(sessions):
+    async with sessions() as session:
+        service = DurableRuntimeService(session)
+        for _ in range(2):
+            user_id, turn_id = await _fixture(session)
+            await service.create_run(
+                chat_turn_id=turn_id, owner_user_id=user_id,
+                request_payload={}, idempotency_key=f"idem-{uuid4()}",
+            )
+        segment_ids = await service.list_ready_segment_ids()
+        await session.commit()
+        return segment_ids
+
+
+async def test_dispatch_reservation_skips_locked_rows_and_recovers_expired_execution(database):
+    sessions = async_sessionmaker(database, expire_on_commit=False)
+    first_id, second_id = await _queue_segments(sessions)
+
+    async with sessions() as first, sessions() as second:
+        first_service = DurableRuntimeService(first)
+        second_service = DurableRuntimeService(second)
+        assert await first_service.reserve_segment_dispatches(limit=1, lease_seconds=120) == [first_id]
+        assert await second_service.reserve_segment_dispatches(limit=2, lease_seconds=120) == [second_id]
+        await first.commit()
+        await second.commit()
+        assert await second_service.reserve_segment_dispatches(limit=2, lease_seconds=120) == []
+
+        claim = await second_service.claim_segment(first_id, worker_id="worker")
+        assert claim is not None
+        segment = await second.get(DurableRuntimeSegment, first_id)
+        assert segment.dispatch_lease_until is None
+        segment.lease_until = datetime.now(timezone.utc) - timedelta(seconds=1)
+        await second.commit()
+        assert await second_service.reserve_segment_dispatches(limit=2, lease_seconds=120) == [first_id]
+
+
+async def test_failed_publish_retries_after_dispatch_lease_expiry(database, monkeypatch):
+    sessions = async_sessionmaker(database, expire_on_commit=False)
+    first_id, second_id = await _queue_segments(sessions)
+    monkeypatch.setattr(tasks_durable_runtime, "get_worker_session", sessions)
+    published = []
+
+    def publish(segment_id):
+        published.append(segment_id)
+        if len(published) == 1:
+            raise OperationalError("broker unavailable")
+
+    monkeypatch.setattr(tasks_durable_runtime.execute_durable_runtime_segment, "delay", publish)
+
+    with pytest.raises(OperationalError, match="broker unavailable"):
+        await tasks_durable_runtime._dispatch_batch(limit=1)
+    assert await tasks_durable_runtime._dispatch_batch(limit=1) == 1
+    assert await tasks_durable_runtime._dispatch_batch(limit=1) == 0
+
+    async with sessions() as session:
+        segment = await session.get(DurableRuntimeSegment, first_id)
+        assert segment.status == "queued"
+        assert segment.attempt == 0
+        segment.dispatch_lease_until = datetime.now(timezone.utc) - timedelta(seconds=1)
+        await session.commit()
+
+    assert await tasks_durable_runtime._dispatch_batch(limit=1) == 1
+    assert published == [str(first_id), str(second_id), str(first_id)]
 
 
 async def test_run_claim_pause_signal_and_fencing_are_durable(database):

@@ -1275,6 +1275,7 @@ class AgentToolRuntime(BaseRuntime):
                     if (
                         terminal_response_format
                         and terminal_json_corrections < max(1, policy.max_retries)
+                        and step + 1 + loop_state.context_correction_calls < policy.max_llm_calls
                         and terminal_errors
                     ):
                         terminal_json_corrections += 1
@@ -1297,17 +1298,22 @@ class AgentToolRuntime(BaseRuntime):
                             "previous_llm_call_id": llm_call_id,
                         })
                         continue
-                    if terminal_errors and ctx.extra.get("shadow_execution"):
-                        message = "Shadow task completion did not satisfy the required JSON result contract"
-                        yield RuntimeEvent.error(message, error_code="output_contract_invalid", recoverable=False)
+                    if terminal_errors:
+                        message = (
+                            "Shadow task completion did not satisfy the required JSON result contract"
+                            if ctx.extra.get("shadow_execution") else "Invalid task completion declaration"
+                        )
+                        yield RuntimeEvent.error(
+                            message,
+                            error_code="output_contract_invalid",
+                            retryable=False,
+                            retry_scope="terminal_contract",
+                            validation_stage="agent_terminal_response",
+                            validation_errors=terminal_errors,
+                        )
                         await run_session.finish("failed", message)
                         return
                     if isinstance(terminal_candidate, dict) and terminal_candidate.get("completion") == "interaction":
-                        if terminal_errors:
-                            message = "Invalid task completion declaration"
-                            yield RuntimeEvent.error(message, error_code="output_contract_invalid", recoverable=False)
-                            await run_session.finish("failed", message)
-                            return
                         require_interaction_allowed(ctx, "agent", agent.slug)
                         question = InteractionQuestion.model_validate(terminal_candidate.get("interaction"))
                         checkpoint = interaction_checkpoint()

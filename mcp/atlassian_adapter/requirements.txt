@@ -1,2 +1,4 @@
 mcp-atlassian==0.23.1
+# mcp-atlassian imports markdown_to_html from md2conf.converter.
+markdown-to-confluence==0.6.5
 httpx>=0.28.0,<1

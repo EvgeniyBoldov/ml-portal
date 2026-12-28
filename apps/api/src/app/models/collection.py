@@ -5,6 +5,7 @@ from enum import Enum
 from typing import List, Optional
 
 from sqlalchemy import (
+    BigInteger,
     String,
     Text,
     Boolean,
@@ -19,6 +20,15 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base
 from .mixins.lifecycle import LifecycleMixin
+
+
+class RAGProjectionRequest(Base):
+    """Append without locking a collection during document ingestion."""
+
+    __tablename__ = "rag_projection_requests"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    collection_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True)
 
 
 class CollectionType(str, Enum):

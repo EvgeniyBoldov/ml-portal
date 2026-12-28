@@ -7,12 +7,13 @@ import {
   ReactNode,
   useMemo,
 } from 'react';
-import type { ChatPausedRun } from '@/shared/api/chats';
+import { getActiveChatRun, type ChatPausedRun } from '@/shared/api/chats';
 import type { ActiveChatRun, ChatHistory, ChatTimelineMessage } from '../types';
 import { toRenderableMessage } from '../chatMessages';
 import { useChatStreaming } from '../hooks/useChatStreaming';
 
 type Message = ChatTimelineMessage;
+type LoadHistory = (chatId: string, after?: Promise<unknown>) => Promise<void>;
 
 interface PendingConfirmation {
   operationFingerprint: string;
@@ -111,7 +112,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const pauseLookupVersionRef = useRef(0);
   const historyRequestsRef = useRef<Record<string, number>>({});
 
-  const loadMessages = useCallback(async (chatId: string) => {
+  const loadMessages = useCallback<LoadHistory>(async (chatId, after) => {
     const snapshot = messagesByChatRef.current[chatId]?.items || [];
     const requestVersion = (historyRequestsRef.current[chatId] || 0) + 1;
     historyRequestsRef.current[chatId] = requestVersion;
@@ -125,6 +126,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       },
     }));
     try {
+      if (after) await after;
+      if (historyRequestsRef.current[chatId] !== requestVersion) return;
       const chatsApi = await import('@shared/api/chats');
       const resp = await chatsApi.listMessages(chatId, 100, undefined, {
         tail: true,
@@ -433,10 +436,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const loadActiveRun = useCallback(
     async (chatId: string) => {
       const generation = getRestoreGeneration();
+      const lookup = getActiveChatRun(chatId).catch(err => {
+        console.warn('Failed to restore active chat run', err);
+        return { run: null };
+      });
       try {
-        await loadMessages(chatId);
-        const { getActiveChatRun } = await import('@shared/api/chats');
-        const { run } = await getActiveChatRun(chatId);
+        // Reserve history loading before the lookup, but read its snapshot
+        // after the lookup so a completed run is either in history or attachable.
+        await loadMessages(chatId, lookup);
+        const { run } = await lookup;
         if (generation !== getRestoreGeneration()) return;
         if (run) {
           const activity = run.activity
@@ -448,14 +456,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
                 outcome: run.activity.outcome,
               }
             : undefined;
-          const attached = await attachRun(
+          const attachment = attachRun(
             chatId,
             run.run_id,
             run.user_message_id,
             activity,
             generation
           );
-          if (!attached) await loadMessages(chatId);
+          const attachmentGeneration = getRestoreGeneration();
+          const attached = await attachment;
+          if (!attached && attachmentGeneration === getRestoreGeneration()) {
+            await loadMessages(chatId);
+          }
         }
       } catch (err) {
         console.warn('Failed to restore active chat run', err);

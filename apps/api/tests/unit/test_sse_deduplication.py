@@ -155,3 +155,49 @@ async def test_post_commit_dispatch_hands_events_to_projection_task(monkeypatch:
     assert payload["events"][0]["agg_status"] == "ready"
     # The queue is consumed on dispatch.
     assert _POST_COMMIT_QUEUE_KEY not in session.sync_session.info
+
+
+@pytest.mark.asyncio
+async def test_projection_survives_broker_failure_and_failed_refresh(monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from sqlalchemy import create_engine, select, text
+    from app.models.collection import RAGProjectionRequest
+    from app.workers import tasks_rag_status_projection as worker
+
+    engine = create_engine("sqlite://")
+    collection_id = uuid4()
+    with Session(engine) as session:
+        session.execute(text("CREATE TABLE rag_projection_requests "
+                             "(id INTEGER PRIMARY KEY, collection_id UUID NOT NULL)"))
+        session.commit()
+        facade = SimpleNamespace(sync_session=session, add=session.add)
+        manager = _make_manager(facade, MagicMock())
+        monkeypatch.setattr(worker.refresh_rag_status_projection, "delay",
+                            MagicMock(side_effect=ConnectionError("broker down")))
+        manager.schedule_collection_projection(collection_id)
+        session.rollback()
+        assert session.scalar(select(RAGProjectionRequest)) is None
+        manager.schedule_collection_projection(collection_id)
+        session.commit()
+        assert session.scalar(select(RAGProjectionRequest.collection_id)) == collection_id
+
+    @asynccontextmanager
+    async def worker_session():
+        with Session(engine) as session:
+            yield SimpleNamespace(
+                scalars=AsyncMock(side_effect=session.scalars),
+                scalar=AsyncMock(return_value=SimpleNamespace(id=collection_id)),
+                execute=AsyncMock(side_effect=session.execute),
+                commit=AsyncMock(side_effect=session.commit),
+            )
+
+    monkeypatch.setattr(worker, "get_worker_session", worker_session)
+    refresh = AsyncMock(side_effect=[RuntimeError("transient"), None])
+    monkeypatch.setattr(worker.CollectionStatusSnapshotService, "sync_collection_status", refresh)
+    with pytest.raises(RuntimeError, match="refresh failed"):
+        await worker._recover_pending()
+    assert await worker._recover_pending() == 1
+    assert await worker._recover_pending() == 0
+    assert refresh.await_count == 2

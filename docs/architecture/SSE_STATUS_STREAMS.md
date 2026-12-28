@@ -143,6 +143,18 @@ SSE connections authenticate with the `Authorization: Bearer` header or the
 
 ---
 
+## Collection readiness recovery
+
+Migration 0232 adds `rag_projection_requests`. The document transaction records
+each affected collection there. After commit, Celery refreshes readiness under
+the collection lock. The worker deletes visible requests before reading the
+snapshot and commits both changes together. A failed refresh rolls back the
+deletion. Concurrent requests that arrive after the delete survive for another pass.
+
+Every minute, `rag-projection-recovery` retries up to 50 distinct collections on
+`maintenance.default`. This recovers persisted readiness after missed dispatches.
+Transient Redis notifications still rely on snapshot resync after disconnects.
+
 ## Snapshot & Resync
 
 | Stream | On connect | Periodic |

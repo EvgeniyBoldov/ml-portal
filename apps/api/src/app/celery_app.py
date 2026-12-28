@@ -57,6 +57,11 @@ def build_default_beat_schedule() -> dict:
             "schedule": 15.0,
             "options": {"queue": "maintenance.default"},
         },
+        "rag-projection-recovery": {
+            "task": "app.workers.tasks_rag_status_projection.recover_rag_status_projections",
+            "schedule": 60.0,
+            "options": {"queue": "maintenance.default"},
+        },
         "durable-runtime-dispatch": {
             "task": "app.workers.tasks_durable_runtime.dispatch_durable_runtime",
             "schedule": 5.0,
@@ -339,6 +344,7 @@ else:
     # with general periodic maintenance disabled.
     app.conf.beat_schedule = {
         "shadow-invocation-dispatch": build_default_beat_schedule()["shadow-invocation-dispatch"],
+        "rag-projection-recovery": build_default_beat_schedule()["rag-projection-recovery"],
         "durable-runtime-dispatch": build_default_beat_schedule()["durable-runtime-dispatch"],
         "a2a-result-delivery": build_default_beat_schedule()["a2a-result-delivery"],
         "long-memory-embedding-reindex": build_default_beat_schedule()["long-memory-embedding-reindex"],

@@ -289,6 +289,8 @@ export function AgentVersionPage() {
     versionNumber,
     saving,
     isLoading,
+    canSave,
+    sourceError,
     parent: agent,
     existingVersion,
     formData,
@@ -420,10 +422,11 @@ export function AgentVersionPage() {
         title={isCreate ? 'Новая версия' : `Версия ${versionNumber}`}
         mode={mode}
         breadcrumbs={breadcrumbs}
-        loading={!isCreate && isLoading}
+        loading={isLoading}
+        loadError={sourceError}
         saving={saving}
         backPath={`/admin/agents/${id}`}
-        onSave={isEditable ? handleSave : undefined}
+        onSave={isEditable && canSave ? handleSave : undefined}
         onCancel={isEditable ? handleCancel : undefined}
         actionButtons={isEditable ? undefined : actionButtons}
       >

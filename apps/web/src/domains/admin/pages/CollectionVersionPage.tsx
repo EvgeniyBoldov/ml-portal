@@ -86,6 +86,8 @@ export function CollectionVersionPage() {
     versionNumber,
     saving,
     isLoading: versionEditorLoading,
+    canSave,
+    sourceError,
     parent: collection,
     existingVersion,
     formData,
@@ -188,14 +190,11 @@ export function CollectionVersionPage() {
       title={`Версия ${nextVersionNumber ?? ''}${isCreate ? ' (новая)' : ''}`}
       mode={mode}
       breadcrumbs={breadcrumbs}
-      loading={
-        collectionLoading ||
-        versionsLoading ||
-        (!isCreate && versionEditorLoading)
-      }
+      loading={collectionLoading || versionsLoading || versionEditorLoading}
+      loadError={sourceError}
       saving={saving}
       backPath={`/admin/collections/${id}`}
-      onSave={isEditable ? handleSave : undefined}
+      onSave={isEditable && canSave ? handleSave : undefined}
       onCancel={isEditable ? handleCancel : undefined}
       actionButtons={isEditable ? undefined : actionButtons}
     >

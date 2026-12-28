@@ -9,9 +9,11 @@ import pytest
 
 from app.runtime.agent_executor import AgentExecutor
 from app.agents.context import ToolContext
+from app.agents.execution_preflight import ExecutionMode
 from app.agents.runtime.agent import AgentToolRuntime
 from app.runtime.events import RuntimeEvent
 from app.runtime.events import OrchestrationPhase, RuntimeEventType
+from app.runtime.turn_state import RuntimeTurnState
 from app.services.runtime_event_logger import RuntimeEventLogger, RuntimeLogContext, RuntimeLoggingLevel
 from app.runtime.orchestrator_contracts import (
     TaskCompletionDeclaration,
@@ -41,6 +43,47 @@ async def test_technical_failure_uses_error_path() -> None:
         await executor.execute_attempt(request=_request(), runtime_state=SimpleNamespace(), messages=[], ctx=SimpleNamespace(extra={}), user_id=AsyncMock(), tenant_id=AsyncMock())
     assert raised.value.details["provider_message"] == "Please try again in 3s"
     assert raised.value.details["status_code"] == 429
+
+
+@pytest.mark.asyncio
+async def test_terminal_contract_error_preserves_validation_and_tool_receipt(monkeypatch) -> None:
+    executor = AgentExecutor(session=AsyncMock(), llm_client=AsyncMock())
+    request = _request()
+    ctx = ToolContext(user_id=uuid4(), tenant_id=uuid4())
+    state = RuntimeTurnState(
+        run_id=uuid4(), user_id=ctx.user_id, tenant_id=ctx.tenant_id, goal=request.instructions,
+    )
+    monkeypatch.setattr(executor, "_prepare_sub_agent_request", AsyncMock(return_value=SimpleNamespace(
+        agent=SimpleNamespace(slug=request.executor), agent_slug=request.executor, agent_version=None,
+        missing_requirements=None, mode=ExecutionMode.FULL, prompt=None, rbac_audit={},
+        resolved_operations=[], resolved_data_instances=[], execution_graph=None,
+    )))
+    validation_errors = ["completion: field required"]
+
+    async def runtime_events(**_kwargs):
+        yield RuntimeEvent.tool_call(tool="test.read", call_id="call-1", arguments={})
+        yield RuntimeEvent.tool_result(tool="test.read", call_id="call-1", success=True, data={"value": 1})
+        yield RuntimeEvent.error(
+            "Invalid task completion declaration", error_code="output_contract_invalid", retryable=False,
+            retry_scope="terminal_contract", validation_stage="agent_terminal_response",
+            validation_errors=validation_errors,
+        )
+
+    monkeypatch.setattr(executor._tool_runtime, "execute", runtime_events)
+    with pytest.raises(TaskExecutionError) as raised:
+        await executor.execute_attempt(
+            request=request, runtime_state=state, messages=[], ctx=ctx,
+            user_id=ctx.user_id, tenant_id=ctx.tenant_id,
+        )
+
+    failure = raised.value
+    assert failure.code == "agent_task_completion_invalid"
+    assert failure.retryable is False
+    assert failure.details["retry_scope"] == "terminal_contract"
+    assert failure.details["validation_stage"] == "agent_terminal_response"
+    assert failure.details["validation_errors"] == validation_errors
+    receipts = failure.details["runtime_observed_partial"]["receipts"]
+    assert [receipt["call_id"] for receipt in receipts] == ["call-1"]
 
 
 @pytest.mark.asyncio

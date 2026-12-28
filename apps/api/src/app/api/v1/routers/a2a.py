@@ -49,7 +49,7 @@ from app.services.assignment_integrations import (
     AssignmentIntegrationsService, IntegrationRuntimeOwnerUnavailable, TOKEN_PREFIX,
 )
 from app.services.external_assignment_identity_service import (
-    AssignmentIdentityNotLinked, ExternalAssignmentIdentityService,
+    AssignmentIdentityDisabled, AssignmentIdentityNotLinked, ExternalAssignmentIdentityService,
 )
 from app.services.shadow_agent_service import ShadowAgentService
 from app.services.shadow_invocation_service import ShadowInvocationService
@@ -266,28 +266,34 @@ async def _route_agent(session: Session, body: TaskRequest) -> tuple[str | None,
 
 
 async def _match_on_behalf_user(
-    session: Session, integration: AssignmentIntegration, user: TaskUser | None,
-) -> Users | None:
+    session: Session, integration: AssignmentIntegration, user: TaskUser, task_id: str,
+) -> tuple[Users | None, str]:
     """Use an existing connector identity link, then try the asserted email."""
-    if user is None:
-        return None
     if user.clouds is not None:
         kind, separator, connector_id = integration.source.partition(":")
         source = Connector(type=kind, id=connector_id) if separator else Connector(id=kind)
         try:
-            return await ExternalAssignmentIdentityService(session).resolve(source, user)
+            matched = await ExternalAssignmentIdentityService(session).resolve(source, user)
+            logger.info("a2a_initiator_match task_id=%r method=huid result=matched", task_id)
+            return matched, "matched"
+        except AssignmentIdentityDisabled:
+            logger.info("a2a_initiator_match task_id=%r method=huid result=disabled", task_id)
+            return None, "disabled"
         except AssignmentIdentityNotLinked:
-            pass
+            logger.info("a2a_initiator_match task_id=%r method=huid result=no_usable_link", task_id)
     mail = (user.mail or "").strip().lower()
     if not mail:
-        return None
+        logger.info("a2a_initiator_match task_id=%r method=mail result=missing", task_id)
+        return None, "missing_mail"
     matches = (await session.scalars(select(Users).where(
         Users.auth_provider != "integration",
         func.lower(func.trim(Users.email)) == mail,
     ).limit(2))).all()
-    if len(matches) != 1 or not matches[0].is_enabled:
-        return None
-    return matches[0]
+    result = ("no_match" if not matches else "ambiguous" if len(matches) > 1
+              else "matched" if matches[0].is_enabled else "disabled")
+    logger.info("a2a_initiator_match task_id=%r method=mail mail_has_domain=%s result=%s",
+                task_id, bool(mail.partition("@")[2]), result)
+    return (matches[0] if result == "matched" else None), result
 
 
 async def _resolve_task_credentials(
@@ -417,7 +423,24 @@ async def _execution_owner(
     owner_id = principal.owner_id
     on_behalf: Users | None = None
     if principal.integration is not None:
-        on_behalf = await _match_on_behalf_user(session, principal.integration, user)
+        if user is not None:
+            on_behalf, result = await _match_on_behalf_user(session, principal.integration, user, task_id)
+            if on_behalf is None:
+                fallback = (
+                    result in {"missing_mail", "no_match"}
+                    and get_settings().A2A_ALLOW_UNMATCHED_USER_FALLBACK
+                )
+                logger.warning(
+                    "a2a_initiator_unresolved request_id=%r task_id=%r principal=%s source=%r "
+                    "result=%s decision=%s user_fields=%r user_clouds=%r user_mail=%r",
+                    request_id, task_id, principal.namespace, principal.integration.source,
+                    result, "use_integration" if fallback else "reject",
+                    sorted(user.model_fields_set), str(user.clouds) if user.clouds is not None else None, user.mail,
+                )
+                if result == "disabled":
+                    raise APIError("a2a_user_disabled", "A2A initiator account is disabled", http_status=403)
+                if not fallback:
+                    raise APIError("a2a_user_unresolved", "A2A initiator could not be identified", http_status=403)
         if on_behalf is not None:
             owner_id = on_behalf.id
         else:
